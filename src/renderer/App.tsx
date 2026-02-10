@@ -37,14 +37,14 @@ export function App() {
   const clearFilters = useGraphStore((s) => s.clearFilters);
   const toggleFilterPanel = useGraphStore((s) => s.toggleFilterPanel);
 
-  // Compute 3D layout positions
+  // Compute 3D layout positions (always compute, regardless of view mode)
   const layout3D = useMemo(() => {
-    if (viewMode !== '3d' || nodes.length === 0) {
+    if (nodes.length === 0) {
       return new Map();
     }
     const layout = compute3DLayout(layoutAlgorithm, nodes, edges);
     return new Map(layout.map((node) => [node.id, [node.x, node.y, node.z ?? 0] as [number, number, number]]));
-  }, [viewMode, nodes, edges, layoutAlgorithm]);
+  }, [nodes, edges, layoutAlgorithm]);
 
   // Filtered nodes based on filters
   const filteredNodes = useMemo(() => {

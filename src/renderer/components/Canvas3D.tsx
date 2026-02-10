@@ -155,11 +155,41 @@ interface SceneProps {
 function Scene({ nodes, edges, layoutPositions, selectedIds, hoveredId, onSelect, onHover }: SceneProps) {
   const { camera } = useThree();
 
-  // Setup camera position
+  // Calculate bounds and center camera on nodes
   useEffect(() => {
-    camera.position.set(0, 30, 50);
-    camera.lookAt(0, 0, 0);
-  }, [camera]);
+    if (layoutPositions.size === 0) return;
+
+    // Calculate bounding box of all node positions
+    let minX = Infinity, maxX = -Infinity;
+    let minY = Infinity, maxY = -Infinity;
+    let minZ = Infinity, maxZ = -Infinity;
+
+    layoutPositions.forEach((pos) => {
+      const [x, y, z] = pos;
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+      minZ = Math.min(minZ, z);
+      maxZ = Math.max(maxZ, z);
+    });
+
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+    const centerZ = (minZ + maxZ) / 2;
+
+    const width = maxX - minX || 100;
+    const height = maxY - minY || 100;
+    const depth = maxZ - minZ || 100;
+    const maxDimension = Math.max(width, height, depth);
+
+    // Position camera to see all nodes
+    const cameraDistance = maxDimension * 1.5 + 50;
+
+    camera.position.set(centerX, centerY + cameraDistance * 0.5, centerZ + cameraDistance);
+    camera.lookAt(centerX, centerY, centerZ);
+    camera.updateProjectionMatrix();
+  }, [camera, layoutPositions]);
 
   return (
     <>
@@ -171,8 +201,8 @@ function Scene({ nodes, edges, layoutPositions, selectedIds, hoveredId, onSelect
 
       {/* Grid helper */}
       <gridHelper
-        args={[100, 50, '#1e293b', '#0f172a']}
-        position={[0, -5, 0]}
+        args={[500, 50, '#1e293b', '#0f172a']}
+        position={[0, -10, 0]}
       />
 
       {/* Nodes */}
@@ -245,7 +275,7 @@ export function Canvas3D({
       <Canvas
         shadows
         gl={{ antialias: true, alpha: true }}
-        camera={{ position: [0, 30, 50], fov: 50 }}
+        camera={{ position: [0, 100, 200], fov: 50 }}
       >
         <Scene
           nodes={nodes}
@@ -260,9 +290,9 @@ export function Canvas3D({
           makeDefault
           enableDamping
           dampingFactor={0.05}
-          minDistance={10}
-          maxDistance={200}
-          maxPolarAngle={Math.PI / 2}
+          minDistance={20}
+          maxDistance={500}
+          maxPolarAngle={Math.PI / 2.1}
         />
       </Canvas>
 

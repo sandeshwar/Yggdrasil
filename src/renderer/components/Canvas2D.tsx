@@ -69,10 +69,9 @@ function GraphViewInner({
       type: detectNodeType(node.path)
     }));
 
-    // Compute layout
+    // Compute layout - let the layout function determine canvas size
     const layout = computeLayout(layoutAlgorithm, nodesWithTypes, edges, {
-      width: 2000,
-      height: 1500
+      // Let layout use defaults based on node count
     });
 
     // Create React Flow nodes
@@ -140,8 +139,8 @@ function GraphViewInner({
   useEffect(() => {
     if (isInitialized && rfNodes.length > 0) {
       const timer = setTimeout(() => {
-        fitView({ padding: 0.2, duration: 300 });
-      }, 100);
+        fitView({ padding: 0.15, duration: 300, minZoom: 0.1, maxZoom: 1 });
+      }, 50);
       return () => clearTimeout(timer);
     }
   }, [layoutAlgorithm, rfNodes.length, isInitialized, fitView]);
@@ -151,8 +150,8 @@ function GraphViewInner({
     if (!isInitialized && rfNodes.length > 0) {
       setIsInitialized(true);
       const timer = setTimeout(() => {
-        fitView({ padding: 0.2 });
-      }, 200);
+        fitView({ padding: 0.15, minZoom: 0.1, maxZoom: 1 });
+      }, 100);
       return () => clearTimeout(timer);
     }
   }, [rfNodes.length, isInitialized, fitView]);

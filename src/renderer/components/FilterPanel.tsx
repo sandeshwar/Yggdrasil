@@ -203,7 +203,6 @@ export function FilterPanel() {
           <div className="space-y-0.5">
             {NODE_TYPES.map((type) => {
               const count = nodeTypeCounts.get(type) ?? 0;
-              if (count === 0) return null;
               return (
                 <NodeTypeCheckbox
                   key={type}

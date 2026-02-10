@@ -32,20 +32,22 @@ export function computeForceDirectedLayout(
     iterations?: number;
   } = {}
 ): LayoutNode[] {
+  const nodeCount = nodes.length;
   const {
-    width = 2000,
-    height = 1500,
-    nodeRadius = 50,
-    linkDistance = 150,
-    chargeStrength = -300,
-    iterations = 300
+    width = Math.max(800, nodeCount * 150),
+    height = Math.max(600, nodeCount * 100),
+    nodeRadius = 60,
+    linkDistance = Math.max(100, nodeCount * 20),
+    chargeStrength = Math.max(-200, -nodeCount * 30),
+    iterations = Math.max(100, nodeCount * 10)
   } = options;
 
-  // Create simulation nodes
-  const simNodes: ForceNode[] = nodes.map((node) => ({
+  // Create simulation nodes - start in a grid pattern for better initial layout
+  const initialCols = Math.ceil(Math.sqrt(nodeCount));
+  const simNodes: ForceNode[] = nodes.map((node, index) => ({
     id: node.id,
-    x: width / 2 + (Math.random() - 0.5) * 200,
-    y: height / 2 + (Math.random() - 0.5) * 200
+    x: (index % initialCols) * 150 + width / 4,
+    y: Math.floor(index / initialCols) * 150 + height / 4
   }));
 
   // Create simulation links
@@ -235,14 +237,17 @@ export function computeGridLayout(
   } = {}
 ): LayoutNode[] {
   const {
-    columns = 8,
-    nodeWidth = 180,
-    nodeHeight = 80,
-    spacingX = 200,
-    spacingY = 120,
-    offsetX = 100,
-    offsetY = 100
+    nodeWidth = 200,
+    nodeHeight = 100,
+    spacingX = 250,
+    spacingY = 150,
+    offsetX = 0,
+    offsetY = 0
   } = options;
+
+  // Calculate optimal columns based on node count
+  const nodeCount = nodes.length;
+  const columns = Math.max(1, Math.min(Math.ceil(Math.sqrt(nodeCount * 1.5)), 10));
 
   return nodes.map((node, index) => ({
     id: node.id,
@@ -306,7 +311,15 @@ export function compute3DPositions(
     maxDepth?: number;
   } = {}
 ): LayoutNode[] {
-  const { depthScale = 100, maxDepth = 10 } = options;
+  const { depthScale = 50, maxDepth = 10 } = options;
+
+  // If no edges, give random small z-offsets for visual interest
+  if (edges.length === 0) {
+    return baseLayout.map((layoutNode, index) => ({
+      ...layoutNode,
+      z: (index % 3) * depthScale
+    }));
+  }
 
   // Calculate depth for each node
   const depthMap = new Map<string, number>();
