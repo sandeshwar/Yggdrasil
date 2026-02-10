@@ -31,8 +31,8 @@ function Node3D({ node, position, isSelected, isHovered, onClick, onHover }: Nod
     }
   });
 
-  // Determine size based on node type
-  const size = node.type === 'PAGE' ? 1.5 : node.type === 'COMPONENT' ? 1.2 : 0.8;
+  // Determine size based on node type (larger for better visibility)
+  const size = node.type === 'PAGE' ? 3 : node.type === 'COMPONENT' ? 2.5 : 2;
 
   return (
     <group
@@ -50,9 +50,9 @@ function Node3D({ node, position, isSelected, isHovered, onClick, onHover }: Nod
     >
       {/* Selection ring */}
       {isSelected && (
-        <mesh position={[0, 0, -0.1]}>
-          <ringGeometry args={[size * 0.8, size * 0.9, 32]} />
-          <meshBasicMaterial color={color} transparent opacity={0.5} />
+        <mesh position={[0, 0, -0.5]}>
+          <ringGeometry args={[size * 0.7, size * 0.85, 32]} />
+          <meshBasicMaterial color={color} transparent opacity={0.6} />
         </mesh>
       )}
 
@@ -78,23 +78,24 @@ function Node3D({ node, position, isSelected, isHovered, onClick, onHover }: Nod
 
       {/* HTML Label */}
       <Html
-        position={[0, size + 0.3, 0]}
+        position={[0, size + 1, 0]}
         center
-        distanceFactor={15}
+        distanceFactor={20}
         style={{
           transition: 'all 0.2s',
-          opacity: isSelected || isHovered ? 1 : 0.8,
+          opacity: isSelected || isHovered ? 1 : 0.9,
           pointerEvents: 'none',
-          transform: `scale(${isSelected || isHovered ? 1.1 : 1})`
+          transform: `scale(${isSelected || isHovered ? 1.2 : 1})`
         }}
       >
         <div
-          className="px-2 py-1 rounded text-xs font-medium whitespace-nowrap"
+          className="px-3 py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap"
           style={{
-            backgroundColor: `${color}20`,
-            color: '#e2e8f0',
-            border: `1px solid ${color}50`,
-            backdropFilter: 'blur(4px)'
+            backgroundColor: `${color}30`,
+            color: '#f1f5f9',
+            border: `1px solid ${color}60`,
+            backdropFilter: 'blur(8px)',
+            boxShadow: `0 2px 8px ${color}40`
           }}
         >
           {node.label}
@@ -131,8 +132,8 @@ function Edge3D({ source, target, color, animated = false }: Edge3DProps) {
     <Line
       points={points}
       color={color}
-      lineWidth={1.5}
-      opacity={0.4}
+      lineWidth={2}
+      opacity={0.5}
       transparent
       dashed={animated ? true : false}
       dashSize={animated ? 0.5 : undefined}
@@ -155,41 +156,11 @@ interface SceneProps {
 function Scene({ nodes, edges, layoutPositions, selectedIds, hoveredId, onSelect, onHover }: SceneProps) {
   const { camera } = useThree();
 
-  // Calculate bounds and center camera on nodes
+  // Setup camera position - look at origin from above and at an angle
   useEffect(() => {
-    if (layoutPositions.size === 0) return;
-
-    // Calculate bounding box of all node positions
-    let minX = Infinity, maxX = -Infinity;
-    let minY = Infinity, maxY = -Infinity;
-    let minZ = Infinity, maxZ = -Infinity;
-
-    layoutPositions.forEach((pos) => {
-      const [x, y, z] = pos;
-      minX = Math.min(minX, x);
-      maxX = Math.max(maxX, x);
-      minY = Math.min(minY, y);
-      maxY = Math.max(maxY, y);
-      minZ = Math.min(minZ, z);
-      maxZ = Math.max(maxZ, z);
-    });
-
-    const centerX = (minX + maxX) / 2;
-    const centerY = (minY + maxY) / 2;
-    const centerZ = (minZ + maxZ) / 2;
-
-    const width = maxX - minX || 100;
-    const height = maxY - minY || 100;
-    const depth = maxZ - minZ || 100;
-    const maxDimension = Math.max(width, height, depth);
-
-    // Position camera to see all nodes
-    const cameraDistance = maxDimension * 1.5 + 50;
-
-    camera.position.set(centerX, centerY + cameraDistance * 0.5, centerZ + cameraDistance);
-    camera.lookAt(centerX, centerY, centerZ);
-    camera.updateProjectionMatrix();
-  }, [camera, layoutPositions]);
+    camera.position.set(0, 150, 200);
+    camera.lookAt(0, 0, 0);
+  }, [camera]);
 
   return (
     <>
@@ -275,7 +246,7 @@ export function Canvas3D({
       <Canvas
         shadows
         gl={{ antialias: true, alpha: true }}
-        camera={{ position: [0, 100, 200], fov: 50 }}
+        camera={{ position: [0, 150, 200], fov: 50 }}
       >
         <Scene
           nodes={nodes}

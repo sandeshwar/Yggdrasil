@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
+import { Filter } from 'lucide-react';
 import type { AnalysisResult, RecentProject } from '../shared/types';
 import { FileTree } from './components/FileTree';
 import { Inspector } from './components/Inspector';
@@ -248,9 +249,7 @@ export function App() {
                   className="absolute top-4 left-4 z-10 p-2 rounded-lg bg-[#1e293b] border border-[#475569] hover:border-[#64748b]"
                   title="Show Filters"
                 >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 22 3" />
-                  </svg>
+                  <Filter size={18} className="text-[#94a3b8]" />
                 </button>
               )}
 

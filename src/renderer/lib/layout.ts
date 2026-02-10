@@ -19,6 +19,7 @@ interface ForceLink extends SimulationLinkDatum<ForceNode> {
 /**
  * Creates a force-directed layout using d3-force
  * Nodes position themselves based on their connections
+ * Returns centered coordinates
  */
 export function computeForceDirectedLayout(
   nodes: GraphNodeType[],
@@ -42,12 +43,11 @@ export function computeForceDirectedLayout(
     iterations = Math.max(100, nodeCount * 10)
   } = options;
 
-  // Create simulation nodes - start in a grid pattern for better initial layout
-  const initialCols = Math.ceil(Math.sqrt(nodeCount));
-  const simNodes: ForceNode[] = nodes.map((node, index) => ({
+  // Create simulation nodes - start at center
+  const simNodes: ForceNode[] = nodes.map((node) => ({
     id: node.id,
-    x: (index % initialCols) * 150 + width / 4,
-    y: Math.floor(index / initialCols) * 150 + height / 4
+    x: (Math.random() - 0.5) * 100,
+    y: (Math.random() - 0.5) * 100
   }));
 
   // Create simulation links
@@ -69,7 +69,7 @@ export function computeForceDirectedLayout(
         .strength(0.5)
     )
     .force('charge', forceManyBody().strength(chargeStrength))
-    .force('center', forceCenter(width / 2, height / 2))
+    .force('center', forceCenter(0, 0))
     .force('collide', forceCollide().radius(nodeRadius));
 
   // Run for specified iterations
@@ -90,6 +90,7 @@ export function computeForceDirectedLayout(
 /**
  * Creates a hierarchical (tree) layout
  * Good for showing dependency hierarchies
+ * Returns centered coordinates
  */
 export function computeHierarchicalLayout(
   nodes: GraphNodeType[],
@@ -101,9 +102,10 @@ export function computeHierarchicalLayout(
     direction?: 'horizontal' | 'vertical';
   } = {}
 ): LayoutNode[] {
+  const nodeCount = nodes.length;
   const {
-    width = 2000,
-    height = 1500,
+    width = Math.max(800, nodeCount * 150),
+    height = Math.max(600, nodeCount * 100),
     nodeSize = { width: 180, height: 80 },
     direction = 'vertical'
   } = options;
@@ -164,17 +166,31 @@ export function computeHierarchicalLayout(
 
   const result: LayoutNode[] = [];
 
+  // Calculate bounds for centering
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const tempResults: Array<{ id: string; x: number; y: number }> = [];
+
   rootHierarchy.each((node) => {
     if (node.data.id !== '__virtual_root__') {
-      result.push({
-        id: node.data.id,
-        x: direction === 'vertical' ? (node.x ?? 0) + 100 : (node.y ?? 0) + 100,
-        y: direction === 'vertical' ? (node.y ?? 0) + 100 : (node.x ?? 0) + 100
-      });
+      const x = direction === 'vertical' ? (node.x ?? 0) + 100 : (node.y ?? 0) + 100;
+      const y = direction === 'vertical' ? (node.y ?? 0) + 100 : (node.x ?? 0) + 100;
+      tempResults.push({ id: node.data.id, x, y });
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
     }
   });
 
-  return result;
+  // Center the results
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+
+  return tempResults.map((node) => ({
+    id: node.id,
+    x: node.x - centerX,
+    y: node.y - centerY
+  }));
 }
 
 interface GraphNodeData {
@@ -198,6 +214,7 @@ function buildTreeNode(
 /**
  * Creates a circular layout
  * Good for detecting cycles
+ * Returns centered coordinates
  */
 export function computeCircularLayout(
   nodes: GraphNodeType[],
@@ -207,7 +224,7 @@ export function computeCircularLayout(
     radius?: number;
   } = {}
 ): LayoutNode[] {
-  const { centerX = 1000, centerY = 750, radius = 500 } = options;
+  const { centerX = 0, centerY = 0, radius = Math.max(200, nodes.length * 30) } = options;
 
   return nodes.map((node, index) => {
     const angle = (2 * Math.PI * index) / nodes.length;
@@ -223,6 +240,7 @@ export function computeCircularLayout(
 /**
  * Creates a simple grid layout
  * Good for overview and smaller graphs
+ * Returns centered coordinates
  */
 export function computeGridLayout(
   nodes: GraphNodeType[],
@@ -241,18 +259,25 @@ export function computeGridLayout(
     nodeHeight = 100,
     spacingX = 250,
     spacingY = 150,
-    offsetX = 0,
-    offsetY = 0
   } = options;
 
   // Calculate optimal columns based on node count
   const nodeCount = nodes.length;
   const columns = Math.max(1, Math.min(Math.ceil(Math.sqrt(nodeCount * 1.5)), 10));
+  const rows = Math.ceil(nodeCount / columns);
+
+  // Calculate total dimensions
+  const totalWidth = (columns - 1) * spacingX;
+  const totalHeight = (rows - 1) * spacingY;
+
+  // Starting positions to center the grid
+  const startX = -totalWidth / 2;
+  const startY = -totalHeight / 2;
 
   return nodes.map((node, index) => ({
     id: node.id,
-    x: offsetX + (index % columns) * spacingX,
-    y: offsetY + Math.floor(index / columns) * spacingY
+    x: startX + (index % columns) * spacingX,
+    y: startY + Math.floor(index / columns) * spacingY
   }));
 }
 
