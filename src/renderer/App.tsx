@@ -39,12 +39,14 @@ export function App() {
   const toggleFilterPanel = useGraphStore((s) => s.toggleFilterPanel);
 
   // Compute 3D layout positions (always compute, regardless of view mode)
+  // Force all nodes to Z=0 plane for cleaner visualization
   const layout3D = useMemo(() => {
     if (nodes.length === 0) {
       return new Map();
     }
     const layout = compute3DLayout(layoutAlgorithm, nodes, edges);
-    return new Map(layout.map((node) => [node.id, [node.x, node.y, node.z ?? 0] as [number, number, number]]));
+    // Map layout to positions, ensuring Z is always 0 for clean flat visualization
+    return new Map(layout.map((node) => [node.id, [node.x, node.y, 0] as [number, number, number]]));
   }, [nodes, edges, layoutAlgorithm]);
 
   // Filtered nodes based on filters

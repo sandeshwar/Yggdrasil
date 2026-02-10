@@ -17,81 +17,6 @@ const EDGE_TYPES: EdgeType[] = [
   'USES', 'CONTAINS', 'RENDER', 'PROVIDES'
 ];
 
-// ============= NODE TYPE CHECKBOX =============
-interface NodeTypeCheckboxProps {
-  type: NodeType;
-  checked: boolean;
-  count: number;
-  onToggle: () => void;
-}
-
-function NodeTypeCheckbox({ type, checked, count, onToggle }: NodeTypeCheckboxProps) {
-  const color = getNodeTypeColor(type);
-  const name = getNodeTypeName(type);
-
-  return (
-    <label
-      className={cn(
-        'flex items-center gap-2 px-2 py-1.5 rounded cursor-pointer',
-        'hover:bg-[#1e293b] transition-colors',
-        checked && 'bg-[#1e293b]'
-      )}
-    >
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={onToggle}
-        className="w-4 h-4 rounded border-[#475569] bg-[#0f172a] text-[#3b82f6] focus:ring-0 focus:ring-offset-0"
-      />
-      <div
-        className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-        style={{ backgroundColor: color }}
-      />
-      <span className={cn(
-        'text-sm flex-1',
-        checked ? 'text-[#e2e8f0]' : 'text-[#64748b]'
-      )}>
-        {name}
-      </span>
-      <span className="text-xs text-[#475569] tabular-nums">
-        {count}
-      </span>
-    </label>
-  );
-}
-
-// ============= EDGE TYPE CHECKBOX =============
-interface EdgeTypeCheckboxProps {
-  type: EdgeType;
-  checked: boolean;
-  onToggle: () => void;
-}
-
-function EdgeTypeCheckbox({ type, checked, onToggle }: EdgeTypeCheckboxProps) {
-  return (
-    <label
-      className={cn(
-        'flex items-center gap-2 px-2 py-1 rounded cursor-pointer',
-        'hover:bg-[#1e293b] transition-colors',
-        checked && 'bg-[#1e293b]'
-      )}
-    >
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={onToggle}
-        className="w-3.5 h-3.5 rounded border-[#475569] bg-[#0f172a] text-[#3b82f6] focus:ring-0 focus:ring-offset-0"
-      />
-      <span className={cn(
-        'text-xs',
-        checked ? 'text-[#e2e8f0]' : 'text-[#64748b]'
-      )}>
-        {type.toLowerCase()}
-      </span>
-    </label>
-  );
-}
-
 // ============= SECTION COMPONENT =============
 interface FilterSectionProps {
   title: string;
@@ -141,6 +66,9 @@ export function FilterPanel() {
   // Calculate node type counts
   const nodeTypeCounts = useMemo(() => {
     const counts = new Map<NodeType, number>();
+    // Initialize all types with 0
+    NODE_TYPES.forEach((type) => counts.set(type, 0));
+    // Count actual nodes
     nodes.forEach((node) => {
       const type = node.type ?? 'FILE';
       counts.set(type, (counts.get(type) ?? 0) + 1);
@@ -185,6 +113,14 @@ export function FilterPanel() {
         </button>
       </div>
 
+      {/* Stats */}
+      <div className="px-4 py-2 border-b border-[#1e293b] bg-[#1e293b]/50">
+        <div className="flex justify-between text-xs">
+          <span className="text-[#94a3b8]">Total nodes:</span>
+          <span className="text-[#e2e8f0] font-medium">{nodes.length}</span>
+        </div>
+      </div>
+
       {/* Scrollable content */}
       <div className="flex-1 overflow-y-auto custom-scrollbar">
         {/* Search */}
@@ -199,39 +135,82 @@ export function FilterPanel() {
         </div>
 
         {/* Node Types */}
-        <FilterSection title="Node Types">
+        <FilterSection title="Node Types" defaultOpen={true}>
           <div className="space-y-0.5">
             {NODE_TYPES.map((type) => {
               const count = nodeTypeCounts.get(type) ?? 0;
+              const color = getNodeTypeColor(type);
+              const name = getNodeTypeName(type);
+              const checked = filterState.visibleNodeTypes.has(type);
+
               return (
-                <NodeTypeCheckbox
+                <label
                   key={type}
-                  type={type}
-                  checked={filterState.visibleNodeTypes.has(type)}
-                  count={count}
-                  onToggle={() => toggleNodeTypeFilter(type)}
-                />
+                  className={cn(
+                    'flex items-center gap-2 px-2 py-1.5 rounded cursor-pointer',
+                    'hover:bg-[#1e293b] transition-colors',
+                    checked && 'bg-[#1e293b]'
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleNodeTypeFilter(type)}
+                    className="w-4 h-4 rounded border-[#475569] bg-[#0f172a] text-[#3b82f6] focus:ring-0 focus:ring-offset-0"
+                  />
+                  <div
+                    className="w-2.5 h-2.5 rounded-full flex-shrink-0"
+                    style={{ backgroundColor: color }}
+                  />
+                  <span className={cn(
+                    'text-sm flex-1',
+                    checked ? 'text-[#e2e8f0]' : 'text-[#64748b]'
+                  )}>
+                    {name}
+                  </span>
+                  <span className="text-xs text-[#475569] tabular-nums">
+                    {count}
+                  </span>
+                </label>
               );
             })}
           </div>
         </FilterSection>
 
         {/* Edge Types */}
-        <FilterSection title="Edge Types">
+        <FilterSection title="Edge Types" defaultOpen={false}>
           <div className="flex flex-wrap gap-1">
-            {EDGE_TYPES.map((type) => (
-              <EdgeTypeCheckbox
-                key={type}
-                type={type}
-                checked={filterState.visibleEdgeTypes.has(type)}
-                onToggle={() => toggleEdgeTypeFilter(type)}
-              />
-            ))}
+            {EDGE_TYPES.map((type) => {
+              const checked = filterState.visibleEdgeTypes.has(type);
+              return (
+                <label
+                  key={type}
+                  className={cn(
+                    'flex items-center gap-2 px-2 py-1 rounded cursor-pointer',
+                    'hover:bg-[#1e293b] transition-colors',
+                    checked && 'bg-[#1e293b]'
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleEdgeTypeFilter(type)}
+                    className="w-3.5 h-3.5 rounded border-[#475569] bg-[#0f172a] text-[#3b82f6] focus:ring-0 focus:ring-offset-0"
+                  />
+                  <span className={cn(
+                    'text-xs',
+                    checked ? 'text-[#e2e8f0]' : 'text-[#64748b]'
+                  )}>
+                    {type.toLowerCase()}
+                  </span>
+                </label>
+              );
+            })}
           </div>
         </FilterSection>
 
         {/* Depth Filter */}
-        <FilterSection title="Max Depth">
+        <FilterSection title="Max Depth" defaultOpen={false}>
           <div className="px-2 py-2">
             <input
               type="range"

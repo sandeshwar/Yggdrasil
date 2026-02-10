@@ -387,6 +387,7 @@ export function computeLayout(
 
 /**
  * Computes 3D positions for nodes
+ * Simplified version - keeps all nodes on the same plane (Z=0) for cleaner visualization
  */
 export function compute3DLayout(
   algorithm: LayoutAlgorithm,
@@ -394,8 +395,10 @@ export function compute3DLayout(
   edges: GraphEdgeType[],
   options?: Record<string, unknown>
 ): LayoutNode[] {
-  const baseLayout = computeLayout(algorithm, nodes, edges, options);
-  return compute3DPositions(nodes, edges, baseLayout, options);
+  // Use the 2D layout algorithm directly, all nodes stay on Z=0 plane
+  // This gives a clean, predictable 3D view where nodes are laid out nicely
+  // and the user can rotate/zoom the camera to see the relationships
+  return computeLayout(algorithm, nodes, edges, options);
 }
 
 // ============= LAYOUT UTILITIES =============
