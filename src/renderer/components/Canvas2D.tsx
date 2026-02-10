@@ -194,6 +194,11 @@ function GraphViewInner({
         showFitView={true}
         showInteractive={true}
       />
+      {/* TODO: Make minimap draggable while preserving its ability to control the main graph
+       * Currently, any wrapper or positioning applied to MiniMap breaks its click/drag interaction.
+       * The minimap displays correctly and responds to zoom/pan from the main graph, but users cannot
+       * click/drag inside the minimap to navigate the main graph view.
+       */}
       <MiniMap
         nodeColor={(node) => {
           const type = node.data?.type ?? 'FILE';

@@ -177,11 +177,10 @@ export function ControlsBar({
           value={layoutAlgorithm}
           options={LAYOUT_OPTIONS}
           onChange={(value) => setLayoutAlgorithm(value as LayoutAlgorithm)}
-          className="hidden sm:block"
         />
 
         {/* Separator */}
-        <div className="w-px h-6 bg-[#1e293b] hidden sm:block" />
+        <div className="w-px h-6 bg-[#1e293b]" />
 
         {/* Zoom Controls */}
         <div className="flex items-center gap-1">

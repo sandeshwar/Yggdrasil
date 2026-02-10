@@ -1,221 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls, Text, Html, Line } from '@react-three/drei';
-import { Group, Vector3 } from 'three';
+import { useEffect, useRef } from 'react';
 import type { GraphNodeType, GraphEdgeType } from '../../shared/types';
 import { getNodeTypeColor } from '../lib/nodeTypeDetector';
-import * as THREE from 'three';
 
-// ============= 3D NODE COMPONENT =============
-interface Node3DProps {
-  node: GraphNodeType;
-  position: [number, number, number];
-  isSelected: boolean;
-  isHovered: boolean;
-  onClick: (node: GraphNodeType) => void;
-  onHover: (node: GraphNodeType | null) => void;
-}
-
-function Node3D({ node, position, isSelected, isHovered, onClick, onHover }: Node3DProps) {
-  const meshRef = useRef<THREE.Mesh>(null);
-  const groupRef = useRef<Group>(null);
-  const color = getNodeTypeColor(node.type ?? 'FILE');
-
-  // Hover animation
-  useFrame((state) => {
-    if (groupRef.current && isHovered) {
-      groupRef.current.position.y = Math.sin(state.clock.elapsedTime * 2) * 0.2;
-    }
-    if (meshRef.current && (isSelected || isHovered)) {
-      meshRef.current.scale.setScalar(isSelected ? 1.2 : isHovered ? 1.1 : 1);
-    }
-  });
-
-  // Determine size based on node type (larger for better visibility)
-  const size = node.type === 'PAGE' ? 3 : node.type === 'COMPONENT' ? 2.5 : 2;
-
-  return (
-    <group
-      ref={groupRef}
-      position={position}
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick(node);
-      }}
-      onPointerOver={(e) => {
-        e.stopPropagation();
-        onHover(node);
-      }}
-      onPointerOut={() => onHover(null)}
-    >
-      {/* Selection ring */}
-      {isSelected && (
-        <mesh position={[0, 0, -0.5]}>
-          <ringGeometry args={[size * 0.7, size * 0.85, 32]} />
-          <meshBasicMaterial color={color} transparent opacity={0.6} />
-        </mesh>
-      )}
-
-      {/* Main node mesh */}
-      <mesh ref={meshRef} castShadow>
-        {node.type === 'COMPONENT' || node.type === 'PAGE' ? (
-          <boxGeometry args={[size, size, size * 0.3]} />
-        ) : node.type === 'HOOK' ? (
-          <sphereGeometry args={[size * 0.5, 16, 16]} />
-        ) : node.type === 'UTILITY' ? (
-          <octahedronGeometry args={[size * 0.5]} />
-        ) : (
-          <cylinderGeometry args={[size * 0.5, size * 0.5, size * 0.3, 16]} />
-        )}
-        <meshStandardMaterial
-          color={color}
-          emissive={color}
-          emissiveIntensity={isSelected ? 0.5 : isHovered ? 0.3 : 0.1}
-          metalness={0.3}
-          roughness={0.4}
-        />
-      </mesh>
-
-      {/* HTML Label */}
-      <Html
-        position={[0, size + 1, 0]}
-        center
-        distanceFactor={20}
-        style={{
-          transition: 'all 0.2s',
-          opacity: isSelected || isHovered ? 1 : 0.9,
-          pointerEvents: 'none',
-          transform: `scale(${isSelected || isHovered ? 1.2 : 1})`
-        }}
-      >
-        <div
-          className="px-3 py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap"
-          style={{
-            backgroundColor: `${color}30`,
-            color: '#f1f5f9',
-            border: `1px solid ${color}60`,
-            backdropFilter: 'blur(8px)',
-            boxShadow: `0 2px 8px ${color}40`
-          }}
-        >
-          {node.label}
-        </div>
-      </Html>
-
-      {/* Glow effect */}
-      {(isSelected || isHovered) && (
-        <pointLight color={color} intensity={2} distance={3} />
-      )}
-    </group>
-  );
-}
-
-// ============= 3D EDGE COMPONENT =============
-interface Edge3DProps {
-  source: [number, number, number];
-  target: [number, number, number];
-  color: string;
-  animated?: boolean;
-}
-
-function Edge3D({ source, target, color, animated = false }: Edge3DProps) {
-  const points = useMemo(() => [new Vector3(...source), new Vector3(...target)], [source, target]);
-  const offsetRef = useRef(0);
-
-  useFrame((state, delta) => {
-    if (animated) {
-      offsetRef.current = (offsetRef.current + delta * 0.5) % 1;
-    }
-  });
-
-  return (
-    <Line
-      points={points}
-      color={color}
-      lineWidth={2}
-      opacity={0.5}
-      transparent
-      dashed={animated ? true : false}
-      dashSize={animated ? 0.5 : undefined}
-      gapSize={animated ? 0.3 : undefined}
-    />
-  );
-}
-
-// ============= SCENE COMPONENT =============
-interface SceneProps {
-  nodes: GraphNodeType[];
-  edges: GraphEdgeType[];
-  layoutPositions: Map<string, [number, number, number]>;
-  selectedIds: Set<string>;
-  hoveredId: string | null;
-  onSelect: (id: string) => void;
-  onHover: (id: string | null) => void;
-}
-
-function Scene({ nodes, edges, layoutPositions, selectedIds, hoveredId, onSelect, onHover }: SceneProps) {
-  const { camera } = useThree();
-
-  // Setup camera position - look at origin from above and at an angle
-  useEffect(() => {
-    camera.position.set(0, 150, 200);
-    camera.lookAt(0, 0, 0);
-  }, [camera]);
-
-  return (
-    <>
-      {/* Lighting */}
-      <ambientLight intensity={0.4} />
-      <directionalLight position={[10, 20, 10]} intensity={0.8} castShadow />
-      <pointLight position={[-10, 10, -10]} intensity={0.3} color="#3b82f6" />
-      <pointLight position={[10, -10, 10]} intensity={0.3} color="#a855f7" />
-
-      {/* Grid helper */}
-      <gridHelper
-        args={[500, 50, '#1e293b', '#0f172a']}
-        position={[0, -10, 0]}
-      />
-
-      {/* Nodes */}
-      {nodes.map((node) => {
-        const position = layoutPositions.get(node.id) ?? [0, 0, 0];
-        return (
-          <Node3D
-            key={node.id}
-            node={node}
-            position={position}
-            isSelected={selectedIds.has(node.id)}
-            isHovered={hoveredId === node.id}
-            onClick={() => onSelect(node.id)}
-            onHover={(n) => onHover(n?.id ?? null)}
-          />
-        );
-      })}
-
-      {/* Edges */}
-      {edges.map((edge) => {
-        const sourcePos = layoutPositions.get(edge.source);
-        const targetPos = layoutPositions.get(edge.target);
-        if (!sourcePos || !targetPos) return null;
-
-        const color = '#64748b';
-        const isAnimated: boolean = Boolean(hoveredId && (edge.source === hoveredId || edge.target === hoveredId));
-
-        return (
-          <Edge3D
-            key={edge.id}
-            source={sourcePos}
-            target={targetPos}
-            color={color}
-            animated={isAnimated}
-          />
-        );
-      })}
-    </>
-  );
-}
-
-// ============= MAIN CANVAS3D COMPONENT =============
 interface Canvas3DProps {
   nodes: GraphNodeType[];
   edges: GraphEdgeType[];
@@ -230,56 +16,247 @@ export function Canvas3D({
   nodes,
   edges,
   layoutPositions,
-  selectedIds,
-  hoveredId,
-  onSelect,
-  onHover
+  onSelect
 }: Canvas3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const rendererRef = useRef<any>(null);
+
+  useEffect(() => {
+    if (!containerRef.current || rendererRef.current) return;
+
+    const container = containerRef.current;
+    const width = container.clientWidth;
+    const height = container.clientHeight;
+
+    // Import THREE and create the 3D scene
+    import('three').then((THREE) => {
+      // Create scene
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0B1118);
+
+      // Create camera
+      const camera = new THREE.PerspectiveCamera(60, width / height, 1, 10000);
+      camera.position.set(0, 500, 800);
+      camera.lookAt(0, 0, 0);
+
+      // Create renderer
+      const renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: false
+      });
+      renderer.setSize(width, height);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setClearColor(0x0B1118, 1);
+
+      container.appendChild(renderer.domElement);
+      rendererRef.current = renderer;
+
+      // Create a group for all objects
+      const world = new THREE.Group();
+      scene.add(world);
+
+      // Create shared geometry for nodes (smaller size)
+      const nodeGeometry = new THREE.BoxGeometry(40, 40, 40);
+      const nodeMeshes: THREE.Mesh[] = [];
+
+      // Add nodes
+      nodes.forEach((node) => {
+        const pos = layoutPositions.get(node.id) ?? [0, 0, 0];
+        const color = getNodeTypeColor(node.type ?? 'FILE');
+        const material = new THREE.MeshBasicMaterial({ color: color as any });
+        const mesh = new THREE.Mesh(nodeGeometry, material);
+        mesh.position.set(pos[0], pos[1], pos[2]);
+        mesh.userData = { nodeId: node.id };
+        world.add(mesh);
+        nodeMeshes.push(mesh);
+      });
+
+      // Add nodes
+      nodes.forEach((node) => {
+        const pos = layoutPositions.get(node.id) ?? [0, 0, 0];
+        const color = getNodeTypeColor(node.type ?? 'FILE');
+        const material = new THREE.MeshBasicMaterial({ color: color as any });
+        const mesh = new THREE.Mesh(nodeGeometry, material);
+        mesh.position.set(pos[0], pos[1], pos[2]);
+        mesh.userData = { nodeId: node.id };
+        world.add(mesh);
+        nodeMeshes.push(mesh);
+      });
+
+      // Add edges
+      const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.6 });
+      edges.forEach((edge) => {
+        const sourcePos = layoutPositions.get(edge.source);
+        const targetPos = layoutPositions.get(edge.target);
+        if (!sourcePos || !targetPos) return;
+
+        const points = [
+          new THREE.Vector3(sourcePos[0], sourcePos[1], sourcePos[2]),
+          new THREE.Vector3(targetPos[0], targetPos[1], targetPos[2])
+        ];
+        const lineGeom = new THREE.BufferGeometry().setFromPoints(points);
+        const line = new THREE.Line(lineGeom, edgeMaterial);
+        world.add(line);
+      });
+
+      // Camera controls state
+      let isDragging = false;
+      let previousMousePosition = { x: 0, y: 0 };
+      let cameraDistance = 800;
+      let cameraRotationX = 0;
+      let cameraRotationY = 0;
+
+      // Click handler using raycasting
+      const raycaster = new THREE.Raycaster();
+      const mouse = new THREE.Vector2();
+
+      renderer.domElement.addEventListener('click', (e) => {
+        if (isDragging) return;
+        const rect = renderer.domElement.getBoundingClientRect();
+        mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+        raycaster.setFromCamera(mouse, camera);
+        const intersects = raycaster.intersectObjects(nodeMeshes);
+
+        if (intersects.length > 0) {
+          const id = intersects[0].object.userData?.nodeId;
+          if (id) onSelect(id);
+        }
+      });
+
+      // Mouse wheel zoom
+      renderer.domElement.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        cameraDistance += e.deltaY * 0.5;
+        cameraDistance = Math.max(200, Math.min(2000, cameraDistance));
+        updateCameraPosition();
+      }, { passive: false });
+
+      // Mouse drag for rotation
+      renderer.domElement.addEventListener('mousedown', (e) => {
+        isDragging = true;
+        previousMousePosition = { x: e.clientX, y: e.clientY };
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!isDragging) return;
+        const deltaX = e.clientX - previousMousePosition.x;
+        const deltaY = e.clientY - previousMousePosition.y;
+
+        cameraRotationY += deltaX * 0.005;
+        cameraRotationX += deltaY * 0.005;
+        cameraRotationX = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, cameraRotationX));
+
+        updateCameraPosition();
+        previousMousePosition = { x: e.clientX, y: e.clientY };
+      });
+
+      window.addEventListener('mouseup', () => {
+        isDragging = false;
+      });
+
+      function updateCameraPosition() {
+        camera.position.x = Math.sin(cameraRotationY) * Math.cos(cameraRotationX) * cameraDistance;
+        camera.position.y = Math.sin(cameraRotationX) * cameraDistance;
+        camera.position.z = Math.cos(cameraRotationY) * Math.cos(cameraRotationX) * cameraDistance;
+        camera.lookAt(0, 0, 0);
+      }
+
+      // Initial camera position
+      updateCameraPosition();
+
+      // Animation loop (render only, no auto-rotation)
+      const animate = () => {
+        requestAnimationFrame(animate);
+        renderer.render(scene, camera);
+      };
+      animate();
+
+      // Cleanup
+      return () => {
+        rendererRef.current = null;
+        scene.traverse((obj: any) => {
+          if (obj.geometry) obj.geometry.dispose();
+          if (obj.material) obj.material.dispose();
+        });
+        renderer.dispose();
+        if (renderer.domElement.parentNode === container) {
+          container.removeChild(renderer.domElement);
+        }
+      };
+    }).catch(console.error);
+
+    return () => {
+      if (rendererRef.current?.domElement?.parentNode) {
+        rendererRef.current.domElement.parentNode.removeChild(rendererRef.current.domElement);
+      }
+    };
+  }, [nodes.length, edges.length, layoutPositions, onSelect]);
 
   return (
     <div
       ref={containerRef}
-      className="w-full h-full bg-[#0B1118]"
-      style={{ background: 'radial-gradient(ellipse at center, #161F2C 0%, #0B1118 100%)' }}
+      style={{
+        width: '100%',
+        height: '100%',
+        background: '#0B1118',
+        position: 'relative',
+        overflow: 'hidden'
+      }}
     >
-      <Canvas
-        shadows
-        gl={{ antialias: true, alpha: true }}
-        camera={{ position: [0, 150, 200], fov: 50 }}
-      >
-        <Scene
-          nodes={nodes}
-          edges={edges}
-          layoutPositions={layoutPositions}
-          selectedIds={selectedIds}
-          hoveredId={hoveredId}
-          onSelect={onSelect}
-          onHover={onHover}
-        />
-        <OrbitControls
-          makeDefault
-          enableDamping
-          dampingFactor={0.05}
-          minDistance={20}
-          maxDistance={500}
-          maxPolarAngle={Math.PI / 2.1}
-        />
-      </Canvas>
-
-      {/* 3D Controls overlay */}
-      <div className="absolute bottom-4 left-4 p-3 rounded-lg bg-[#1e293b]/80 backdrop-blur-sm border border-[#475569]">
-        <div className="text-xs text-[#94a3b8] space-y-1">
-          <div className="font-medium text-[#e2e8f0] mb-2">3D Controls</div>
-          <div>🖱️ Drag to rotate</div>
-          <div>⚙️ Scroll to zoom</div>
-          <div>⇧ + Drag to pan</div>
+      {/* Controls overlay */}
+      <div style={{
+        position: 'absolute',
+        bottom: '16px',
+        left: '16px',
+        padding: '12px',
+        borderRadius: '8px',
+        background: 'rgba(30, 41, 59, 0.9)',
+        border: '1px solid rgb(71, 85, 105)',
+        color: 'rgb(148, 163, 184)',
+        fontSize: '12px',
+        pointerEvents: 'none'
+      }}>
+        <div style={{ fontWeight: 600, marginBottom: '8px', color: 'rgb(226, 232, 240)' }}>
+          3D View
         </div>
+        <div>🖱️ Drag to rotate</div>
+        <div>⚙️ Scroll to zoom</div>
       </div>
 
-      {/* View info */}
-      <div className="absolute top-4 right-4 px-3 py-1.5 rounded-full bg-[#a855f720] backdrop-blur-sm border border-[#a855f750]">
-        <span className="text-sm font-medium text-[#c084fc]">3D View</span>
+      {/* View badge */}
+      <div style={{
+        position: 'absolute',
+        top: '16px',
+        right: '16px',
+        padding: '8px 16px',
+        borderRadius: '9999px',
+        background: 'rgba(168, 85, 247, 0.2)',
+        border: '1px solid rgba(168, 85, 247, 0.5)',
+        color: 'rgb(192, 132, 252)',
+        fontSize: '14px',
+        fontWeight: 'bold',
+        pointerEvents: 'none'
+      }}>
+        3D
+      </div>
+
+      {/* Node/edge count */}
+      <div style={{
+        position: 'absolute',
+        bottom: '16px',
+        right: '16px',
+        padding: '8px 12px',
+        borderRadius: '8px',
+        background: 'rgba(30, 41, 59, 0.8)',
+        border: '1px solid rgb(71, 85, 105)',
+        color: 'rgb(148, 163, 184)',
+        fontSize: '12px',
+        pointerEvents: 'none'
+      }}>
+        <span style={{ fontWeight: 600, color: 'rgb(226, 232, 240)' }}>{nodes.length}</span> nodes ·
+        <span style={{ fontWeight: 600, color: 'rgb(226, 232, 240)', marginLeft: '4px' }}>{edges.length}</span> edges
       </div>
     </div>
   );

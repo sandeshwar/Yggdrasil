@@ -40,11 +40,11 @@ function FilterSection({ title, children, defaultOpen = true }: FilterSectionPro
           <ChevronDown size={16} />
         )}
       </button>
-      {isOpen && (
+      {isOpen ? (
         <div className="px-2 pb-2">
           {children}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -97,46 +97,70 @@ export function FilterPanel() {
   }
 
   return (
-    <div className="absolute top-4 left-4 z-10 w-72 max-h-[calc(100vh-2rem)] flex flex-col rounded-lg bg-[#0f172a]/95 backdrop-blur-md border border-[#1e293b] shadow-xl">
+    <div
+      style={{
+        position: 'absolute',
+        top: '1rem',
+        left: '1rem',
+        bottom: '1rem',
+        width: '18rem',
+        display: 'flex',
+        flexDirection: 'column',
+        backgroundColor: 'rgba(15, 23, 42, 0.95)',
+        backdropFilter: 'blur(12px)',
+        borderRadius: '0.5rem',
+        border: '1px solid rgb(30, 41, 59)',
+        boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.5)',
+        zIndex: 10,
+      }}
+    >
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-[#1e293b]">
-        <div className="flex items-center gap-2">
-          <Filter size={18} className="text-[#60a5fa]" />
-          <span className="font-medium text-[#e2e8f0]">Filters</span>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.75rem 1rem', borderBottom: '1px solid rgb(30, 41, 59)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <Filter size={18} style={{ color: 'rgb(96, 165, 250)' }} />
+          <span style={{ fontWeight: 500, color: 'rgb(226, 232, 240)' }}>Filters</span>
         </div>
         <button
           onClick={toggleFilterPanel}
-          className="p-1 rounded hover:bg-[#1e293b] transition-colors"
+          style={{ padding: '0.25rem', borderRadius: '0.25rem', background: 'transparent', border: 'none', cursor: 'pointer' }}
           title="Hide Filters"
         >
-          <X size={16} className="text-[#64748b]" />
+          <X size={16} style={{ color: 'rgb(100, 116, 139)' }} />
         </button>
       </div>
 
       {/* Stats */}
-      <div className="px-4 py-2 border-b border-[#1e293b] bg-[#1e293b]/50">
-        <div className="flex justify-between text-xs">
-          <span className="text-[#94a3b8]">Total nodes:</span>
-          <span className="text-[#e2e8f0] font-medium">{nodes.length}</span>
+      <div style={{ padding: '0.5rem 1rem', borderBottom: '1px solid rgb(30, 41, 59)', backgroundColor: 'rgba(30, 41, 59, 0.5)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem' }}>
+          <span style={{ color: 'rgb(148, 163, 184)' }}>Total nodes:</span>
+          <span style={{ color: 'rgb(226, 232, 240)', fontWeight: 500 }}>{nodes.length}</span>
         </div>
       </div>
 
       {/* Scrollable content */}
-      <div className="flex-1 overflow-y-auto custom-scrollbar">
+      <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
         {/* Search */}
-        <div className="p-3 border-b border-[#1e293b]">
+        <div style={{ padding: '0.75rem', borderBottom: '1px solid rgb(30, 41, 59)' }}>
           <input
             type="text"
             value={localSearch}
             onChange={(e) => handleSearchChange(e.target.value)}
             placeholder="Search files..."
-            className="w-full px-3 py-2 text-sm rounded-lg bg-[#1e293b] border border-[#334155] text-[#e2e8f0] placeholder-[#64748b] focus:outline-none focus:border-[#3b82f6] transition-colors"
+            style={{
+              width: '100%',
+              padding: '0.5rem 0.75rem',
+              fontSize: '0.875rem',
+              borderRadius: '0.5rem',
+              backgroundColor: 'rgb(30, 41, 59)',
+              border: '1px solid rgb(51, 65, 85)',
+              color: 'rgb(226, 232, 240)',
+            }}
           />
         </div>
 
         {/* Node Types */}
         <FilterSection title="Node Types" defaultOpen={true}>
-          <div className="space-y-0.5">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
             {NODE_TYPES.map((type) => {
               const count = nodeTypeCounts.get(type) ?? 0;
               const color = getNodeTypeColor(type);
@@ -146,29 +170,45 @@ export function FilterPanel() {
               return (
                 <label
                   key={type}
-                  className={cn(
-                    'flex items-center gap-2 px-2 py-1.5 rounded cursor-pointer',
-                    'hover:bg-[#1e293b] transition-colors',
-                    checked && 'bg-[#1e293b]'
-                  )}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    padding: '0.375rem 0.5rem',
+                    borderRadius: '0.25rem',
+                    cursor: 'pointer',
+                    backgroundColor: checked ? 'rgb(30, 41, 59)' : 'transparent',
+                  }}
                 >
                   <input
                     type="checkbox"
                     checked={checked}
                     onChange={() => toggleNodeTypeFilter(type)}
-                    className="w-4 h-4 rounded border-[#475569] bg-[#0f172a] text-[#3b82f6] focus:ring-0 focus:ring-offset-0"
+                    style={{
+                      width: '1rem',
+                      height: '1rem',
+                      borderRadius: '0.25rem',
+                      border: '1px solid rgb(71, 85, 105)',
+                      backgroundColor: 'rgb(15, 23, 42)',
+                    }}
                   />
                   <div
-                    className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-                    style={{ backgroundColor: color }}
+                    style={{
+                      width: '0.625rem',
+                      height: '0.625rem',
+                      borderRadius: '50%',
+                      flexShrink: 0,
+                      backgroundColor: color,
+                    }}
                   />
-                  <span className={cn(
-                    'text-sm flex-1',
-                    checked ? 'text-[#e2e8f0]' : 'text-[#64748b]'
-                  )}>
+                  <span style={{
+                    fontSize: '0.875rem',
+                    flex: 1,
+                    color: checked ? 'rgb(226, 232, 240)' : 'rgb(100, 116, 139)',
+                  }}>
                     {name}
                   </span>
-                  <span className="text-xs text-[#475569] tabular-nums">
+                  <span style={{ fontSize: '0.75rem', color: 'rgb(71, 85, 105)' }}>
                     {count}
                   </span>
                 </label>
@@ -179,28 +219,38 @@ export function FilterPanel() {
 
         {/* Edge Types */}
         <FilterSection title="Edge Types" defaultOpen={false}>
-          <div className="flex flex-wrap gap-1">
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem' }}>
             {EDGE_TYPES.map((type) => {
               const checked = filterState.visibleEdgeTypes.has(type);
               return (
                 <label
                   key={type}
-                  className={cn(
-                    'flex items-center gap-2 px-2 py-1 rounded cursor-pointer',
-                    'hover:bg-[#1e293b] transition-colors',
-                    checked && 'bg-[#1e293b]'
-                  )}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    padding: '0.25rem 0.5rem',
+                    borderRadius: '0.25rem',
+                    cursor: 'pointer',
+                    backgroundColor: checked ? 'rgb(30, 41, 59)' : 'transparent',
+                  }}
                 >
                   <input
                     type="checkbox"
                     checked={checked}
                     onChange={() => toggleEdgeTypeFilter(type)}
-                    className="w-3.5 h-3.5 rounded border-[#475569] bg-[#0f172a] text-[#3b82f6] focus:ring-0 focus:ring-offset-0"
+                    style={{
+                      width: '0.875rem',
+                      height: '0.875rem',
+                      borderRadius: '0.25rem',
+                      border: '1px solid rgb(71, 85, 105)',
+                      backgroundColor: 'rgb(15, 23, 42)',
+                    }}
                   />
-                  <span className={cn(
-                    'text-xs',
-                    checked ? 'text-[#e2e8f0]' : 'text-[#64748b]'
-                  )}>
+                  <span style={{
+                    fontSize: '0.75rem',
+                    color: checked ? 'rgb(226, 232, 240)' : 'rgb(100, 116, 139)',
+                  }}>
                     {type.toLowerCase()}
                   </span>
                 </label>
@@ -211,18 +261,18 @@ export function FilterPanel() {
 
         {/* Depth Filter */}
         <FilterSection title="Max Depth" defaultOpen={false}>
-          <div className="px-2 py-2">
+          <div style={{ padding: '0.5rem' }}>
             <input
               type="range"
               min={1}
               max={20}
               value={filterState.maxDepth}
               onChange={(e) => setMaxDepth(Number(e.target.value))}
-              className="w-full accent-[#3b82f6]"
+              style={{ width: '100%', accentColor: 'rgb(59, 130, 246)' }}
             />
-            <div className="flex justify-between text-xs text-[#64748b] mt-1">
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: 'rgb(100, 116, 139)', marginTop: '0.25rem' }}>
               <span>1</span>
-              <span className="text-[#e2e8f0]">{filterState.maxDepth}</span>
+              <span style={{ color: 'rgb(226, 232, 240)' }}>{filterState.maxDepth}</span>
               <span>20</span>
             </div>
           </div>
@@ -230,10 +280,27 @@ export function FilterPanel() {
       </div>
 
       {/* Footer */}
-      <div className="p-3 border-t border-[#1e293b]">
+      <div style={{ padding: '0.75rem', borderTop: '1px solid rgb(30, 41, 59)' }}>
         <button
           onClick={clearFilters}
-          className="w-full px-3 py-2 text-sm rounded-lg bg-[#1e293b] text-[#94a3b8] hover:text-[#e2e8f0] hover:bg-[#334155] transition-colors"
+          style={{
+            width: '100%',
+            padding: '0.5rem 0.75rem',
+            fontSize: '0.875rem',
+            borderRadius: '0.5rem',
+            backgroundColor: 'rgb(30, 41, 59)',
+            color: 'rgb(148, 163, 184)',
+            border: 'none',
+            cursor: 'pointer',
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.backgroundColor = 'rgb(51, 65, 85)';
+            e.currentTarget.style.color = 'rgb(226, 232, 240)';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.backgroundColor = 'rgb(30, 41, 59)';
+            e.currentTarget.style.color = 'rgb(148, 163, 184)';
+          }}
         >
           Clear All Filters
         </button>

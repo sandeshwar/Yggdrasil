@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import { Filter } from 'lucide-react';
 import type { AnalysisResult, RecentProject } from '../shared/types';
 import { FileTree } from './components/FileTree';
 import { Inspector } from './components/Inspector';
@@ -46,7 +45,8 @@ export function App() {
     }
     const layout = compute3DLayout(layoutAlgorithm, nodes, edges);
     // Map layout to positions, ensuring Z is always 0 for clean flat visualization
-    return new Map(layout.map((node) => [node.id, [node.x, node.y, 0] as [number, number, number]]));
+    const positionMap = new Map(layout.map((node) => [node.id, [node.x, node.y, 0] as [number, number, number]]));
+    return positionMap;
   }, [nodes, edges, layoutAlgorithm]);
 
   // Filtered nodes based on filters
@@ -244,17 +244,6 @@ export function App() {
                 onCenterView={() => {}}
               />
 
-              {/* Filter Panel Toggle Button (when collapsed) */}
-              {!showFilterPanel && (
-                <button
-                  onClick={toggleFilterPanel}
-                  className="absolute top-4 left-4 z-10 p-2 rounded-lg bg-[#1e293b] border border-[#475569] hover:border-[#64748b]"
-                  title="Show Filters"
-                >
-                  <Filter size={18} className="text-[#94a3b8]" />
-                </button>
-              )}
-
               {/* Filter Panel */}
               <FilterPanel />
 
@@ -269,15 +258,17 @@ export function App() {
                   onNodeDoubleClick={handleNodeDoubleClick}
                 />
               ) : (
-                <Canvas3D
-                  nodes={filteredNodes}
-                  edges={filteredEdges}
-                  layoutPositions={layout3D}
-                  selectedIds={selectedIds}
-                  hoveredId={hoveredId}
-                  onSelect={handleNodeClick}
-                  onHover={setHoveredId}
-                />
+                <>
+                  <Canvas3D
+                    nodes={filteredNodes}
+                    edges={filteredEdges}
+                    layoutPositions={layout3D}
+                    selectedIds={selectedIds}
+                    hoveredId={hoveredId}
+                    onSelect={handleNodeClick}
+                    onHover={setHoveredId}
+                  />
+                </>
               )}
             </>
           )}
