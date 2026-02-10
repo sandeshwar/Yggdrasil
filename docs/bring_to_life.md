@@ -1090,22 +1090,22 @@ const SPACING = {
 
 ## 8. Feature Roadmap
 
-### Phase 1: MVP (0-3 months)
+### Phase 1: MVP (0-3 months) ✅ **COMPLETED**
 
 **Goal:** Functional desktop app that visualizes JS/TS codebases
 
-- [ ] Project scaffolding (Electron + React + TS)
-- [ ] Basic AST parser for TypeScript/JavaScript
-- [ ] Simple dependency graph construction
-- [ ] 2D graph visualization (React Flow)
-- [ ] File tree sidebar
-- [ ] Node inspector panel
-- [ ] Local folder import
-- [ ] Demo project data
-- [ ] Recent projects list
-- [ ] Basic search (filename)
+- [x] Project scaffolding (Electron + React + TS)
+- [x] Basic AST parser for TypeScript/JavaScript
+- [x] Simple dependency graph construction
+- [x] 2D graph visualization (React Flow)
+- [x] File tree sidebar
+- [x] Node inspector panel
+- [x] Local folder import
+- [x] Demo project data
+- [x] Recent projects list
+- [x] Basic search (filename)
 
-**Deliverable:** Usable tool for small React/Next.js projects (<1000 files)
+**Deliverable:** Usable tool for small React/Next.js projects (<1000 files) ✅
 
 ### Phase 2: Enhanced Visualization (1-2 months)
 

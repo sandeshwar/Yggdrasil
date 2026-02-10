@@ -14,17 +14,22 @@ async function createWindow(): Promise<void> {
     width: 1400,
     height: 900,
     webPreferences: {
-      preload: path.join(__dirname, '../preload/index.js'),
+      preload: path.join(__dirname, '../../preload/preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false
     }
   });
 
   if (isDev) {
-    await win.loadURL('http://localhost:5173');
-    win.webContents.openDevTools({ mode: 'detach' });
+    try {
+      await win.loadURL('http://localhost:5173');
+      win.webContents.openDevTools({ mode: 'detach' });
+    } catch {
+      await win.loadFile(path.join(__dirname, '../../../dist/index.html'));
+      win.webContents.openDevTools({ mode: 'detach' });
+    }
   } else {
-    await win.loadFile(path.join(__dirname, '../../dist/index.html'));
+    await win.loadFile(path.join(__dirname, '../../../dist/index.html'));
   }
 }
 
@@ -45,7 +50,7 @@ ipcMain.handle('analyze-project', async (_event, projectPath: string) => {
 });
 
 ipcMain.handle('load-demo-project', async () => {
-  const demoPath = path.resolve(__dirname, '../../demo-project');
+  const demoPath = path.resolve(__dirname, '../../../demo-project');
   return analyzeProject(demoPath);
 });
 

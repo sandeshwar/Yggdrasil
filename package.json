@@ -2,7 +2,7 @@
   "name": "yggdrasil-mvp",
   "version": "0.1.0",
   "private": true,
-  "main": "dist-electron/main/main.js",
+  "main": "dist-electron/main/main/main.js",
   "type": "module",
   "scripts": {
     "dev": "concurrently -k \"npm:dev:renderer\" \"npm:dev:main\" \"npm:dev:preload\" \"npm:dev:electron\"",
