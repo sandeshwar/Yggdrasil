@@ -1,0 +1,235 @@
+import { useState } from 'react';
+import {
+  Box,
+  Globe,
+  ListTree,
+  Workflow,
+  Plus,
+  Minus,
+  Maximize,
+  Map,
+  Camera,
+  Settings,
+  HelpCircle
+} from 'lucide-react';
+import { cn } from '../lib/utils';
+import { useGraphStore } from '../store/useGraphStore';
+import type { LayoutAlgorithm, ViewMode } from '../../shared/types';
+
+// ============= LAYOUT OPTIONS =============
+const LAYOUT_OPTIONS: Array<{ value: LayoutAlgorithm; label: string; icon: React.ReactNode }> = [
+  { value: 'grid', label: 'Grid', icon: <Box size={16} /> },
+  { value: 'force-directed', label: 'Force', icon: <Workflow size={16} /> },
+  { value: 'hierarchical', label: 'Tree', icon: <ListTree size={16} /> },
+  { value: 'circular', label: 'Circular', icon: <Globe size={16} /> }
+];
+
+// ============= SELECT COMPONENT =============
+interface SelectProps {
+  value: string;
+  options: Array<{ value: string; label: string; icon?: React.ReactNode }>;
+  onChange: (value: string) => void;
+  className?: string;
+}
+
+function Select({ value, options, onChange, className }: SelectProps) {
+  const [isOpen, setIsOpen] = useState(false);
+  const selectedOption = options.find((o) => o.value === value);
+
+  return (
+    <div className={cn('relative', className)}>
+      <button
+        onClick={() => setIsOpen(!isOpen)}
+        className={cn(
+          'flex items-center gap-2 px-3 py-2 rounded-lg',
+          'bg-[#1e293b] border border-[#475569]',
+          'hover:border-[#64748b] transition-colors',
+          'text-sm text-[#e2e8f0]'
+        )}
+      >
+        {selectedOption?.icon}
+        <span>{selectedOption?.label ?? 'Select'}</span>
+      </button>
+
+      {isOpen && (
+        <>
+          {/* Backdrop */}
+          <div
+            className="fixed inset-0 z-10"
+            onClick={() => setIsOpen(false)}
+          />
+
+          {/* Dropdown */}
+          <div className="absolute top-full left-0 mt-1 z-20 min-w-[150px] rounded-lg bg-[#1e293b] border border-[#475569] shadow-xl overflow-hidden">
+            {options.map((option) => (
+              <button
+                key={option.value}
+                onClick={() => {
+                  onChange(option.value);
+                  setIsOpen(false);
+                }}
+                className={cn(
+                  'w-full flex items-center gap-2 px-3 py-2 text-sm text-left',
+                  'hover:bg-[#334155] transition-colors',
+                  value === option.value
+                    ? 'text-[#60a5fa] bg-[#3b82f610]'
+                    : 'text-[#94a3b8]'
+                )}
+              >
+                {option.icon}
+                <span>{option.label}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ============= ICON BUTTON =============
+interface IconButtonProps {
+  icon: React.ReactNode;
+  label: string;
+  onClick: () => void;
+  isActive?: boolean;
+  disabled?: boolean;
+}
+
+function IconButton({ icon, label, onClick, isActive, disabled }: IconButtonProps) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={cn(
+        'p-2 rounded-lg transition-all',
+        'bg-[#1e293b] border border-[#475569]',
+        'hover:border-[#64748b] hover:bg-[#334155]',
+        isActive && 'border-[#3b82f6] bg-[#3b82f620]',
+        disabled && 'opacity-50 cursor-not-allowed'
+      )}
+      title={label}
+    >
+      {icon}
+    </button>
+  );
+}
+
+// ============= CONTROLS BAR COMPONENT =============
+interface ControlsBarProps {
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  onFitView?: () => void;
+  onCenterView?: () => void;
+}
+
+export function ControlsBar({
+  onZoomIn,
+  onZoomOut,
+  onFitView,
+  onCenterView
+}: ControlsBarProps) {
+  const {
+    viewMode,
+    setViewMode,
+    layoutAlgorithm,
+    setLayoutAlgorithm,
+    showMinimap,
+    toggleMinimap
+  } = useGraphStore();
+
+  const handleViewToggle = () => {
+    setViewMode(viewMode === '2d' ? '3d' : '2d');
+  };
+
+  return (
+    <div className="absolute top-4 left-1/2 -translate-x-1/2 z-10">
+      <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0f172a]/95 backdrop-blur-md border border-[#1e293b] shadow-xl">
+        {/* View Toggle */}
+        <button
+          onClick={handleViewToggle}
+          className={cn(
+            'flex items-center gap-2 px-3 py-2 rounded-lg transition-all',
+            'text-sm font-medium',
+            viewMode === '2d'
+              ? 'bg-[#3b82f620] text-[#60a5fa] border border-[#3b82f650]'
+              : 'bg-[#a855f720] text-[#c084fc] border border-[#a855f750]'
+          )}
+        >
+          {viewMode === '2d' ? (
+            <>
+              <Box size={16} />
+              <span>2D</span>
+            </>
+          ) : (
+            <>
+              <Globe size={16} />
+              <span>3D</span>
+            </>
+          )}
+        </button>
+
+        {/* Separator */}
+        <div className="w-px h-6 bg-[#1e293b]" />
+
+        {/* Layout Selector */}
+        <Select
+          value={layoutAlgorithm}
+          options={LAYOUT_OPTIONS}
+          onChange={(value) => setLayoutAlgorithm(value as LayoutAlgorithm)}
+          className="hidden sm:block"
+        />
+
+        {/* Separator */}
+        <div className="w-px h-6 bg-[#1e293b] hidden sm:block" />
+
+        {/* Zoom Controls */}
+        <div className="flex items-center gap-1">
+          <IconButton
+            icon={<Plus size={16} className="text-[#94a3b8]" />}
+            label="Zoom In"
+            onClick={onZoomIn ?? (() => {})}
+          />
+          <IconButton
+            icon={<Minus size={16} className="text-[#94a3b8]" />}
+            label="Zoom Out"
+            onClick={onZoomOut ?? (() => {})}
+          />
+        </div>
+
+        {/* Separator */}
+        <div className="w-px h-6 bg-[#1e293b]" />
+
+        {/* View Controls */}
+        <div className="flex items-center gap-1">
+          <IconButton
+            icon={<Maximize size={16} className="text-[#94a3b8]" />}
+            label="Fit View"
+            onClick={onFitView ?? (() => {})}
+          />
+          <IconButton
+            icon={<Camera size={16} className="text-[#94a3b8]" />}
+            label="Center View"
+            onClick={onCenterView ?? (() => {})}
+          />
+          <IconButton
+            icon={<Map size={16} className="text-[#94a3b8]" />}
+            label="Toggle Minimap"
+            onClick={toggleMinimap}
+            isActive={showMinimap}
+          />
+        </div>
+      </div>
+
+      {/* Keyboard shortcuts hint */}
+      <div className="hidden lg:flex absolute -bottom-8 left-1/2 -translate-x-1/2 items-center gap-4 text-xs text-[#64748b]">
+        <span>Ctrl+2: 2D</span>
+        <span>Ctrl+3: 3D</span>
+        <span>Scroll: Zoom</span>
+        <span>Drag: Pan</span>
+      </div>
+    </div>
+  );
+}
+
+ControlsBar.displayName = 'ControlsBar';

@@ -2,10 +2,98 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
 import { parse as babelParse } from '@babel/parser';
-import type { AnalysisResult, GraphEdgeType, GraphNodeType } from '../shared/types.js';
+import type { AnalysisResult, GraphEdgeType, GraphNodeType, NodeType } from '../shared/types.js';
 
-const EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx']);
-const IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', '.next', 'build']);
+const EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.css', '.scss', '.sass', '.less']);
+const IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', '.next', 'build', 'coverage', 'out']);
+
+// ============= NODE TYPE DETECTION (BACKEND) =============
+function detectNodeTypeFromPath(filePath: string): NodeType {
+  const normalizedPath = filePath.replace(/\\/g, '/').toLowerCase();
+  const basename = filePath.split('/').pop()?.split('\\').pop() ?? '';
+  const ext = path.extname(filePath).toLowerCase();
+
+  // Test files
+  if (
+    normalizedPath.includes('__tests__/') ||
+    normalizedPath.includes('/test/') ||
+    normalizedPath.includes('/tests/') ||
+    /\.test\.(ts|tsx|js|jsx)$/.test(normalizedPath) ||
+    /\.spec\.(ts|tsx|js|jsx)$/.test(normalizedPath) ||
+    /^test_/.test(basename) ||
+    /^spec_/.test(basename)
+  ) {
+    return 'TEST';
+  }
+
+  // Style files
+  if (['.css', '.scss', '.sass', '.less', '.styl', '.stylus'].includes(ext)) {
+    return 'STYLE';
+  }
+
+  // Config files
+  if (
+    /\.config\.(js|ts|mjs|cjs|json)$/.test(normalizedPath) ||
+    /\.(rc|rc\.js|rc\.ts|rc\.json)$/.test(basename) ||
+    /^(tsconfig|jsconfig|vite|webpack|babel|eslint|prettier|tailwind|postcss)\./.test(basename) ||
+    /^\.env/.test(basename)
+  ) {
+    return 'CONFIG';
+  }
+
+  // Type definition files
+  if (
+    /\.d\.ts$/.test(normalizedPath) ||
+    /.*\.types\.(ts|tsx)$/.test(normalizedPath) ||
+    /types\//.test(normalizedPath)
+  ) {
+    return 'TYPE';
+  }
+
+  // Components
+  if (
+    normalizedPath.includes('/components/') ||
+    normalizedPath.includes('/views/') ||
+    /\.component\.(ts|tsx|js|jsx)$/.test(normalizedPath) ||
+    /\.view\.(ts|tsx|js|jsx)$/.test(normalizedPath) ||
+    (/^[A-Z]/.test(basename) && ['.tsx', '.jsx'].includes(ext))
+  ) {
+    // But not hooks
+    if (!/^use[A-Z]/.test(basename)) {
+      return 'COMPONENT';
+    }
+  }
+
+  // Hooks
+  if (/^use[A-Z]/.test(basename) && normalizedPath.includes('/hooks/')) {
+    return 'HOOK';
+  }
+
+  // Pages/Routes
+  if (
+    normalizedPath.includes('/pages/') ||
+    normalizedPath.includes('/routes/') ||
+    normalizedPath.includes('/app/') && basename === 'page.tsx' ||
+    /\.page\.(ts|tsx|js|jsx)$/.test(normalizedPath) ||
+    /\.route\.(ts|tsx|js|jsx)$/.test(normalizedPath)
+  ) {
+    return 'PAGE';
+  }
+
+  // Utilities
+  if (
+    normalizedPath.includes('/utils/') ||
+    normalizedPath.includes('/lib/') ||
+    normalizedPath.includes('/helpers/') ||
+    normalizedPath.includes('/common/') ||
+    /\.util\.(ts|tsx|js|jsx)$/.test(normalizedPath) ||
+    /\.helper\.(ts|tsx|js|jsx)$/.test(normalizedPath)
+  ) {
+    return 'UTILITY';
+  }
+
+  return 'FILE';
+}
 
 async function walk(dir: string, root = dir, files: string[] = []): Promise<string[]> {
   const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -100,16 +188,25 @@ export async function analyzeProject(projectPath: string): Promise<AnalysisResul
     const content = await fs.readFile(fullPath, 'utf8');
     const ext = path.extname(file);
 
+    // Detect node type
+    const nodeType = detectNodeTypeFromPath(file);
+
+    // Only process JS/TS files for imports
     let rawImports: string[] = [];
-    try {
-      rawImports = ext === '.js' || ext === '.jsx' ? extractImportsJs(content) : extractImportsTs(content, file);
-    } catch {
-      rawImports = [];
+    if (['.ts', '.tsx', '.js', '.jsx'].includes(ext)) {
+      try {
+        rawImports = ext === '.js' || ext === '.jsx' ? extractImportsJs(content) : extractImportsTs(content, file);
+      } catch {
+        rawImports = [];
+      }
     }
 
     const resolvedImports = rawImports
       .map((imp) => resolveImport(file, imp, filesSet))
       .filter((value): value is string => Boolean(value));
+
+    const lines = content.split(/\r?\n/).length;
+    const previewLines = content.split(/\r?\n/).slice(0, 20);
 
     nodes.push({
       id: file,
@@ -117,15 +214,17 @@ export async function analyzeProject(projectPath: string): Promise<AnalysisResul
       path: file,
       imports: resolvedImports,
       importedBy: [],
-      lines: content.split(/\r?\n/).length,
-      preview: content.split(/\r?\n/).slice(0, 20).join('\n')
+      lines,
+      preview: previewLines.join('\n'),
+      type: nodeType
     });
 
     for (const imp of resolvedImports) {
       edges.push({
         id: `${file}->${imp}`,
         source: file,
-        target: imp
+        target: imp,
+        type: 'IMPORTS'
       });
     }
   }
@@ -135,10 +234,20 @@ export async function analyzeProject(projectPath: string): Promise<AnalysisResul
     nodesById.get(edge.target)?.importedBy.push(edge.source);
   }
 
+  // Calculate language stats
+  const languageStats: Record<string, number> = {};
+  for (const file of filesSet) {
+    const ext = path.extname(file);
+    const lang = ext === '.tsx' || ext === '.jsx' ? 'JSX' : ext === '.ts' || ext === '.js' ? 'JavaScript' : ext === '.css' || ext === '.scss' || ext === '.sass' ? 'CSS' : 'Other';
+    languageStats[lang] = (languageStats[lang] ?? 0) + 1;
+  }
+
   return {
     projectPath,
     nodes,
     edges,
-    files: [...filesSet]
+    files: [...filesSet],
+    projectName: path.basename(projectPath),
+    languageStats
   };
 }

@@ -1,0 +1,426 @@
+import { create } from 'zustand';
+import { devtools } from 'zustand/middleware';
+import type {
+  GraphNodeType,
+  GraphEdgeType,
+  NodeType,
+  EdgeType,
+  LayoutAlgorithm,
+  ViewMode,
+  FilterState,
+  CameraState,
+  SelectionState
+} from '../../shared/types';
+
+// ============= STORE STATE =============
+interface GraphStore {
+  // ============= DATA =============
+  nodes: GraphNodeType[];
+  edges: GraphEdgeType[];
+  projectPath: string | null;
+  projectName: string | null;
+
+  // ============= VIEW STATE =============
+  viewMode: ViewMode;
+  layoutAlgorithm: LayoutAlgorithm;
+
+  // ============= SELECTION =============
+  selectedIds: Set<string>;
+  hoveredId: string | null;
+
+  // ============= FILTERS =============
+  filterState: FilterState;
+
+  // ============= CAMERA =============
+  cameraState: CameraState;
+
+  // ============= UI STATE =============
+  showMinimap: boolean;
+  showFilterPanel: boolean;
+  showInspector: boolean;
+  sidebarCollapsed: boolean;
+
+  // ============= PERFORMANCE =============
+  maxVisibleNodes: number;
+
+  // ============= ACTIONS =============
+  setGraphData: (nodes: GraphNodeType[], edges: GraphEdgeType[], projectPath: string) => void;
+  clearGraphData: () => void;
+
+  setViewMode: (mode: ViewMode) => void;
+  setLayoutAlgorithm: (algorithm: LayoutAlgorithm) => void;
+
+  setSelectedIds: (ids: Set<string> | string[]) => void;
+  addSelectedId: (id: string) => void;
+  removeSelectedId: (id: string) => void;
+  toggleSelectedId: (id: string) => void;
+  clearSelection: () => void;
+
+  setHoveredId: (id: string | null) => void;
+
+  setFilterState: (filters: Partial<FilterState>) => void;
+  toggleNodeTypeFilter: (type: NodeType) => void;
+  toggleEdgeTypeFilter: (type: EdgeType) => void;
+  setMaxDepth: (depth: number) => void;
+  setSearchQuery: (query: string) => void;
+  clearFilters: () => void;
+
+  setCameraState: (state: Partial<CameraState>) => void;
+  resetCamera: () => void;
+
+  toggleMinimap: () => void;
+  toggleFilterPanel: () => void;
+  toggleInspector: () => void;
+  toggleSidebar: () => void;
+
+  reset: () => void;
+}
+
+// ============= INITIAL VALUES =============
+const createInitialFilterState = (): FilterState => ({
+  visibleNodeTypes: new Set<NodeType>(['FILE', 'COMPONENT', 'FUNCTION', 'CLASS', 'HOOK', 'MODULE', 'PAGE', 'UTILITY', 'STYLE', 'TYPE', 'ENUM', 'CONSTANT', 'CONFIG']),
+  visibleEdgeTypes: new Set<EdgeType>(['IMPORTS', 'EXPORTS', 'CALLS', 'EXTENDS', 'IMPLEMENTS', 'USES', 'CONTAINS', 'RENDER', 'PROVIDES']),
+  maxDepth: 10,
+  searchQuery: ''
+});
+
+const createInitialCameraState = (): CameraState => ({
+  position: { x: 0, y: 0, z: 500 },
+  target: { x: 0, y: 0, z: 0 },
+  zoom: 1
+});
+
+// ============= STORE CREATION =============
+export const useGraphStore = create<GraphStore>()(
+  devtools(
+    (set, get) => ({
+      // ============= INITIAL STATE =============
+      nodes: [],
+      edges: [],
+      projectPath: null,
+      projectName: null,
+
+      viewMode: '2d',
+      layoutAlgorithm: 'grid',
+
+      selectedIds: new Set(),
+      hoveredId: null,
+
+      filterState: createInitialFilterState(),
+      cameraState: createInitialCameraState(),
+
+      showMinimap: true,
+      showFilterPanel: true,
+      showInspector: true,
+      sidebarCollapsed: false,
+
+      maxVisibleNodes: 1000,
+
+      // ============= ACTIONS =============
+      setGraphData: (nodes, edges, projectPath) => {
+        set({
+          nodes,
+          edges,
+          projectPath,
+          projectName: projectPath.split(/[/\\]/).pop() ?? null
+        }, false, 'setGraphData');
+      },
+
+      clearGraphData: () => {
+        set({
+          nodes: [],
+          edges: [],
+          projectPath: null,
+          projectName: null,
+          selectedIds: new Set(),
+          hoveredId: null
+        }, false, 'clearGraphData');
+      },
+
+      setViewMode: (mode) => {
+        set({ viewMode: mode }, false, 'setViewMode');
+      },
+
+      setLayoutAlgorithm: (algorithm) => {
+        set({ layoutAlgorithm: algorithm }, false, 'setLayoutAlgorithm');
+      },
+
+      setSelectedIds: (ids) => {
+        set({
+          selectedIds: ids instanceof Set ? ids : new Set(ids)
+        }, false, 'setSelectedIds');
+      },
+
+      addSelectedId: (id) => {
+        set((state) => ({
+          selectedIds: new Set(state.selectedIds).add(id)
+        }), false, 'addSelectedId');
+      },
+
+      removeSelectedId: (id) => {
+        set((state) => {
+          const newSet = new Set(state.selectedIds);
+          newSet.delete(id);
+          return { selectedIds: newSet };
+        }, false, 'removeSelectedId');
+      },
+
+      toggleSelectedId: (id) => {
+        set((state) => {
+          const newSet = new Set(state.selectedIds);
+          if (newSet.has(id)) {
+            newSet.delete(id);
+          } else {
+            newSet.add(id);
+          }
+          return { selectedIds: newSet };
+        }, false, 'toggleSelectedId');
+      },
+
+      clearSelection: () => {
+        set({ selectedIds: new Set() }, false, 'clearSelection');
+      },
+
+      setHoveredId: (id) => {
+        set({ hoveredId: id }, false, 'setHoveredId');
+      },
+
+      setFilterState: (filters) => {
+        set((state) => ({
+          filterState: { ...state.filterState, ...filters }
+        }), false, 'setFilterState');
+      },
+
+      toggleNodeTypeFilter: (type) => {
+        set((state) => {
+          const newSet = new Set(state.filterState.visibleNodeTypes);
+          if (newSet.has(type)) {
+            newSet.delete(type);
+          } else {
+            newSet.add(type);
+          }
+          return {
+            filterState: { ...state.filterState, visibleNodeTypes: newSet }
+          };
+        }, false, 'toggleNodeTypeFilter');
+      },
+
+      toggleEdgeTypeFilter: (type) => {
+        set((state) => {
+          const newSet = new Set(state.filterState.visibleEdgeTypes);
+          if (newSet.has(type)) {
+            newSet.delete(type);
+          } else {
+            newSet.add(type);
+          }
+          return {
+            filterState: { ...state.filterState, visibleEdgeTypes: newSet }
+          };
+        }, false, 'toggleEdgeTypeFilter');
+      },
+
+      setMaxDepth: (depth) => {
+        set((state) => ({
+          filterState: { ...state.filterState, maxDepth: depth }
+        }), false, 'setMaxDepth');
+      },
+
+      setSearchQuery: (query) => {
+        set((state) => ({
+          filterState: { ...state.filterState, searchQuery: query }
+        }), false, 'setSearchQuery');
+      },
+
+      clearFilters: () => {
+        set({ filterState: createInitialFilterState() }, false, 'clearFilters');
+      },
+
+      setCameraState: (state) => {
+        set((prevState) => ({
+          cameraState: { ...prevState.cameraState, ...state }
+        }), false, 'setCameraState');
+      },
+
+      resetCamera: () => {
+        set({ cameraState: createInitialCameraState() }, false, 'resetCamera');
+      },
+
+      toggleMinimap: () => {
+        set((state) => ({ showMinimap: !state.showMinimap }), false, 'toggleMinimap');
+      },
+
+      toggleFilterPanel: () => {
+        set((state) => ({ showFilterPanel: !state.showFilterPanel }), false, 'toggleFilterPanel');
+      },
+
+      toggleInspector: () => {
+        set((state) => ({ showInspector: !state.showInspector }), false, 'toggleInspector');
+      },
+
+      toggleSidebar: () => {
+        set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed }), false, 'toggleSidebar');
+      },
+
+      reset: () => {
+        set({
+          nodes: [],
+          edges: [],
+          projectPath: null,
+          projectName: null,
+          viewMode: '2d',
+          layoutAlgorithm: 'grid',
+          selectedIds: new Set(),
+          hoveredId: null,
+          filterState: createInitialFilterState(),
+          cameraState: createInitialCameraState(),
+          showMinimap: true,
+          showFilterPanel: true,
+          showInspector: true,
+          sidebarCollapsed: false
+        }, false, 'reset');
+      }
+    }),
+    { name: 'GraphStore', enabled: import.meta.env.DEV }
+  )
+);
+
+// ============= SELECTORS =============
+
+/**
+ * Gets filtered nodes based on current filter state
+ */
+export const selectFilteredNodes = (state: GraphStore): GraphNodeType[] => {
+  const { nodes, filterState } = state;
+  const { visibleNodeTypes, searchQuery } = filterState;
+
+  return nodes.filter((node) => {
+    // Type filter
+    const nodeType = node.type ?? 'FILE';
+    if (!visibleNodeTypes.has(nodeType)) {
+      return false;
+    }
+
+    // Search filter
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase();
+      return (
+        node.label.toLowerCase().includes(query) ||
+        node.path.toLowerCase().includes(query)
+      );
+    }
+
+    return true;
+  });
+};
+
+/**
+ * Gets filtered edges based on current filter state
+ */
+export const selectFilteredEdges = (state: GraphStore): GraphEdgeType[] => {
+  const { edges, filterState, selectedIds } = state;
+  const filteredNodes = selectFilteredNodes(state);
+  const visibleNodeIds = new Set(filteredNodes.map((n) => n.id));
+  const { visibleEdgeTypes } = filterState;
+
+  // If nodes are selected, only show edges connected to selected nodes
+  const hasSelection = selectedIds.size > 0;
+
+  return edges.filter((edge) => {
+    // Check if both endpoints are visible
+    if (!visibleNodeIds.has(edge.source) || !visibleNodeIds.has(edge.target)) {
+      return false;
+    }
+
+    // Edge type filter
+    const edgeType = edge.type ?? 'IMPORTS';
+    if (!visibleEdgeTypes.has(edgeType)) {
+      return false;
+    }
+
+    // If selection exists, only show edges connected to selection
+    if (hasSelection) {
+      return Array.from(selectedIds).some((id) =>
+        edge.source === id || edge.target === id
+      );
+    }
+
+    return true;
+  });
+};
+
+/**
+ * Gets the first selected node
+ */
+export const selectSelectedNode = (state: GraphStore): GraphNodeType | null => {
+  const firstId = Array.from(state.selectedIds)[0];
+  return state.nodes.find((n) => n.id === firstId) ?? null;
+};
+
+/**
+ * Gets node by ID
+ */
+export const selectNodeById = (state: GraphStore, id: string): GraphNodeType | undefined => {
+  return state.nodes.find((n) => n.id === id);
+};
+
+/**
+ * Gets connected nodes for a given node
+ */
+export const selectConnectedNodes = (state: GraphStore, nodeId: string): {
+  incoming: GraphNodeType[];
+  outgoing: GraphNodeType[];
+} => {
+  const node = state.nodes.find((n) => n.id === nodeId);
+  if (!node) {
+    return { incoming: [], outgoing: [] };
+  }
+
+  const incoming = state.nodes.filter((n) => n.imports?.includes(nodeId) ?? false);
+  const outgoing = (node.imports ?? [])
+    .map((id) => state.nodes.find((n) => n.id === id))
+    .filter((n): n is GraphNodeType => n !== undefined);
+
+  return { incoming, outgoing };
+};
+
+/**
+ * Gets node type statistics
+ */
+export const selectNodeTypeStats = (state: GraphStore): Map<NodeType, number> => {
+  const stats = new Map<NodeType, number>();
+  state.nodes.forEach((node) => {
+    const type = node.type ?? 'FILE';
+    stats.set(type, (stats.get(type) ?? 0) + 1);
+  });
+  return stats;
+};
+
+// ============= HOOKS =============
+
+/**
+ * Hook to get filtered nodes
+ */
+export const useFilteredNodes = () => {
+  return useGraphStore(selectFilteredNodes);
+};
+
+/**
+ * Hook to get filtered edges
+ */
+export const useFilteredEdges = () => {
+  return useGraphStore(selectFilteredEdges);
+};
+
+/**
+ * Hook to get selected node
+ */
+export const useSelectedNode = () => {
+  return useGraphStore(selectSelectedNode);
+};
+
+/**
+ * Hook to get node type stats
+ */
+export const useNodeTypeStats = () => {
+  return useGraphStore(selectNodeTypeStats);
+};
