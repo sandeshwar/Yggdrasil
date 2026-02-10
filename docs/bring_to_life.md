@@ -1094,7 +1094,7 @@ const SPACING = {
 
 **Goal:** Functional desktop app that visualizes JS/TS codebases
 
-- [x] Project scaffolding (Electron + React + TS)
+- [ ] Project scaffolding (Electron + React + TS)
 - [ ] Basic AST parser for TypeScript/JavaScript
 - [ ] Simple dependency graph construction
 - [ ] 2D graph visualization (React Flow)
