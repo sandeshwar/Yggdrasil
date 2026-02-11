@@ -1,0 +1,191 @@
+import { describe, it, expect } from 'vitest';
+import type { GraphNodeType } from '@shared/types';
+import {
+  exportToMermaid,
+  exportToPlantUML,
+  DiagramExportOptions,
+  MermaidDirection,
+  PlantUMLArrowStyle
+} from '@main/analysis/diagramExport';
+
+describe('Diagram Export', () => {
+  const mockNodes: GraphNodeType[] = [
+    {
+      id: 'app',
+      label: 'App.tsx',
+      path: 'src/App.tsx',
+      imports: ['header', 'sidebar', 'content'],
+      importedBy: [],
+      lines: 50
+    },
+    {
+      id: 'header',
+      label: 'Header.tsx',
+      path: 'src/components/Header.tsx',
+      imports: ['logo', 'nav'],
+      importedBy: ['app'],
+      lines: 30
+    },
+    {
+      id: 'sidebar',
+      label: 'Sidebar.tsx',
+      path: 'src/components/Sidebar.tsx',
+      imports: [],
+      importedBy: ['app'],
+      lines: 40
+    },
+    {
+      id: 'content',
+      label: 'Content.tsx',
+      path: 'src/components/Content.tsx',
+      imports: ['article'],
+      importedBy: ['app'],
+      lines: 25
+    },
+    {
+      id: 'article',
+      label: 'Article.tsx',
+      path: 'src/components/Article.tsx',
+      imports: [],
+      importedBy: ['content'],
+      lines: 60
+    },
+    {
+      id: 'logo',
+      label: 'Logo.tsx',
+      path: 'src/components/Logo.tsx',
+      imports: [],
+      importedBy: ['header'],
+      lines: 15
+    },
+    {
+      id: 'nav',
+      label: 'Nav.tsx',
+      path: 'src/components/Nav.tsx',
+      imports: [],
+      importedBy: ['header'],
+      lines: 35
+    }
+  ];
+
+  describe('exportToMermaid', () => {
+    it('should export basic graph to Mermaid format', () => {
+      const result = exportToMermaid(mockNodes);
+
+      expect(result).toContain('graph TD');
+      expect(result).toContain('app[App.tsx]');
+      expect(result).toContain('header[Header.tsx]');
+    });
+
+    it('should include edges between nodes', () => {
+      const result = exportToMermaid(mockNodes);
+
+      expect(result).toContain('app --> header');
+      expect(result).toContain('app --> sidebar');
+      expect(result).toContain('header --> logo');
+    });
+
+    it('should support different directions', () => {
+      const options: DiagramExportOptions = { direction: 'LR' };
+      const result = exportToMermaid(mockNodes, options);
+
+      expect(result).toContain('graph LR');
+    });
+
+    it('should support node type styling', () => {
+      const options: DiagramExportOptions = {
+        includeNodeTypes: true,
+        typeStyles: {
+          component: { shape: 'rounded', color: '#4CAF50' }
+        }
+      };
+      const result = exportToMermaid(mockNodes, options);
+
+      expect(result).toContain('classDef');
+    });
+
+    it('should filter nodes by path pattern', () => {
+      const options: DiagramExportOptions = {
+        includeFilter: { pathPattern: 'components' }
+      };
+      const result = exportToMermaid(mockNodes, options);
+
+      // Should include header, sidebar, etc. but not app
+      expect(result).toContain('header');
+      expect(result).not.toContain('app[App.tsx]');
+    });
+  });
+
+  describe('exportToPlantUML', () => {
+    it('should export basic graph to PlantUML format', () => {
+      const result = exportToPlantUML(mockNodes);
+
+      expect(result).toContain('@startuml');
+      expect(result).toContain('@enduml');
+      expect(result).toContain('app');
+      expect(result).toContain('header');
+    });
+
+    it('should include relationships', () => {
+      const result = exportToPlantUML(mockNodes);
+
+      expect(result).toContain('app --> header');
+      expect(result).toContain('app --> sidebar');
+    });
+
+    it('should support different arrow styles', () => {
+      const options: DiagramExportOptions = {
+        plantUMLArrowStyle: 'dashed'
+      };
+      const result = exportToPlantUML(mockNodes, options);
+
+      expect(result).toContain('app .. header');
+    });
+
+    it('should support skinparam styling', () => {
+      const options: DiagramExportOptions = {
+        theme: 'light',
+        useSkinparams: true
+      };
+      const result = exportToPlantUML(mockNodes, options);
+
+      expect(result).toContain('skinparam');
+    });
+
+    it('should add node metadata as notes', () => {
+      const options: DiagramExportOptions = {
+        includeMetadata: true
+      };
+      const result = exportToPlantUML(mockNodes, options);
+
+      expect(result).toContain('note right of');
+      expect(result).toContain('end note');
+    });
+  });
+
+  describe('DiagramExportOptions', () => {
+    it('should limit depth when maxDepth is set', () => {
+      const options: DiagramExportOptions = {
+        maxDepth: 1
+      };
+      const result = exportToMermaid(mockNodes, options);
+
+      // app -> header should exist
+      expect(result).toContain('app --> header');
+      // header -> logo should NOT exist (depth 2)
+      expect(result).not.toContain('header --> logo');
+    });
+
+    it('should only include specified nodes', () => {
+      const options: DiagramExportOptions = {
+        includeOnly: ['app', 'header', 'logo']
+      };
+      const result = exportToMermaid(mockNodes, options);
+
+      expect(result).toContain('app');
+      expect(result).toContain('header');
+      expect(result).toContain('logo');
+      expect(result).not.toContain('sidebar');
+    });
+  });
+});
