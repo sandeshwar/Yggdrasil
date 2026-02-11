@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import type { AnalysisResult, RecentProject } from '../shared/types';
 import { FileTree } from './components/FileTree';
 import { Inspector } from './components/Inspector';
@@ -6,8 +7,10 @@ import { Canvas2D } from './components/Canvas2D';
 import { Canvas3D } from './components/Canvas3D';
 import { FilterPanel } from './components/FilterPanel';
 import { ControlsBar } from './components/ControlsBar';
+import { CyclesPanel } from './components/CyclesPanel';
 import { useGraphStore } from './store/useGraphStore';
 import { compute3DLayout } from './lib/layout';
+import { detectCircularDependencies } from '../main/analysis/cycleDetection';
 
 export function App() {
   // Local state for loading/error
@@ -36,6 +39,7 @@ export function App() {
   const setSearchQuery = useGraphStore((s) => s.setSearchQuery);
   const clearFilters = useGraphStore((s) => s.clearFilters);
   const toggleFilterPanel = useGraphStore((s) => s.toggleFilterPanel);
+  const setCircularDependencies = useGraphStore((s) => s.setCircularDependencies);
 
   // Compute 3D layout positions (always compute, regardless of view mode)
   // Force all nodes to Z=0 plane for cleaner visualization
@@ -83,6 +87,20 @@ export function App() {
     return nodes.find((n) => n.id === firstId) ?? null;
   }, [nodes, selectedIds]);
 
+  // Get circular dependencies for selected node
+  const cyclicNodeIds = useMemo(() => {
+    const cyclicIds = new Set<string>();
+    for (const cycle of useGraphStore.getState().circularDependencies) {
+      for (const nodeId of cycle.nodeIds) {
+        cyclicIds.add(nodeId);
+      }
+    }
+    return cyclicIds;
+  }, [nodes, edges]);
+
+  // Check if selected node is cyclic
+  const isNodeCyclic = selectedNode ? cyclicNodeIds.has(selectedNode.id) : false;
+
   // Refresh recent projects
   const refreshRecentProjects = useCallback(async () => {
     try {
@@ -107,13 +125,18 @@ export function App() {
       const result = await window.yggdrasil.analyzeProject(projPath);
       setGraphData(result.nodes, result.edges, result.projectPath);
       setSelectedIds([result.nodes[0]?.id ?? '']);
+
+      // Detect circular dependencies
+      const cycles = detectCircularDependencies(result.nodes, result.edges);
+      setCircularDependencies(cycles);
+
       await refreshRecentProjects();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to analyze project');
     } finally {
       setLoading(false);
     }
-  }, [setGraphData, setSelectedIds, clearFilters, refreshRecentProjects]);
+  }, [setGraphData, setSelectedIds, clearFilters, refreshRecentProjects, setCircularDependencies]);
 
   // Load demo
   const loadDemo = useCallback(async () => {
@@ -124,12 +147,16 @@ export function App() {
       const result = await window.yggdrasil.loadDemoProject();
       setGraphData(result.nodes, result.edges, result.projectPath);
       setSelectedIds([result.nodes[0]?.id ?? '']);
+
+      // Detect circular dependencies
+      const cycles = detectCircularDependencies(result.nodes, result.edges);
+      setCircularDependencies(cycles);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load demo');
     } finally {
       setLoading(false);
     }
-  }, [setGraphData, setSelectedIds, clearFilters]);
+  }, [setGraphData, setSelectedIds, clearFilters, setCircularDependencies]);
 
   // Handle node click
   const handleNodeClick = useCallback((id: string) => {
@@ -247,6 +274,9 @@ export function App() {
               {/* Filter Panel */}
               <FilterPanel />
 
+              {/* Cycles Panel */}
+              <CyclesPanel />
+
               {/* Canvas */}
               {viewMode === '2d' ? (
                 <Canvas2D
@@ -256,6 +286,7 @@ export function App() {
                   selectedIds={selectedIds}
                   onNodeClick={handleNodeClick}
                   onNodeDoubleClick={handleNodeDoubleClick}
+                  cyclicNodeIds={cyclicNodeIds}
                 />
               ) : (
                 <>
@@ -279,6 +310,16 @@ export function App() {
           <h2>Node Inspector</h2>
           {selectedNode ? (
             <>
+              {/* Circular Dependency Warning */}
+              {isNodeCyclic && (
+                <div className="mb-3 p-2 rounded-lg bg-red-400/10 border border-red-400/30">
+                  <div className="flex items-center gap-2 text-red-400">
+                    <AlertTriangle className="w-4 h-4" />
+                    <span className="text-sm font-medium">Part of circular dependency</span>
+                  </div>
+                </div>
+              )}
+
               <div className="inspector-section">
                 <h3>Name</h3>
                 <div className="inspector-value">{selectedNode.label}</div>

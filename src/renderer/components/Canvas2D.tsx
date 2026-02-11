@@ -48,6 +48,7 @@ interface GraphViewProps {
   selectedIds: Set<string>;
   onNodeClick: (id: string) => void;
   onNodeDoubleClick: (id: string) => void;
+  cyclicNodeIds?: Set<string>;
 }
 
 function GraphViewInner({
@@ -56,7 +57,8 @@ function GraphViewInner({
   layoutAlgorithm,
   selectedIds,
   onNodeClick,
-  onNodeDoubleClick
+  onNodeDoubleClick,
+  cyclicNodeIds = new Set()
 }: GraphViewProps) {
   const { fitView, zoomIn, zoomOut, setCenter } = useReactFlow();
   const [isInitialized, setIsInitialized] = useState(false);
@@ -79,6 +81,7 @@ function GraphViewInner({
     const rfNodes: Node[] = layout.map((pos) => {
       const node = nodeMap.get(pos.id)!;
       const nodeType = node.type ?? 'FILE';
+      const isCyclic = cyclicNodeIds.has(node.id);
 
       // Determine node component type
       let componentType = 'base';
@@ -100,7 +103,8 @@ function GraphViewInner({
           type: nodeType,
           lines: node.lines,
           imports: node.imports,
-          importedBy: node.importedBy
+          importedBy: node.importedBy,
+          isCyclic
         },
         selected: selectedIds.has(node.id)
       };
@@ -247,6 +251,7 @@ interface Canvas2DProps {
   onNodeClick: (id: string) => void;
   onNodeDoubleClick: (id: string) => void;
   onFitView?: () => void;
+  cyclicNodeIds?: Set<string>;
 }
 
 export function Canvas2D({
@@ -256,7 +261,8 @@ export function Canvas2D({
   selectedIds,
   onNodeClick,
   onNodeDoubleClick,
-  onFitView
+  onFitView,
+  cyclicNodeIds = new Set()
 }: Canvas2DProps) {
   return (
     <div className="w-full h-full relative">
@@ -268,6 +274,7 @@ export function Canvas2D({
           selectedIds={selectedIds}
           onNodeClick={onNodeClick}
           onNodeDoubleClick={onNodeDoubleClick}
+          cyclicNodeIds={cyclicNodeIds}
         />
       </ReactFlowProvider>
     </div>

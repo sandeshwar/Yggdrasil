@@ -219,3 +219,18 @@ export interface SelectionState {
   selectedIds: Set<string>;
   hoveredId: string | null;
 }
+
+// ============= CIRCULAR DEPENDENCY =============
+export interface CircularDependency {
+  id: string;
+  nodeIds: string[];
+  length: number;
+  severity: 'low' | 'medium' | 'high';
+  description: string;
+}
+
+export interface CircularDependencyPath {
+  cycleId: string;
+  edges: GraphEdgeType[];
+  nodeOrder: string[];
+}

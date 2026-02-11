@@ -10,7 +10,8 @@ import {
   Map,
   Camera,
   Settings,
-  HelpCircle
+  HelpCircle,
+  AlertTriangle
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useGraphStore } from '../store/useGraphStore';
@@ -135,8 +136,13 @@ export function ControlsBar({
     layoutAlgorithm,
     setLayoutAlgorithm,
     showMinimap,
-    toggleMinimap
+    toggleMinimap,
+    circularDependencies,
+    showCyclesPanel,
+    toggleCyclesPanel
   } = useGraphStore();
+
+  const hasCycles = circularDependencies.length > 0;
 
   const handleViewToggle = () => {
     setViewMode(viewMode === '2d' ? '3d' : '2d');
@@ -216,6 +222,17 @@ export function ControlsBar({
             label="Toggle Minimap"
             onClick={toggleMinimap}
             isActive={showMinimap}
+          />
+          <IconButton
+            icon={
+              <AlertTriangle
+                size={16}
+                className={hasCycles ? 'text-amber-400' : 'text-[#94a3b8]'}
+              />
+            }
+            label="Circular Dependencies"
+            onClick={toggleCyclesPanel}
+            isActive={showCyclesPanel}
           />
         </div>
       </div>

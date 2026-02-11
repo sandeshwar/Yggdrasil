@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
+import { AlertTriangle } from 'lucide-react';
 import { cn, getFileName, truncate } from '../../lib/utils';
 import type { GraphNodeType } from '../../../shared/types';
 import { getNodeTypeColor, getNodeSize } from '../../lib/nodeTypeDetector';
@@ -12,6 +13,7 @@ interface BaseCustomNodeData {
   lines?: number;
   imports?: string[];
   importedBy?: string[];
+  isCyclic?: boolean;
 }
 
 type BaseCustomNodeProps = NodeProps<BaseCustomNodeData>;
@@ -20,6 +22,7 @@ export const BaseCustomNode = memo(({ data, selected }: BaseCustomNodeProps) => 
   const nodeType = data.type ?? 'FILE';
   const color = getNodeTypeColor(nodeType);
   const size = getNodeSize(nodeType);
+  const isCyclic = data.isCyclic ?? false;
 
   const sizeStyles = {
     small: { width: 140, height: 50 },
@@ -40,14 +43,19 @@ export const BaseCustomNode = memo(({ data, selected }: BaseCustomNodeProps) => 
         'bg-[#1e293b] text-[#e2e8f0]',
         'hover:shadow-lg hover:scale-105',
         'cursor-pointer',
-        selected && 'ring-2 ring-offset-2 ring-offset-[#0f172a] ring-[#0ea5e9]'
+        selected && 'ring-2 ring-offset-2 ring-offset-[#0f172a] ring-[#0ea5e9]',
+        isCyclic && 'border-amber-400/50 shadow-amber-400/30'
       )}
       style={{
         width: dimensions.width,
         height: dimensions.height,
-        borderColor: selected ? color : color,
-        backgroundColor: `${color}15`,
-        boxShadow: selected ? `0 0 20px ${color}40` : undefined
+        borderColor: isCyclic ? '#fbbf24' : selected ? color : color,
+        backgroundColor: isCyclic ? `${color}15` : `${color}15`,
+        boxShadow: isCyclic
+          ? `0 0 20px #fbbf2440, inset 0 0 10px #fbbf2420`
+          : selected
+          ? `0 0 20px ${color}40`
+          : undefined
       }}
     >
       {/* Input Handle */}
@@ -59,6 +67,13 @@ export const BaseCustomNode = memo(({ data, selected }: BaseCustomNodeProps) => 
 
       {/* Node Content */}
       <div className="flex flex-col items-center justify-center h-full px-3 py-2">
+        {/* Cyclic indicator */}
+        {isCyclic && (
+          <div className="absolute top-1 right-1">
+            <AlertTriangle className="w-3 h-3 text-amber-400" />
+          </div>
+        )}
+
         {/* Icon/Type Indicator */}
         <div
           className="w-2 h-2 rounded-full mb-1"

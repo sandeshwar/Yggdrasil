@@ -9,7 +9,8 @@ import type {
   ViewMode,
   FilterState,
   CameraState,
-  SelectionState
+  SelectionState,
+  CircularDependency
 } from '../../shared/types';
 
 // ============= STORE STATE =============
@@ -19,6 +20,7 @@ interface GraphStore {
   edges: GraphEdgeType[];
   projectPath: string | null;
   projectName: string | null;
+  circularDependencies: CircularDependency[];
 
   // ============= VIEW STATE =============
   viewMode: ViewMode;
@@ -39,6 +41,7 @@ interface GraphStore {
   showFilterPanel: boolean;
   showInspector: boolean;
   sidebarCollapsed: boolean;
+  showCyclesPanel: boolean;
 
   // ============= PERFORMANCE =============
   maxVisibleNodes: number;
@@ -46,6 +49,7 @@ interface GraphStore {
   // ============= ACTIONS =============
   setGraphData: (nodes: GraphNodeType[], edges: GraphEdgeType[], projectPath: string) => void;
   clearGraphData: () => void;
+  setCircularDependencies: (cycles: CircularDependency[]) => void;
 
   setViewMode: (mode: ViewMode) => void;
   setLayoutAlgorithm: (algorithm: LayoutAlgorithm) => void;
@@ -72,6 +76,7 @@ interface GraphStore {
   toggleFilterPanel: () => void;
   toggleInspector: () => void;
   toggleSidebar: () => void;
+  toggleCyclesPanel: () => void;
 
   reset: () => void;
 }
@@ -99,6 +104,7 @@ export const useGraphStore = create<GraphStore>()(
       edges: [],
       projectPath: null,
       projectName: null,
+      circularDependencies: [],
 
       viewMode: '2d',
       layoutAlgorithm: 'grid',
@@ -113,6 +119,7 @@ export const useGraphStore = create<GraphStore>()(
       showFilterPanel: true,
       showInspector: true,
       sidebarCollapsed: false,
+      showCyclesPanel: false,
 
       maxVisibleNodes: 1000,
 
@@ -132,9 +139,14 @@ export const useGraphStore = create<GraphStore>()(
           edges: [],
           projectPath: null,
           projectName: null,
+          circularDependencies: [],
           selectedIds: new Set(),
           hoveredId: null
         }, false, 'clearGraphData');
+      },
+
+      setCircularDependencies: (cycles) => {
+        set({ circularDependencies: cycles }, false, 'setCircularDependencies');
       },
 
       setViewMode: (mode) => {
@@ -261,12 +273,17 @@ export const useGraphStore = create<GraphStore>()(
         set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed }), false, 'toggleSidebar');
       },
 
+      toggleCyclesPanel: () => {
+        set((state) => ({ showCyclesPanel: !state.showCyclesPanel }), false, 'toggleCyclesPanel');
+      },
+
       reset: () => {
         set({
           nodes: [],
           edges: [],
           projectPath: null,
           projectName: null,
+          circularDependencies: [],
           viewMode: '2d',
           layoutAlgorithm: 'grid',
           selectedIds: new Set(),
@@ -276,7 +293,8 @@ export const useGraphStore = create<GraphStore>()(
           showMinimap: true,
           showFilterPanel: true,
           showInspector: true,
-          sidebarCollapsed: false
+          sidebarCollapsed: false,
+          showCyclesPanel: false
         }, false, 'reset');
       }
     }),
@@ -395,6 +413,43 @@ export const selectNodeTypeStats = (state: GraphStore): Map<NodeType, number> =>
   return stats;
 };
 
+/**
+ * Gets all cyclic nodes (nodes involved in circular dependencies)
+ */
+export const selectCyclicNodeIds = (state: GraphStore): Set<string> => {
+  const cyclicNodes = new Set<string>();
+  for (const cycle of state.circularDependencies) {
+    for (const nodeId of cycle.nodeIds) {
+      cyclicNodes.add(nodeId);
+    }
+  }
+  return cyclicNodes;
+};
+
+/**
+ * Checks if a node is part of a circular dependency
+ */
+export const selectIsNodeCyclic = (state: GraphStore, nodeId: string): boolean => {
+  return selectCyclicNodeIds(state).has(nodeId);
+};
+
+/**
+ * Gets cycles by severity
+ */
+export const selectCyclesBySeverity = (state: GraphStore): Record<string, CircularDependency[]> => {
+  const result: Record<string, CircularDependency[]> = {
+    high: [],
+    medium: [],
+    low: []
+  };
+
+  for (const cycle of state.circularDependencies) {
+    result[cycle.severity].push(cycle);
+  }
+
+  return result;
+};
+
 // ============= HOOKS =============
 
 /**
@@ -423,4 +478,18 @@ export const useSelectedNode = () => {
  */
 export const useNodeTypeStats = () => {
   return useGraphStore(selectNodeTypeStats);
+};
+
+/**
+ * Hook to get cyclic node IDs
+ */
+export const useCyclicNodeIds = () => {
+  return useGraphStore(selectCyclicNodeIds);
+};
+
+/**
+ * Hook to get cycles by severity
+ */
+export const useCyclesBySeverity = () => {
+  return useGraphStore(selectCyclesBySeverity);
 };
