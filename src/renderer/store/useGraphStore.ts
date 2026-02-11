@@ -10,7 +10,13 @@ import type {
   FilterState,
   CameraState,
   SelectionState,
-  CircularDependency
+  CircularDependency,
+  CodeMetricsResult,
+  FileChurn,
+  HotspotResult,
+  SearchResult,
+  CallGraph,
+  CallChain
 } from '../../shared/types';
 
 // ============= STORE STATE =============
@@ -21,6 +27,15 @@ interface GraphStore {
   projectPath: string | null;
   projectName: string | null;
   circularDependencies: CircularDependency[];
+
+  // ============= PHASE 3: ANALYSIS DATA =============
+  codeMetrics: Map<string, CodeMetricsResult>;
+  fileChurn: Map<string, FileChurn>;
+  hotspots: HotspotResult | null;
+  symbolSearchResults: SearchResult[];
+  selectedNodeMetrics: CodeMetricsResult | null;
+  selectedNodeChurn: FileChurn | null;
+  selectedNodeCallGraph: CallGraph | null;
 
   // ============= VIEW STATE =============
   viewMode: ViewMode;
@@ -45,6 +60,16 @@ interface GraphStore {
 
   // ============= PERFORMANCE =============
   maxVisibleNodes: number;
+
+  // ============= PHASE 3 ACTIONS =============
+  setCodeMetrics: (filePath: string, metrics: CodeMetricsResult) => void;
+  setFileChurn: (filePath: string, churn: FileChurn) => void;
+  setHotspots: (hotspots: HotspotResult) => void;
+  setSymbolSearchResults: (results: SearchResult[]) => void;
+  setSelectedNodeMetrics: (metrics: CodeMetricsResult | null) => void;
+  setSelectedNodeChurn: (churn: FileChurn | null) => void;
+  setSelectedNodeCallGraph: (graph: CallGraph | null) => void;
+  loadSelectedNodeAnalysis: (filePath: string) => Promise<void>;
 
   // ============= ACTIONS =============
   setGraphData: (nodes: GraphNodeType[], edges: GraphEdgeType[], projectPath: string) => void;
@@ -106,6 +131,15 @@ export const useGraphStore = create<GraphStore>()(
       projectName: null,
       circularDependencies: [],
 
+      // Phase 3
+      codeMetrics: new Map(),
+      fileChurn: new Map(),
+      hotspots: null,
+      symbolSearchResults: [],
+      selectedNodeMetrics: null,
+      selectedNodeChurn: null,
+      selectedNodeCallGraph: null,
+
       viewMode: '2d',
       layoutAlgorithm: 'grid',
 
@@ -141,12 +175,74 @@ export const useGraphStore = create<GraphStore>()(
           projectName: null,
           circularDependencies: [],
           selectedIds: new Set(),
-          hoveredId: null
+          hoveredId: null,
+          codeMetrics: new Map(),
+          fileChurn: new Map(),
+          hotspots: null,
+          symbolSearchResults: [],
+          selectedNodeMetrics: null,
+          selectedNodeChurn: null,
+          selectedNodeCallGraph: null
         }, false, 'clearGraphData');
       },
 
       setCircularDependencies: (cycles) => {
         set({ circularDependencies: cycles }, false, 'setCircularDependencies');
+      },
+
+      // Phase 3 actions
+      setCodeMetrics: (filePath, metrics) => {
+        set((state) => {
+          const newMap = new Map(state.codeMetrics);
+          newMap.set(filePath, metrics);
+          return { codeMetrics: newMap };
+        }, false, 'setCodeMetrics');
+      },
+
+      setFileChurn: (filePath, churn) => {
+        set((state) => {
+          const newMap = new Map(state.fileChurn);
+          newMap.set(filePath, churn);
+          return { fileChurn: newMap };
+        }, false, 'setFileChurn');
+      },
+
+      setHotspots: (hotspots) => {
+        set({ hotspots }, false, 'setHotspots');
+      },
+
+      setSymbolSearchResults: (results) => {
+        set({ symbolSearchResults: results }, false, 'setSymbolSearchResults');
+      },
+
+      setSelectedNodeMetrics: (metrics) => {
+        set({ selectedNodeMetrics: metrics }, false, 'setSelectedNodeMetrics');
+      },
+
+      setSelectedNodeChurn: (churn) => {
+        set({ selectedNodeChurn: churn }, false, 'setSelectedNodeChurn');
+      },
+
+      setSelectedNodeCallGraph: (graph) => {
+        set({ selectedNodeCallGraph: graph }, false, 'setSelectedNodeCallGraph');
+      },
+
+      loadSelectedNodeAnalysis: async (filePath) => {
+        try {
+          // Load metrics
+          const metrics = await window.yggdrasil.getCodeMetrics(filePath);
+          get().setSelectedNodeMetrics(metrics ?? null);
+
+          // Load churn
+          const churn = await window.yggdrasil.getFileChurn(filePath);
+          get().setSelectedNodeChurn(churn ?? null);
+
+          // Load call graph
+          const callGraph = await window.yggdrasil.getCallGraph(filePath);
+          get().setSelectedNodeCallGraph(callGraph);
+        } catch (error) {
+          console.error('Failed to load node analysis:', error);
+        }
       },
 
       setViewMode: (mode) => {
@@ -284,6 +380,13 @@ export const useGraphStore = create<GraphStore>()(
           projectPath: null,
           projectName: null,
           circularDependencies: [],
+          codeMetrics: new Map(),
+          fileChurn: new Map(),
+          hotspots: null,
+          symbolSearchResults: [],
+          selectedNodeMetrics: null,
+          selectedNodeChurn: null,
+          selectedNodeCallGraph: null,
           viewMode: '2d',
           layoutAlgorithm: 'grid',
           selectedIds: new Set(),
@@ -448,6 +551,34 @@ export const selectCyclesBySeverity = (state: GraphStore): Record<string, Circul
   }
 
   return result;
+};
+
+// ============= PHASE 3 SELECTORS =============
+
+/**
+ * Gets code metrics for a file
+ */
+export const selectCodeMetrics = (state: GraphStore, filePath: string): CodeMetricsResult | undefined => {
+  return state.codeMetrics.get(filePath);
+};
+
+/**
+ * Gets file churn data
+ */
+export const selectFileChurn = (state: GraphStore, filePath: string): FileChurn | undefined => {
+  return state.fileChurn.get(filePath);
+};
+
+/**
+ * Gets hotspot data for a file
+ */
+export const selectFileHotspot = (state: GraphStore, filePath: string): HotspotResult['critical'][0] | HotspotResult['warning'][0] | HotspotResult['normal'][0] | undefined => {
+  if (!state.hotspots) return undefined;
+  return [
+    ...state.hotspots.critical,
+    ...state.hotspots.warning,
+    ...state.hotspots.normal
+  ].find(h => h.filePath === filePath);
 };
 
 // ============= HOOKS =============

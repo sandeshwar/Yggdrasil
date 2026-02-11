@@ -1,4 +1,4 @@
-import type { GraphNodeType } from '../../shared/types';
+import type { GraphNodeType } from '../../shared/types.js';
 
 /**
  * Symbol information for code search
@@ -351,7 +351,7 @@ export function findFileReferences(
     if (!node.imports) continue;
 
     // Check if any import matches (by exact match or base name)
-    const hasImport = node.imports.some(imp => {
+    const hasImport = node.imports.some((imp: string) => {
       return imp === filePath ||
              imp === baseName ||
              imp === filePath.replace(/.*[\\/]/, '') || // match filename only

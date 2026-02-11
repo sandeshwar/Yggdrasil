@@ -1,5 +1,6 @@
 import { execSync } from 'child_process';
 import { promises as fs } from 'fs';
+import { existsSync } from 'fs';
 import { join } from 'path';
 
 /**
@@ -111,7 +112,7 @@ function execGit(command: string, cwd: string): string {
 export function isGitRepository(dir: string): boolean {
   const gitDir = join(dir, '.git');
   try {
-    return fs.existsSync(gitDir);
+    return existsSync(gitDir);
   } catch {
     return false;
   }
@@ -433,27 +434,27 @@ export async function getBlameInfo(
         if (parts[0] && /^[a-f0-9]+$/.test(parts[0])) {
           const hash = parts[0];
           currentInfo = {
-            ...currentInfo,
+            ...(currentInfo || {}),
             commitHash: hash
           };
         } else if (line.startsWith('author ')) {
           currentInfo = {
-            ...currentInfo,
+            ...(currentInfo || {}),
             author: line.slice(7).trim()
           };
         } else if (line.startsWith('author-mail ')) {
           currentInfo = {
-            ...currentInfo,
+            ...(currentInfo || {}),
             email: line.slice(12).trim().replace(/[<>]/g, '')
           };
         } else if (line.startsWith('author-time ')) {
           currentInfo = {
-            ...currentInfo,
+            ...(currentInfo || {}),
             date: new Date(parseInt(line.slice(12), 10) * 1000)
           };
         } else if (line.startsWith('summary ')) {
           currentInfo = {
-            ...currentInfo,
+            ...(currentInfo || {}),
             commitMessage: line.slice(8).trim()
           };
         }

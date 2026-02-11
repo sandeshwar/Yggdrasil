@@ -150,7 +150,173 @@ export type Api = {
   analyzeProject: (projectPath: string) => Promise<AnalysisResult>;
   loadDemoProject: () => Promise<AnalysisResult>;
   getRecentProjects: () => Promise<RecentProject[]>;
+
+  // Phase 3: Code Metrics
+  getCodeMetrics: (filePath: string) => Promise<CodeMetricsResult | null>;
+
+  // Phase 3: Git Analysis
+  getGitHistory: (filePath: string, limit?: number) => Promise<GitCommit[]>;
+  getFileChurn: (filePath: string) => Promise<FileChurn | null>;
+  getHotspots: () => Promise<HotspotResult>;
+
+  // Phase 3: Symbol Search
+  searchSymbols: (query: string, options?: SymbolSearchOptions) => Promise<SearchResult[]>;
+  findSymbolUsages: (symbolName: string) => Promise<SymbolUsage[]>;
+
+  // Phase 3: Diagram Export
+  exportToMermaid: (options?: DiagramExportOptions) => Promise<string>;
+  exportToPlantUML: (options?: DiagramExportOptions) => Promise<string>;
+
+  // Phase 3: Call Graph
+  getCallGraph: (filePath: string) => Promise<CallGraph>;
+  findCallChains: (functionName: string) => Promise<CallChain[]>;
+
+  // Phase 3: Analysis Filters
+  applyAnalysisFilters: (filters: AnalysisFilterOptions) => Promise<FileAnalysisData[]>;
 };
+
+// ============= PHASE 3 TYPES =============
+
+// Code Metrics
+export interface CodeMetricsResult {
+  complexity: number;
+  coupling: {
+    efferent: number;
+    afferent: number;
+    instability: number;
+  };
+  maintainabilityIndex: number;
+  linesOfCode: number;
+  linesOfComments: number;
+  volume: number;
+  healthRating: 'excellent' | 'good' | 'fair' | 'poor';
+  suggestions: string[];
+}
+
+// Git Analysis
+export interface GitCommit {
+  hash: string;
+  author: string;
+  date: string;
+  message: string;
+  changes: number;
+}
+
+export interface FileChurn {
+  filePath: string;
+  commitsCount: number;
+  totalAdditions: number;
+  totalDeletions: number;
+  netChange: number;
+  churnScore: number;
+  authorsCount: number;
+}
+
+export interface HotspotFile {
+  filePath: string;
+  churnScore: number;
+  commitsCount: number;
+  authorsCount: number;
+  severity: 'critical' | 'warning' | 'normal';
+  riskScore: number;
+}
+
+export interface HotspotResult {
+  critical: HotspotFile[];
+  warning: HotspotFile[];
+  normal: HotspotFile[];
+  totalFiles: number;
+}
+
+// Symbol Search
+export interface CodeSymbol {
+  id: string;
+  name: string;
+  type: 'function' | 'class' | 'interface' | 'type' | 'enum' | 'const' | 'variable';
+  filePath: string;
+  line: number;
+  column: number;
+  exported: boolean;
+}
+
+export interface SearchResult {
+  symbol: CodeSymbol;
+  score: number;
+  matches: Array<{
+    start: number;
+    end: number;
+    line: number;
+  }>;
+}
+
+export interface SymbolSearchOptions {
+  types?: CodeSymbol['type'][];
+  exportedOnly?: boolean;
+  limit?: number;
+}
+
+export interface SymbolUsage {
+  filePath: string;
+  line: number;
+  context: string;
+}
+
+// Call Graph
+export interface CallNode {
+  id: string;
+  name: string;
+  calls: string[];
+  isEntryPoint?: boolean;
+  filePath?: string;
+  line?: number;
+}
+
+export interface CallGraph {
+  nodes: CallNode[];
+  edges: Array<{ from: string; to: string }>;
+}
+
+export type CallChain = string[];
+
+// Diagram Export
+export type MermaidDirection = 'TD' | 'TB' | 'BT' | 'RL' | 'LR';
+
+export interface DiagramExportOptions {
+  direction?: MermaidDirection;
+  maxDepth?: number;
+  includeOnly?: string[];
+  includeFilter?: {
+    pathPattern?: string;
+    minLines?: number;
+    maxLines?: number;
+  };
+  includeNodeTypes?: boolean;
+  includeMetadata?: boolean;
+  theme?: 'light' | 'dark' | 'neutral';
+}
+
+// Analysis Filters
+export interface AnalysisFilterOptions {
+  minComplexity?: number;
+  maxComplexity?: number;
+  maxEfferentCoupling?: number;
+  maxAfferentCoupling?: number;
+  minInstability?: number;
+  maxInstability?: number;
+  minMaintainabilityIndex?: number;
+  maxMaintainabilityIndex?: number;
+  minChurnScore?: number;
+  maxChurnScore?: number;
+  minLinesOfCode?: number;
+  maxLinesOfCode?: number;
+}
+
+export interface FileAnalysisData {
+  filePath: string;
+  metrics?: CodeMetricsResult;
+  churn?: FileChurn;
+  hasCircularDependency?: boolean;
+}
 
 // ============= CODE METRICS =============
 export interface CodeMetrics {

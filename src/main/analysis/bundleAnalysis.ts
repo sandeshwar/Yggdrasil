@@ -85,14 +85,12 @@ export function parseBundleStats(
     const stats = JSON.parse(statsJson);
 
     // Auto-detect format
-    let detectedFormat = format;
+    let detectedFormat: 'webpack' | 'vite' | 'unknown' = format === 'auto' ? 'unknown' : format;
     if (format === 'auto') {
       if (stats.modules && Array.isArray(stats.modules)) {
         detectedFormat = 'webpack';
       } else if (stats.output && Array.isArray(stats.output)) {
         detectedFormat = 'vite';
-      } else {
-        detectedFormat = 'unknown';
       }
     }
 

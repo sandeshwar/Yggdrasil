@@ -2,7 +2,7 @@
  * Export graph structure to diagram formats (Mermaid, PlantUML)
  */
 
-import type { GraphNodeType } from '../../shared/types';
+import type { GraphNodeType } from '../../shared/types.js';
 
 /**
  * Supported diagram formats
@@ -84,7 +84,7 @@ export function exportToMermaid(
 
   // Process nodes starting with roots (nodes not imported by others in filtered set)
   const roots = filteredNodes.filter(n =>
-    !n.importedBy || !n.importedBy.some(id => nodeMap.has(id))
+    !n.importedBy || !n.importedBy.some((id: string) => nodeMap.has(id))
   );
 
   function processNode(node: GraphNodeType, depth: number) {
@@ -257,7 +257,7 @@ export function exportToPlantUML(
 
   // Find roots and process
   const roots = filteredNodes.filter(n =>
-    !n.importedBy || !n.importedBy.some(id => nodeMap.has(id))
+    !n.importedBy || !n.importedBy.some((id: string) => nodeMap.has(id))
   );
   const startNodes = roots.length > 0 ? roots : filteredNodes;
 

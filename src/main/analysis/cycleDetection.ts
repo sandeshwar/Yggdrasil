@@ -1,4 +1,4 @@
-import type { GraphEdgeType, GraphNodeType, CircularDependency, CircularDependencyPath } from '../../shared/types';
+import type { GraphEdgeType, GraphNodeType, CircularDependency, CircularDependencyPath } from '../../shared/types.js';
 
 /**
  * Detects all circular dependencies in the dependency graph using DFS-based algorithm
@@ -15,7 +15,7 @@ export function detectCircularDependencies(
   const nodeIds = new Set(nodes.map((n) => n.id));
 
   for (const node of nodes) {
-    adjacency.set(node.id, node.imports.filter((imp) => nodeIds.has(imp)));
+    adjacency.set(node.id, node.imports.filter((imp: string) => nodeIds.has(imp)));
   }
 
   const cycles: CircularDependency[] = [];

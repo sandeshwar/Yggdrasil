@@ -205,6 +205,9 @@ export async function analyzeProject(projectPath: string): Promise<AnalysisResul
       .map((imp) => resolveImport(file, imp, filesSet))
       .filter((value): value is string => Boolean(value));
 
+    // Deduplicate imports
+    const uniqueImports = Array.from(new Set(resolvedImports));
+
     const lines = content.split(/\r?\n/).length;
     const previewLines = content.split(/\r?\n/).slice(0, 20);
 
@@ -212,14 +215,14 @@ export async function analyzeProject(projectPath: string): Promise<AnalysisResul
       id: file,
       label: path.basename(file),
       path: file,
-      imports: resolvedImports,
+      imports: uniqueImports,
       importedBy: [],
       lines,
       preview: previewLines.join('\n'),
       type: nodeType
     });
 
-    for (const imp of resolvedImports) {
+    for (const imp of uniqueImports) {
       edges.push({
         id: `${file}->${imp}`,
         source: file,
@@ -229,8 +232,19 @@ export async function analyzeProject(projectPath: string): Promise<AnalysisResul
     }
   }
 
+  // Deduplicate edges by source->target
+  const edgeSet = new Set<string>();
+  const uniqueEdges = edges.filter((edge) => {
+    const key = `${edge.source}|${edge.target}`;
+    if (edgeSet.has(key)) {
+      return false;
+    }
+    edgeSet.add(key);
+    return true;
+  });
+
   const nodesById = new Map(nodes.map((node) => [node.id, node]));
-  for (const edge of edges) {
+  for (const edge of uniqueEdges) {
     nodesById.get(edge.target)?.importedBy.push(edge.source);
   }
 
@@ -245,7 +259,7 @@ export async function analyzeProject(projectPath: string): Promise<AnalysisResul
   return {
     projectPath,
     nodes,
-    edges,
+    edges: uniqueEdges,
     files: [...filesSet],
     projectName: path.basename(projectPath),
     languageStats

@@ -1,6 +1,6 @@
 import { watch } from 'chokidar';
 import { EventEmitter } from 'events';
-import type { AnalysisResult } from '../../shared/types';
+import type { AnalysisResult } from '../../shared/types.js';
 
 export interface FileWatcherEvents {
   'change': (filePath: string, type: 'add' | 'change' | 'unlink') => void;

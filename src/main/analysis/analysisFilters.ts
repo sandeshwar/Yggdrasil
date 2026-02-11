@@ -1,5 +1,5 @@
-import type { FileChurn } from './gitAnalysis';
-import type { CodeMetricsResult } from './codeMetrics';
+import type { FileChurn } from './gitAnalysis.js';
+import type { CodeMetricsResult } from './codeMetrics.js';
 
 /**
  * Filter options for analysis panel
@@ -17,6 +17,7 @@ export interface AnalysisFilterOptions {
 
   // Maintainability filters
   minMaintainabilityIndex?: number;
+  maxMaintainabilityIndex?: number;
 
   // Git churn filters
   minChurnScore?: number;

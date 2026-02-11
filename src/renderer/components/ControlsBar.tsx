@@ -11,7 +11,9 @@ import {
   Camera,
   Settings,
   HelpCircle,
-  AlertTriangle
+  AlertTriangle,
+  Download,
+  FileText
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useGraphStore } from '../store/useGraphStore';
@@ -122,13 +124,17 @@ interface ControlsBarProps {
   onZoomOut?: () => void;
   onFitView?: () => void;
   onCenterView?: () => void;
+  onExportMermaid?: () => void;
+  onExportPlantUML?: () => void;
 }
 
 export function ControlsBar({
   onZoomIn,
   onZoomOut,
   onFitView,
-  onCenterView
+  onCenterView,
+  onExportMermaid,
+  onExportPlantUML
 }: ControlsBarProps) {
   const {
     viewMode,
@@ -142,6 +148,7 @@ export function ControlsBar({
     toggleCyclesPanel
   } = useGraphStore();
 
+  const [showExportMenu, setShowExportMenu] = useState(false);
   const hasCycles = circularDependencies.length > 0;
 
   const handleViewToggle = () => {
@@ -234,6 +241,56 @@ export function ControlsBar({
             onClick={toggleCyclesPanel}
             isActive={showCyclesPanel}
           />
+        </div>
+
+        {/* Separator */}
+        <div className="w-px h-6 bg-[#1e293b]" />
+
+        {/* Phase 3: Export */}
+        <div className="relative">
+          <button
+            onClick={() => setShowExportMenu(!showExportMenu)}
+            className={cn(
+              'flex items-center gap-2 px-3 py-2 rounded-lg transition-all',
+              'text-sm font-medium bg-[#1e293b] border border-[#475569]',
+              'hover:border-[#64748b]',
+              showExportMenu && 'border-[#64748b] bg-[#334155]'
+            )}
+          >
+            <Download size={16} />
+            <span>Export</span>
+          </button>
+
+          {showExportMenu && (
+            <>
+              <div
+                className="fixed inset-0 z-10"
+                onClick={() => setShowExportMenu(false)}
+              />
+              <div className="absolute top-full right-0 mt-1 z-20 min-w-[150px] rounded-lg bg-[#1e293b] border border-[#475569] shadow-xl overflow-hidden">
+                <button
+                  onClick={() => {
+                    onExportMermaid?.();
+                    setShowExportMenu(false);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-left hover:bg-[#334155] text-[#94a3b8]"
+                >
+                  <FileText size={14} />
+                  <span>Mermaid (.mmd)</span>
+                </button>
+                <button
+                  onClick={() => {
+                    onExportPlantUML?.();
+                    setShowExportMenu(false);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-left hover:bg-[#334155] text-[#94a3b8]"
+                >
+                  <FileText size={14} />
+                  <span>PlantUML (.puml)</span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
 

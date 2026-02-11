@@ -1,4 +1,4 @@
-import type { CodeMetrics, CouplingMetrics } from '../../shared/types';
+import type { CodeMetrics, CouplingMetrics } from '../../shared/types.js';
 
 /**
  * Result of code health analysis

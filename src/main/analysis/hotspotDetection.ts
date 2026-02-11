@@ -2,7 +2,7 @@
  * Hotspot detection based on git churn analysis
  */
 
-import type { FileChurn } from './gitAnalysis';
+import type { FileChurn } from './gitAnalysis.js';
 
 /**
  * Hotspot severity levels
