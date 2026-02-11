@@ -3,3 +3,20 @@ dist
 dist-electron
 .DS_Store
 .claude
+
+# Screenshots and test artifacts
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.log
+console-output.txt
+nul
+
+# Playwright MCP
+.playwright-mcp/
+
+# Test artifacts
+coverage/
+.nyc_output/
