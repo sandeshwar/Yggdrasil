@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import { AlertTriangle, Download, Flame, Sliders, X } from 'lucide-react';
-import type { AnalysisResult, RecentProject, CodeSymbol } from '../shared/types';
+import { Download, Flame, Sliders, X, PanelLeft, PanelRight } from 'lucide-react';
+import type { RecentProject, CodeSymbol } from '../shared/types';
 import { FileTree } from './components/FileTree';
 import { Canvas2D } from './components/Canvas2D';
 import { Canvas3D } from './components/Canvas3D';
@@ -15,6 +15,7 @@ import { ResizablePanel } from './components/ResizablePanel';
 import { useGraphStore } from './store/useGraphStore';
 import { compute3DLayout } from './lib/layout';
 import { detectCircularDependencies } from '../main/analysis/cycleDetection';
+import type { ReactFlowInstance } from 'reactflow';
 
 export function App() {
   // Local state for loading/error
@@ -25,6 +26,9 @@ export function App() {
   // Phase 3: UI panel states
   const [showHotspotPanel, setShowHotspotPanel] = useState(false);
   const [showAnalysisFilters, setShowAnalysisFilters] = useState(false);
+
+  // ReactFlow instance for external controls
+  const [rfInstance, setRfInstance] = useState<ReactFlowInstance | null>(null);
 
   // Zustand store - use hooks for reactive values
   const nodes = useGraphStore((s) => s.nodes);
@@ -37,6 +41,8 @@ export function App() {
   const hoveredId = useGraphStore((s) => s.hoveredId);
   const filterState = useGraphStore((s) => s.filterState);
   const showFilterPanel = useGraphStore((s) => s.showFilterPanel);
+  const sidebarCollapsed = useGraphStore((s) => s.sidebarCollapsed);
+  const showInspector = useGraphStore((s) => s.showInspector);
 
   // Actions
   const setGraphData = useGraphStore((s) => s.setGraphData);
@@ -47,6 +53,8 @@ export function App() {
   const setSearchQuery = useGraphStore((s) => s.setSearchQuery);
   const clearFilters = useGraphStore((s) => s.clearFilters);
   const toggleFilterPanel = useGraphStore((s) => s.toggleFilterPanel);
+  const toggleSidebar = useGraphStore((s) => s.toggleSidebar);
+  const toggleInspector = useGraphStore((s) => s.toggleInspector);
   const setCircularDependencies = useGraphStore((s) => s.setCircularDependencies);
 
   // Phase 3: Export handlers
@@ -278,6 +286,22 @@ export function App() {
             <Download size={16} />
             <span className="hidden">Mermaid</span>
           </button>
+          
+          <button
+            onClick={toggleSidebar}
+            title={sidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"}
+            className="topbar-icon-btn flex items-center justify-center"
+          >
+            <PanelLeft size={16} />
+          </button>
+          
+          <button
+            onClick={toggleInspector}
+            title={showInspector ? "Hide Inspector" : "Show Inspector"}
+            className="topbar-icon-btn flex items-center justify-center"
+          >
+            <PanelRight size={16} />
+          </button>
         </div>
       </header>
 
@@ -285,10 +309,16 @@ export function App() {
       {error && <div className="error">{error}</div>}
 
       {/* Main Content */}
-      <div className="content">
+      <div 
+        className="content"
+        style={{
+          '--sidebar-width': sidebarCollapsed ? '0px' : '280px',
+          '--inspector-width': showInspector ? '0px' : '320px'
+        } as React.CSSProperties}
+      >
         {/* Sidebar - File Tree */}
         <aside className="sidebar">
-          <div className="sidebar-content">
+          <div className="sidebar-content" style={{ opacity: sidebarCollapsed ? 0 : 1, transition: 'opacity 0.2s' }}>
             <h2>Files</h2>
             <FileTree
               files={filteredNodes.map((n) => n.path)}
@@ -324,10 +354,26 @@ export function App() {
             <>
               {/* Controls Bar */}
               <ControlsBar
-                onZoomIn={() => {}}
-                onZoomOut={() => {}}
-                onFitView={() => {}}
-                onCenterView={() => {}}
+                onZoomIn={() => {
+                  if (viewMode === '2d' && rfInstance) {
+                    rfInstance.zoomIn({ duration: 300 });
+                  }
+                }}
+                onZoomOut={() => {
+                  if (viewMode === '2d' && rfInstance) {
+                    rfInstance.zoomOut({ duration: 300 });
+                  }
+                }}
+                onFitView={() => {
+                  if (viewMode === '2d' && rfInstance) {
+                    rfInstance.fitView({ padding: 0.2, duration: 300 });
+                  }
+                }}
+                onCenterView={() => {
+                  if (viewMode === '2d' && rfInstance) {
+                    rfInstance.setCenter(0, 0, { zoom: 1, duration: 300 });
+                  }
+                }}
                 onExportMermaid={handleExportMermaid}
                 onExportPlantUML={handleExportPlantUML}
               />
@@ -389,6 +435,7 @@ export function App() {
                   selectedIds={selectedIds}
                   onNodeClick={handleNodeClick}
                   onNodeDoubleClick={handleNodeDoubleClick}
+                  onInit={setRfInstance}
                   cyclicNodeIds={cyclicNodeIds}
                 />
               ) : (
@@ -409,9 +456,11 @@ export function App() {
         </main>
 
         {/* Inspector Panel */}
-        <aside className="inspector-panel">
-          <h2>Node Inspector</h2>
-          <EnhancedInspector nodeId={Array.from(selectedIds)[0] ?? null} />
+        <aside className="inspector-panel" style={{ padding: showInspector ? '0px' : '16px' }}>
+          <div style={{ opacity: showInspector ? 0 : 1, transition: 'opacity 0.2s', width: '288px' }}>
+            <h2>Node Inspector</h2>
+            <EnhancedInspector nodeId={Array.from(selectedIds)[0] ?? null} />
+          </div>
         </aside>
       </div>
     </div>

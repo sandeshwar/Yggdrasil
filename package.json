@@ -9,7 +9,7 @@
     "dev:renderer": "vite",
     "dev:main": "tsc -p tsconfig.main.json --watch --preserveWatchOutput",
     "dev:preload": "tsc -p tsconfig.preload.json --watch --preserveWatchOutput",
-    "dev:electron": "wait-on tcp:5173 dist-electron/main/main.js dist-electron/preload/index.js && electron .",
+    "dev:electron": "wait-on tcp:5173 dist-electron/main/main/main.js dist-electron/preload/preload/index.js && electron .",
     "build": "npm run clean && npm run build:renderer && npm run build:main && npm run build:preload",
     "build:renderer": "vite build",
     "build:main": "tsc -p tsconfig.main.json",

@@ -187,9 +187,10 @@ code, pre, .font-mono {
 /* ============= CONTENT AREA ============= */
 .content {
   display: grid;
-  grid-template-columns: 280px 1fr 320px;
+  grid-template-columns: var(--sidebar-width, 280px) 1fr var(--inspector-width, 320px);
   height: calc(100% - 56px);
   overflow: hidden;
+  transition: grid-template-columns var(--transition-normal) var(--ease-out);
 }
 
 /* ============= SIDEBAR ============= */
@@ -199,10 +200,6 @@ code, pre, .font-mono {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-
-.sidebar.collapsed {
-  grid-template-columns: 0 1fr 320px;
 }
 
 .sidebar h2 {
@@ -337,6 +334,7 @@ code, pre, .font-mono {
   border-left: 1px solid var(--border-subtle);
   padding: 16px;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .inspector-panel h2 {

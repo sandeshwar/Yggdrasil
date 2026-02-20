@@ -48,6 +48,7 @@ interface GraphViewProps {
   selectedIds: Set<string>;
   onNodeClick: (id: string) => void;
   onNodeDoubleClick: (id: string) => void;
+  onInit?: (instance: any) => void;
   cyclicNodeIds?: Set<string>;
 }
 
@@ -58,6 +59,7 @@ function GraphViewInner({
   selectedIds,
   onNodeClick,
   onNodeDoubleClick,
+  onInit,
   cyclicNodeIds = new Set()
 }: GraphViewProps) {
   const { fitView, zoomIn, zoomOut, setCenter } = useReactFlow();
@@ -176,6 +178,7 @@ function GraphViewInner({
       edgeTypes={edgeTypes}
       onNodeClick={handleNodeClick}
       onNodeDoubleClick={handleNodeDoubleClick}
+      onInit={onInit}
       fitView
       fitViewOptions={{ padding: 0.2 }}
       proOptions={{ hideAttribution: true }}
@@ -250,6 +253,7 @@ interface Canvas2DProps {
   selectedIds: Set<string>;
   onNodeClick: (id: string) => void;
   onNodeDoubleClick: (id: string) => void;
+  onInit?: (instance: any) => void;
   onFitView?: () => void;
   cyclicNodeIds?: Set<string>;
 }
@@ -261,6 +265,7 @@ export function Canvas2D({
   selectedIds,
   onNodeClick,
   onNodeDoubleClick,
+  onInit,
   onFitView,
   cyclicNodeIds = new Set()
 }: Canvas2DProps) {
@@ -274,6 +279,7 @@ export function Canvas2D({
           selectedIds={selectedIds}
           onNodeClick={onNodeClick}
           onNodeDoubleClick={onNodeDoubleClick}
+          onInit={onInit}
           cyclicNodeIds={cyclicNodeIds}
         />
       </ReactFlowProvider>
