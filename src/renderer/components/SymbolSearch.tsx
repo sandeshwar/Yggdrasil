@@ -155,7 +155,7 @@ export function SymbolSearchDropdown({ query, onClose, onSelect }: SymbolSearchD
                     )}
                   </div>
                   <div className="text-xs text-[#64748b] truncate">
-                    {getFilePath(result.symbol.symbol)}:{result.symbol.line}
+                    {getFilePath(result.symbol)}:{result.symbol.line}
                   </div>
                 </div>
                 <div className="text-xs text-[#64748b]">
