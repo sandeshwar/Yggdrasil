@@ -537,28 +537,3 @@ export function getRecentCommits(
   return parseGitLog(logOutput);
 }
 
-/**
- * Gets hotspots (files with highest churn) in the project
- */
-export async function getHotspots(
-  projectPath: string,
-  limit: number = 10
-): Promise<FileChurn[]> {
-  if (!isGitRepository(projectPath)) {
-    return [];
-  }
-
-  const history = await getGitHistoryForProject(projectPath, 500);
-
-  // Calculate churn for each file
-  const churnPromises = history.fileHistories.map(async (fileHistory) => {
-    return getFileChurn(projectPath, fileHistory.filePath);
-  });
-
-  const churnResults = await Promise.all(churnPromises);
-
-  // Sort by churn score descending
-  churnResults.sort((a, b) => b.churnScore - a.churnScore);
-
-  return churnResults.slice(0, limit);
-}

@@ -13,7 +13,6 @@ import type {
   CircularDependency,
   CodeMetricsResult,
   FileChurn,
-  HotspotResult,
   SearchResult,
   CallGraph,
   CallChain
@@ -31,7 +30,6 @@ interface GraphStore {
   // ============= PHASE 3: ANALYSIS DATA =============
   codeMetrics: Map<string, CodeMetricsResult>;
   fileChurn: Map<string, FileChurn>;
-  hotspots: HotspotResult | null;
   symbolSearchResults: SearchResult[];
   selectedNodeMetrics: CodeMetricsResult | null;
   selectedNodeChurn: FileChurn | null;
@@ -63,7 +61,6 @@ interface GraphStore {
   // ============= PHASE 3 ACTIONS =============
   setCodeMetrics: (filePath: string, metrics: CodeMetricsResult) => void;
   setFileChurn: (filePath: string, churn: FileChurn) => void;
-  setHotspots: (hotspots: HotspotResult) => void;
   setSymbolSearchResults: (results: SearchResult[]) => void;
   setSelectedNodeMetrics: (metrics: CodeMetricsResult | null) => void;
   setSelectedNodeChurn: (churn: FileChurn | null) => void;
@@ -131,7 +128,6 @@ export const useGraphStore = create<GraphStore>()(
       // Phase 3
       codeMetrics: new Map(),
       fileChurn: new Map(),
-      hotspots: null,
       symbolSearchResults: [],
       selectedNodeMetrics: null,
       selectedNodeChurn: null,
@@ -173,7 +169,6 @@ export const useGraphStore = create<GraphStore>()(
           selectedIds: new Set(),
           codeMetrics: new Map(),
           fileChurn: new Map(),
-          hotspots: null,
           symbolSearchResults: [],
           selectedNodeMetrics: null,
           selectedNodeChurn: null,
@@ -200,10 +195,6 @@ export const useGraphStore = create<GraphStore>()(
           newMap.set(filePath, churn);
           return { fileChurn: newMap };
         }, false, 'setFileChurn');
-      },
-
-      setHotspots: (hotspots) => {
-        set({ hotspots }, false, 'setHotspots');
       },
 
       setSymbolSearchResults: (results) => {
@@ -373,7 +364,6 @@ export const useGraphStore = create<GraphStore>()(
           circularDependencies: [],
           codeMetrics: new Map(),
           fileChurn: new Map(),
-          hotspots: null,
           symbolSearchResults: [],
           selectedNodeMetrics: null,
           selectedNodeChurn: null,
@@ -559,17 +549,6 @@ export const selectFileChurn = (state: GraphStore, filePath: string): FileChurn 
   return state.fileChurn.get(filePath);
 };
 
-/**
- * Gets hotspot data for a file
- */
-export const selectFileHotspot = (state: GraphStore, filePath: string): HotspotResult['critical'][0] | HotspotResult['warning'][0] | HotspotResult['normal'][0] | undefined => {
-  if (!state.hotspots) return undefined;
-  return [
-    ...state.hotspots.critical,
-    ...state.hotspots.warning,
-    ...state.hotspots.normal
-  ].find(h => h.filePath === filePath);
-};
 
 // ============= HOOKS =============
 

@@ -154,7 +154,6 @@ export type Api = {
   // Phase 3: Git Analysis
   getGitHistory: (filePath: string, limit?: number) => Promise<GitCommit[]>;
   getFileChurn: (filePath: string) => Promise<FileChurn | null>;
-  getHotspots: () => Promise<HotspotResult>;
 
   // Phase 3: Symbol Search
   searchSymbols: (query: string, options?: SymbolSearchOptions) => Promise<SearchResult[]>;
@@ -168,8 +167,6 @@ export type Api = {
   getCallGraph: (filePath: string) => Promise<CallGraph>;
   findCallChains: (functionName: string) => Promise<CallChain[]>;
 
-  // Phase 3: Analysis Filters
-  applyAnalysisFilters: (filters: AnalysisFilterOptions) => Promise<FileAnalysisData[]>;
 };
 
 // ============= PHASE 3 TYPES =============
@@ -209,21 +206,6 @@ export interface FileChurn {
   authorsCount: number;
 }
 
-export interface HotspotFile {
-  filePath: string;
-  churnScore: number;
-  commitsCount: number;
-  authorsCount: number;
-  severity: 'critical' | 'warning' | 'normal';
-  riskScore: number;
-}
-
-export interface HotspotResult {
-  critical: HotspotFile[];
-  warning: HotspotFile[];
-  normal: HotspotFile[];
-  totalFiles: number;
-}
 
 // Symbol Search
 export interface CodeSymbol {
@@ -292,28 +274,6 @@ export interface DiagramExportOptions {
   theme?: 'light' | 'dark' | 'neutral';
 }
 
-// Analysis Filters
-export interface AnalysisFilterOptions {
-  minComplexity?: number;
-  maxComplexity?: number;
-  maxEfferentCoupling?: number;
-  maxAfferentCoupling?: number;
-  minInstability?: number;
-  maxInstability?: number;
-  minMaintainabilityIndex?: number;
-  maxMaintainabilityIndex?: number;
-  minChurnScore?: number;
-  maxChurnScore?: number;
-  minLinesOfCode?: number;
-  maxLinesOfCode?: number;
-}
-
-export interface FileAnalysisData {
-  filePath: string;
-  metrics?: CodeMetricsResult;
-  churn?: FileChurn;
-  hasCircularDependency?: boolean;
-}
 
 // ============= CODE METRICS =============
 export interface CodeMetrics {

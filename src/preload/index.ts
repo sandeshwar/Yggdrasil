@@ -13,7 +13,6 @@ const api: Api = {
   // Phase 3: Git Analysis
   getGitHistory: (filePath, limit) => ipcRenderer.invoke('get-git-history', filePath, limit),
   getFileChurn: (filePath) => ipcRenderer.invoke('get-file-churn', filePath),
-  getHotspots: () => ipcRenderer.invoke('get-hotspots'),
 
   // Phase 3: Symbol Search
   searchSymbols: (query, options) => ipcRenderer.invoke('search-symbols', query, options),
@@ -26,9 +25,6 @@ const api: Api = {
   // Phase 3: Call Graph
   getCallGraph: (filePath) => ipcRenderer.invoke('get-call-graph', filePath),
   findCallChains: (functionName) => ipcRenderer.invoke('find-call-chains', functionName),
-
-  // Phase 3: Analysis Filters
-  applyAnalysisFilters: (filters) => ipcRenderer.invoke('apply-analysis-filters', filters)
 };
 
 contextBridge.exposeInMainWorld('yggdrasil', api);

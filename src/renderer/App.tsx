@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import { Download, Flame, Sliders, X, PanelLeft, PanelRight } from 'lucide-react';
+import { Download, X, PanelLeft, PanelRight } from 'lucide-react';
 import type { RecentProject, CodeSymbol } from '../shared/types';
 import { FileTree } from './components/FileTree';
 import { Canvas2D } from './components/Canvas2D';
@@ -7,8 +7,8 @@ import { FilterPanel } from './components/FilterPanel';
 import { ControlsBar } from './components/ControlsBar';
 import { CyclesPanel } from './components/CyclesPanel';
 import { EnhancedInspector } from './components/MetricsPanel';
-import { HotspotPanel } from './components/HotspotPanel';
-import { AnalysisFilterPanel } from './components/AnalysisFilterPanel';
+
+
 import { SearchBarWithSymbols } from './components/SymbolSearch';
 import { ResizablePanel } from './components/ResizablePanel';
 import { useGraphStore } from './store/useGraphStore';
@@ -21,9 +21,6 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
 
-  // Phase 3: UI panel states
-  const [showHotspotPanel, setShowHotspotPanel] = useState(false);
-  const [showAnalysisFilters, setShowAnalysisFilters] = useState(false);
 
   // ReactFlow instance for external controls
   const [rfInstance, setRfInstance] = useState<ReactFlowInstance | null>(null);
@@ -357,25 +354,6 @@ export function App() {
                 onExportPlantUML={handleExportPlantUML}
               />
 
-              {/* Phase 3: Analysis Panels Toggle Buttons */}
-              {(!showHotspotPanel && !showAnalysisFilters) && (
-                <div className="analysis-toggles">
-                  <button
-                    onClick={() => setShowHotspotPanel(true)}
-                    className="analysis-toggle"
-                    title="Show Hotspots"
-                  >
-                    <Flame size={18} />
-                  </button>
-                  <button
-                    onClick={() => setShowAnalysisFilters(true)}
-                    className="analysis-toggle"
-                    title="Analysis Filters"
-                  >
-                    <Sliders size={18} />
-                  </button>
-                </div>
-              )}
 
               {/* Filter Panel */}
               <FilterPanel />
@@ -383,27 +361,6 @@ export function App() {
               {/* Cycles Panel */}
               <CyclesPanel />
 
-              {/* Phase 3: Hotspot Panel */}
-              {showHotspotPanel && (
-                <ResizablePanel
-                  onClose={() => setShowHotspotPanel(false)}
-                >
-                  <div className="hotspot-panel-wrapper">
-                    <HotspotPanel onClose={() => setShowHotspotPanel(false)} />
-                  </div>
-                </ResizablePanel>
-              )}
-
-              {/* Phase 3: Analysis Filter Panel */}
-              {showAnalysisFilters && (
-                <ResizablePanel
-                  onClose={() => setShowAnalysisFilters(false)}
-                >
-                  <div className="analysis-filter-panel-wrapper">
-                    <AnalysisFilterPanel onClose={() => setShowAnalysisFilters(false)} />
-                  </div>
-                </ResizablePanel>
-              )}
 
               {/* Canvas */}
               <Canvas2D
