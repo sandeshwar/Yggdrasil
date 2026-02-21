@@ -18,6 +18,7 @@ export const PageNode = memo(({ data, selected }: PageNodeProps) => {
   const fileName = getFileName(data.path);
   const displayName = truncate(fileName, 22);
   const color = '#22c55e'; // Green
+  const dimmed = (data as any).dimmed ?? false;
 
   return (
     <div
@@ -35,7 +36,9 @@ export const PageNode = memo(({ data, selected }: PageNodeProps) => {
         borderColor: selected ? color : color,
         backgroundColor: '#1e293b',
         boxShadow: selected ? `0 0 25px ${color}50` : `0 4px 12px #00020`,
-        backgroundImage: `linear-gradient(135deg, ${color}10 0%, transparent 50%)`
+        backgroundImage: `linear-gradient(135deg, ${color}10 0%, transparent 50%)`,
+        opacity: dimmed ? 0.45 : 1,
+        transition: 'opacity 0.2s ease, box-shadow 0.3s ease'
       }}
     >
       {/* Corner accent */}

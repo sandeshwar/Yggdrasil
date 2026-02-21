@@ -18,6 +18,7 @@ export const TestNode = memo(({ data, selected }: TestNodeProps) => {
   const fileName = getFileName(data.path);
   const displayName = truncate(fileName, 16);
   const color = '#f59e0b'; // Amber
+  const dimmed = (data as any).dimmed ?? false;
 
   return (
     <div
@@ -37,7 +38,9 @@ export const TestNode = memo(({ data, selected }: TestNodeProps) => {
         borderColor: selected ? color : color,
         backgroundColor: '#1e293b',
         boxShadow: selected ? `0 0 15px ${color}40` : `0 2px 8px #00010`,
-        borderStyle: 'dashed'
+        borderStyle: 'dashed',
+        opacity: dimmed ? 0.45 : 1,
+        transition: 'opacity 0.2s ease, box-shadow 0.3s ease'
       }}
     >
       {/* Inner container to counter-rotate content */}

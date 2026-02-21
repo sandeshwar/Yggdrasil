@@ -23,6 +23,7 @@ export const BaseCustomNode = memo(({ data, selected }: BaseCustomNodeProps) => 
   const color = getNodeTypeColor(nodeType);
   const size = getNodeSize(nodeType);
   const isCyclic = data.isCyclic ?? false;
+  const dimmed = (data as any).dimmed ?? false;
 
   const sizeStyles = {
     small: { width: 140, height: 50 },
@@ -55,7 +56,9 @@ export const BaseCustomNode = memo(({ data, selected }: BaseCustomNodeProps) => 
           ? `0 0 20px #fbbf2440, inset 0 0 10px #fbbf2420`
           : selected
           ? `0 0 20px ${color}40`
-          : undefined
+          : undefined,
+        opacity: dimmed ? 0.45 : 1,
+        transition: 'opacity 0.2s ease, box-shadow 0.2s ease'
       }}
     >
       {/* Input Handle */}

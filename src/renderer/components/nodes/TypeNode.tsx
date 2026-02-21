@@ -18,6 +18,7 @@ export const TypeNode = memo(({ data, selected }: TypeNodeProps) => {
   const fileName = getFileName(data.path);
   const displayName = truncate(fileName, 16);
   const color = '#06b6d4'; // Cyan
+  const dimmed = (data as any).dimmed ?? false;
 
   return (
     <div
@@ -35,7 +36,9 @@ export const TypeNode = memo(({ data, selected }: TypeNodeProps) => {
         borderColor: selected ? color : color,
         backgroundColor: '#1e293b',
         boxShadow: selected ? `0 0 20px ${color}50` : `0 2px 8px #00010`,
-        background: `linear-gradient(135deg, ${color}10 0%, #1e293b 50%)`
+        background: `linear-gradient(135deg, ${color}10 0%, #1e293b 50%)`,
+        opacity: dimmed ? 0.45 : 1,
+        transition: 'opacity 0.2s ease, box-shadow 0.3s ease'
       }}
     >
       {/* Brackets decoration */}

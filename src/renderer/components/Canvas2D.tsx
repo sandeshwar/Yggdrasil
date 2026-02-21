@@ -90,6 +90,20 @@ function GraphViewInner({
 
     // Create React Flow nodes
     const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+
+    // Pre-compute connected node IDs for hovered node
+    const connectedNodeIds = new Set<string>();
+    if (hoveredNodeId) {
+      connectedNodeIds.add(hoveredNodeId);
+      edges.forEach((e) => {
+        if (e.source === hoveredNodeId) connectedNodeIds.add(e.target);
+        if (e.target === hoveredNodeId) connectedNodeIds.add(e.source);
+      });
+    }
+
+    const anyHovered = hoveredNodeId !== null;
+    const anySelected = selectedIds.size > 0;
+
     const rfNodes: Node[] = layout.map((pos) => {
       const node = nodeMap.get(pos.id)!;
       const nodeType = node.type ?? 'FILE';
@@ -105,6 +119,16 @@ function GraphViewInner({
       else if (nodeType === 'TEST') componentType = 'test';
       else if (nodeType === 'TYPE' || nodeType === 'ENUM') componentType = 'type';
 
+      const isSelected = selectedIds.has(node.id);
+      const isConnectedToHovered = connectedNodeIds.has(node.id);
+      const isConnectedToSelected = selectedIds.has(node.id) ||
+        edges.some((e) => (e.source === node.id && selectedIds.has(e.target)) || (e.target === node.id && selectedIds.has(e.source)));
+
+      const highlighted = isConnectedToHovered || isSelected || isConnectedToSelected;
+      const dimmed =
+        (anyHovered && !isConnectedToHovered) ||
+        (anySelected && !isConnectedToSelected && !isConnectedToHovered);
+
       return {
         id: node.id,
         type: componentType,
@@ -116,9 +140,11 @@ function GraphViewInner({
           lines: node.lines,
           imports: node.imports,
           importedBy: node.importedBy,
-          isCyclic
+          isCyclic,
+          dimmed,
+          highlighted
         },
-        selected: selectedIds.has(node.id)
+        selected: isSelected
       };
     });
 
@@ -132,8 +158,6 @@ function GraphViewInner({
         const isConnectedToSelected =
           selectedIds.has(edge.source) || selectedIds.has(edge.target);
         const isConnectedToHovered = connectedEdgeIds.has(edge.id);
-        const anyHovered = hoveredNodeId !== null;
-        const anySelected = selectedIds.size > 0;
 
         const highlighted = isConnectedToHovered || isConnectedToSelected;
         const dimmed = (anyHovered && !isConnectedToHovered) || (anySelected && !isConnectedToSelected && !isConnectedToHovered);

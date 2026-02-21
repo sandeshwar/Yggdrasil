@@ -18,6 +18,7 @@ export const UtilityNode = memo(({ data, selected }: UtilityNodeProps) => {
   const fileName = getFileName(data.path);
   const displayName = truncate(fileName, 14);
   const color = '#64748b'; // Slate
+  const dimmed = (data as any).dimmed ?? false;
 
   return (
     <div
@@ -34,7 +35,9 @@ export const UtilityNode = memo(({ data, selected }: UtilityNodeProps) => {
         height: 45,
         borderColor: selected ? color : '#475569',
         backgroundColor: '#1e293b',
-        borderWidth: 1
+        borderWidth: 1,
+        opacity: dimmed ? 0.45 : 1,
+        transition: 'opacity 0.2s ease'
       }}
     >
       {/* Input Handle */}

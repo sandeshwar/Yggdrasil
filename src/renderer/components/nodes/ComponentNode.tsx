@@ -19,6 +19,7 @@ export const ComponentNode = memo(({ data, selected }: ComponentNodeProps) => {
   const fileName = getFileName(data.path);
   const displayName = truncate(fileName, 18);
   const color = '#3b82f6'; // Blue
+  const dimmed = (data as any).dimmed ?? false;
 
   return (
     <div
@@ -36,7 +37,8 @@ export const ComponentNode = memo(({ data, selected }: ComponentNodeProps) => {
         borderColor: selected ? color : color,
         backgroundColor: '#1e293b',
         boxShadow: selected ? `0 0 25px ${color}60, 0 8px 32px ${color}20` : `0 4px 12px #00020`,
-        transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)'
+        transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+        opacity: dimmed ? 0.45 : 1,
       }}
     >
       {/* Accent bar */}

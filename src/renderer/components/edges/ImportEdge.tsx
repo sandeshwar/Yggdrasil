@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { BaseEdge, type EdgeProps } from 'reactflow';
+import { BaseEdge, getBezierPath, type EdgeProps, Position } from 'reactflow';
 
 interface ImportEdgeData {
   label?: string;
@@ -15,8 +15,10 @@ export const ImportEdge = memo(({
   id,
   sourceX,
   sourceY,
+  sourcePosition,
   targetX,
   targetY,
+  targetPosition,
   data,
   selected,
   markerEnd
@@ -26,14 +28,17 @@ export const ImportEdge = memo(({
   const highlighted = data?.highlighted ?? false;
   const dimmed      = data?.dimmed      ?? false;
 
-  // Cubic bezier — control points curve horizontally so parallel edges separate
-  const dx = targetX - sourceX;
-  const curvature = 0.35;
-  const cx1 = sourceX + dx * curvature;
-  const cy1 = sourceY;
-  const cx2 = targetX - dx * curvature;
-  const cy2 = targetY;
-  const path = `M ${sourceX} ${sourceY} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${targetX} ${targetY}`;
+  // Use ReactFlow's bezier helper so the path terminus is correctly offset
+  // from the node border and the arrowhead marker renders flush.
+  const [path] = getBezierPath({
+    sourceX,
+    sourceY,
+    sourcePosition: sourcePosition ?? Position.Bottom,
+    targetX,
+    targetY,
+    targetPosition: targetPosition ?? Position.Top,
+    curvature: 0.35,
+  });
 
   // Colour
   let strokeColor: string;

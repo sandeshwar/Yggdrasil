@@ -18,6 +18,7 @@ export const StyleNode = memo(({ data, selected }: StyleNodeProps) => {
   const fileName = getFileName(data.path);
   const displayName = truncate(fileName, 14);
   const color = '#ec4899'; // Pink
+  const dimmed = (data as any).dimmed ?? false;
 
   return (
     <div
@@ -37,7 +38,9 @@ export const StyleNode = memo(({ data, selected }: StyleNodeProps) => {
         borderStyle: 'solid',
         backgroundColor: '#1e293b',
         boxShadow: selected ? `0 0 15px ${color}40` : `0 2px 6px #00010`,
-        backgroundImage: `linear-gradient(90deg, ${color}20 0%, ${color}05 100%)`
+        backgroundImage: `linear-gradient(90deg, ${color}20 0%, ${color}05 100%)`,
+        opacity: dimmed ? 0.45 : 1,
+        transition: 'opacity 0.2s ease, box-shadow 0.3s ease'
       }}
     >
       {/* Input Handle */}
