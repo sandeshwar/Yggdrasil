@@ -3,7 +3,6 @@ import { Download, Flame, Sliders, X, PanelLeft, PanelRight } from 'lucide-react
 import type { RecentProject, CodeSymbol } from '../shared/types';
 import { FileTree } from './components/FileTree';
 import { Canvas2D } from './components/Canvas2D';
-import { Canvas3D } from './components/Canvas3D';
 import { FilterPanel } from './components/FilterPanel';
 import { ControlsBar } from './components/ControlsBar';
 import { CyclesPanel } from './components/CyclesPanel';
@@ -13,7 +12,6 @@ import { AnalysisFilterPanel } from './components/AnalysisFilterPanel';
 import { SearchBarWithSymbols } from './components/SymbolSearch';
 import { ResizablePanel } from './components/ResizablePanel';
 import { useGraphStore } from './store/useGraphStore';
-import { compute3DLayout } from './lib/layout';
 import { detectCircularDependencies } from '../main/analysis/cycleDetection';
 import type { ReactFlowInstance } from 'reactflow';
 
@@ -38,7 +36,6 @@ export function App() {
   const viewMode = useGraphStore((s) => s.viewMode);
   const layoutAlgorithm = useGraphStore((s) => s.layoutAlgorithm);
   const selectedIds = useGraphStore((s) => s.selectedIds);
-  const hoveredId = useGraphStore((s) => s.hoveredId);
   const filterState = useGraphStore((s) => s.filterState);
   const showFilterPanel = useGraphStore((s) => s.showFilterPanel);
   const sidebarCollapsed = useGraphStore((s) => s.sidebarCollapsed);
@@ -49,7 +46,6 @@ export function App() {
   const clearGraphData = useGraphStore((s) => s.clearGraphData);
   const setViewMode = useGraphStore((s) => s.setViewMode);
   const setSelectedIds = useGraphStore((s) => s.setSelectedIds);
-  const setHoveredId = useGraphStore((s) => s.setHoveredId);
   const setSearchQuery = useGraphStore((s) => s.setSearchQuery);
   const clearFilters = useGraphStore((s) => s.clearFilters);
   const toggleFilterPanel = useGraphStore((s) => s.toggleFilterPanel);
@@ -98,17 +94,6 @@ export function App() {
     }
   }, [nodes, setSelectedIds]);
 
-  // Compute 3D layout positions (always compute, regardless of view mode)
-  // Force all nodes to Z=0 plane for cleaner visualization
-  const layout3D = useMemo(() => {
-    if (nodes.length === 0) {
-      return new Map();
-    }
-    const layout = compute3DLayout(layoutAlgorithm, nodes, edges);
-    // Map layout to positions, ensuring Z is always 0 for clean flat visualization
-    const positionMap = new Map(layout.map((node) => [node.id, [node.x, node.y, 0] as [number, number, number]]));
-    return positionMap;
-  }, [nodes, edges, layoutAlgorithm]);
 
   // Filtered nodes based on filters
   const filteredNodes = useMemo(() => {
@@ -238,21 +223,15 @@ export function App() {
         e.preventDefault();
         setViewMode('2d');
       }
-      // Ctrl/Cmd + 3: Switch to 3D
-      if ((e.ctrlKey || e.metaKey) && e.key === '3') {
-        e.preventDefault();
-        setViewMode('3d');
-      }
       // Escape: Clear selection
       if (e.key === 'Escape') {
         setSelectedIds([]);
-        setHoveredId(null);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [setViewMode, setSelectedIds, setHoveredId]);
+  }, [setViewMode, setSelectedIds]);
 
   // Initialize
   useEffect(() => {
@@ -427,30 +406,16 @@ export function App() {
               )}
 
               {/* Canvas */}
-              {viewMode === '2d' ? (
-                <Canvas2D
-                  nodes={filteredNodes}
-                  edges={filteredEdges}
-                  layoutAlgorithm={layoutAlgorithm}
-                  selectedIds={selectedIds}
-                  onNodeClick={handleNodeClick}
-                  onNodeDoubleClick={handleNodeDoubleClick}
-                  onInit={setRfInstance}
-                  cyclicNodeIds={cyclicNodeIds}
-                />
-              ) : (
-                <>
-                  <Canvas3D
-                    nodes={filteredNodes}
-                    edges={filteredEdges}
-                    layoutPositions={layout3D}
-                    selectedIds={selectedIds}
-                    hoveredId={hoveredId}
-                    onSelect={handleNodeClick}
-                    onHover={setHoveredId}
-                  />
-                </>
-              )}
+              <Canvas2D
+                nodes={filteredNodes}
+                edges={filteredEdges}
+                layoutAlgorithm={layoutAlgorithm}
+                selectedIds={selectedIds}
+                onNodeClick={handleNodeClick}
+                onNodeDoubleClick={handleNodeDoubleClick}
+                onInit={setRfInstance}
+                cyclicNodeIds={cyclicNodeIds}
+              />
             </>
           )}
         </main>

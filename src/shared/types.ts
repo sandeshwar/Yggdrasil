@@ -32,7 +32,7 @@ export type EdgeType =
 export type LayoutAlgorithm = 'grid' | 'force-directed' | 'hierarchical' | 'circular';
 
 // ============= VIEW MODES =============
-export type ViewMode = '2d' | '3d' | 'transition';
+export type ViewMode = '2d';
 
 // ============= POSITION TYPES =============
 export interface Position2D {
@@ -40,9 +40,6 @@ export interface Position2D {
   y: number;
 }
 
-export interface Position3D extends Position2D {
-  z: number;
-}
 
 // ============= NODE METADATA =============
 export interface NodeMetadata {
@@ -86,7 +83,7 @@ export interface GraphNode {
   fileId: string;
   name: string;
   type: NodeType;
-  position: Position2D | Position3D;
+  position: Position2D;
   metadata: NodeMetadata;
 }
 
@@ -339,7 +336,7 @@ export interface LayoutNode {
   id: string;
   x: number;
   y: number;
-  z?: number;
+  z?: never;
 }
 
 export interface LayoutResult {
@@ -375,15 +372,14 @@ export interface VisualizationConfig {
 
 // ============= CAMERA STATE =============
 export interface CameraState {
-  position: Position3D;
-  target: Position3D;
+  position: Position2D;
+  target: Position2D;
   zoom: number;
 }
 
 // ============= SELECTION STATE =============
 export interface SelectionState {
   selectedIds: Set<string>;
-  hoveredId: string | null;
 }
 
 // ============= CIRCULAR DEPENDENCY =============

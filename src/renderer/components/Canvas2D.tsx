@@ -13,7 +13,7 @@ import ReactFlow, {
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { cn } from '../lib/utils';
-import { computeLayout, compute3DLayout } from '../lib/layout';
+import { computeLayout } from '../lib/layout';
 import { detectNodeType } from '../lib/nodeTypeDetector';
 import type { GraphNodeType, GraphEdgeType, LayoutAlgorithm } from '../../shared/types';
 import { ComponentNode, HookNode, PageNode, UtilityNode, StyleNode, TestNode, TypeNode, BaseCustomNode } from './nodes';

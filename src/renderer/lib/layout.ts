@@ -281,87 +281,6 @@ export function computeGridLayout(
   }));
 }
 
-// ============= 3D DEPTH CALCULATION =============
-/**
- * Calculates Z-depth for 3D visualization based on dependency depth
- * Returns depth level for each node
- */
-export function computeNodeDepth(
-  nodeId: string,
-  edges: GraphEdgeType[],
-  maxDepth: number = 10
-): number {
-  const visited = new Set<string>();
-  const inDegree = new Map<string, number>();
-
-  // Calculate in-degrees
-  edges.forEach((edge) => {
-    inDegree.set(edge.target, (inDegree.get(edge.target) ?? 0) + 1);
-  });
-
-  // BFS to find depth
-  const queue: [string, number][] = [[nodeId, 0]];
-  let maxDepthFound = 0;
-
-  while (queue.length > 0) {
-    const [currentId, depth] = queue.shift()!;
-
-    if (visited.has(currentId)) continue;
-    visited.add(currentId);
-
-    maxDepthFound = Math.max(maxDepthFound, depth);
-
-    // Find all outgoing edges
-    edges
-      .filter((e) => e.source === currentId)
-      .forEach((edge) => {
-        if (!visited.has(edge.target)) {
-          queue.push([edge.target, depth + 1]);
-        }
-      });
-  }
-
-  return Math.min(maxDepthFound, maxDepth);
-}
-
-/**
- * Calculates Z positions for all nodes based on their dependency depth
- */
-export function compute3DPositions(
-  nodes: GraphNodeType[],
-  edges: GraphEdgeType[],
-  baseLayout: LayoutNode[],
-  options: {
-    depthScale?: number;
-    maxDepth?: number;
-  } = {}
-): LayoutNode[] {
-  const { depthScale = 50, maxDepth = 10 } = options;
-
-  // If no edges, give random small z-offsets for visual interest
-  if (edges.length === 0) {
-    return baseLayout.map((layoutNode, index) => ({
-      ...layoutNode,
-      z: (index % 3) * depthScale
-    }));
-  }
-
-  // Calculate depth for each node
-  const depthMap = new Map<string, number>();
-  nodes.forEach((node) => {
-    depthMap.set(node.id, computeNodeDepth(node.id, edges, maxDepth));
-  });
-
-  // Combine base layout with depth
-  return baseLayout.map((layoutNode) => {
-    const depth = depthMap.get(layoutNode.id) ?? 0;
-    return {
-      ...layoutNode,
-      z: depth * depthScale
-    };
-  });
-}
-
 // ============= UNIFIED LAYOUT FUNCTION =============
 /**
  * Main layout function that dispatches to the appropriate algorithm
@@ -383,22 +302,6 @@ export function computeLayout(
     default:
       return computeGridLayout(nodes, options);
   }
-}
-
-/**
- * Computes 3D positions for nodes
- * Simplified version - keeps all nodes on the same plane (Z=0) for cleaner visualization
- */
-export function compute3DLayout(
-  algorithm: LayoutAlgorithm,
-  nodes: GraphNodeType[],
-  edges: GraphEdgeType[],
-  options?: Record<string, unknown>
-): LayoutNode[] {
-  // Use the 2D layout algorithm directly, all nodes stay on Z=0 plane
-  // This gives a clean, predictable 3D view where nodes are laid out nicely
-  // and the user can rotate/zoom the camera to see the relationships
-  return computeLayout(algorithm, nodes, edges, options);
 }
 
 // ============= LAYOUT UTILITIES =============

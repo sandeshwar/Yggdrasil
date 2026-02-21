@@ -1,9 +1,8 @@
 import { useState } from 'react';
 import {
-  Box,
-  Globe,
   ListTree,
   Workflow,
+  LayoutGrid,
   Plus,
   Minus,
   Maximize,
@@ -13,15 +12,16 @@ import {
   HelpCircle,
   AlertTriangle,
   Download,
-  FileText
+  FileText,
+  Globe
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useGraphStore } from '../store/useGraphStore';
-import type { LayoutAlgorithm, ViewMode } from '../../shared/types';
+import type { LayoutAlgorithm } from '../../shared/types';
 
 // ============= LAYOUT OPTIONS =============
 const LAYOUT_OPTIONS: Array<{ value: LayoutAlgorithm; label: string; icon: React.ReactNode }> = [
-  { value: 'grid', label: 'Grid', icon: <Box size={16} /> },
+  { value: 'grid', label: 'Grid', icon: <LayoutGrid size={16} /> },
   { value: 'force-directed', label: 'Force', icon: <Workflow size={16} /> },
   { value: 'hierarchical', label: 'Tree', icon: <ListTree size={16} /> },
   { value: 'circular', label: 'Circular', icon: <Globe size={16} /> }
@@ -137,8 +137,6 @@ export function ControlsBar({
   onExportPlantUML
 }: ControlsBarProps) {
   const {
-    viewMode,
-    setViewMode,
     layoutAlgorithm,
     setLayoutAlgorithm,
     showMinimap,
@@ -151,39 +149,10 @@ export function ControlsBar({
   const [showExportMenu, setShowExportMenu] = useState(false);
   const hasCycles = circularDependencies.length > 0;
 
-  const handleViewToggle = () => {
-    setViewMode(viewMode === '2d' ? '3d' : '2d');
-  };
 
   return (
     <div className="absolute top-4 left-1/2 -translate-x-1/2 z-10">
       <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0f172a]/95 backdrop-blur-md border border-[#1e293b] shadow-xl">
-        {/* View Toggle */}
-        <button
-          onClick={handleViewToggle}
-          className={cn(
-            'flex items-center gap-2 px-3 py-2 rounded-lg transition-all',
-            'text-sm font-medium',
-            viewMode === '2d'
-              ? 'bg-[#3b82f620] text-[#60a5fa] border border-[#3b82f650]'
-              : 'bg-[#a855f720] text-[#c084fc] border border-[#a855f750]'
-          )}
-        >
-          {viewMode === '2d' ? (
-            <>
-              <Box size={16} />
-              <span>2D</span>
-            </>
-          ) : (
-            <>
-              <Globe size={16} />
-              <span>3D</span>
-            </>
-          )}
-        </button>
-
-        {/* Separator */}
-        <div className="w-px h-6 bg-[#1e293b]" />
 
         {/* Layout Selector */}
         <Select
@@ -297,7 +266,6 @@ export function ControlsBar({
       {/* Keyboard shortcuts hint */}
       <div className="hidden lg:flex absolute -bottom-8 left-1/2 -translate-x-1/2 items-center gap-4 text-xs text-[#64748b]">
         <span>Ctrl+2: 2D</span>
-        <span>Ctrl+3: 3D</span>
         <span>Scroll: Zoom</span>
         <span>Drag: Pan</span>
       </div>

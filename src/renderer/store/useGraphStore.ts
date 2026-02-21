@@ -43,7 +43,6 @@ interface GraphStore {
 
   // ============= SELECTION =============
   selectedIds: Set<string>;
-  hoveredId: string | null;
 
   // ============= FILTERS =============
   filterState: FilterState;
@@ -85,8 +84,6 @@ interface GraphStore {
   toggleSelectedId: (id: string) => void;
   clearSelection: () => void;
 
-  setHoveredId: (id: string | null) => void;
-
   setFilterState: (filters: Partial<FilterState>) => void;
   toggleNodeTypeFilter: (type: NodeType) => void;
   toggleEdgeTypeFilter: (type: EdgeType) => void;
@@ -115,8 +112,8 @@ const createInitialFilterState = (): FilterState => ({
 });
 
 const createInitialCameraState = (): CameraState => ({
-  position: { x: 0, y: 0, z: 500 },
-  target: { x: 0, y: 0, z: 0 },
+  position: { x: 0, y: 0 },
+  target: { x: 0, y: 0 },
   zoom: 1
 });
 
@@ -144,7 +141,6 @@ export const useGraphStore = create<GraphStore>()(
       layoutAlgorithm: 'grid',
 
       selectedIds: new Set(),
-      hoveredId: null,
 
       filterState: createInitialFilterState(),
       cameraState: createInitialCameraState(),
@@ -175,7 +171,6 @@ export const useGraphStore = create<GraphStore>()(
           projectName: null,
           circularDependencies: [],
           selectedIds: new Set(),
-          hoveredId: null,
           codeMetrics: new Map(),
           fileChurn: new Map(),
           hotspots: null,
@@ -289,10 +284,6 @@ export const useGraphStore = create<GraphStore>()(
         set({ selectedIds: new Set() }, false, 'clearSelection');
       },
 
-      setHoveredId: (id) => {
-        set({ hoveredId: id }, false, 'setHoveredId');
-      },
-
       setFilterState: (filters) => {
         set((state) => ({
           filterState: { ...state.filterState, ...filters }
@@ -390,7 +381,6 @@ export const useGraphStore = create<GraphStore>()(
           viewMode: '2d',
           layoutAlgorithm: 'grid',
           selectedIds: new Set(),
-          hoveredId: null,
           filterState: createInitialFilterState(),
           cameraState: createInitialCameraState(),
           showMinimap: true,
