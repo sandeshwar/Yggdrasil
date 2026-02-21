@@ -8,7 +8,6 @@ import ReactFlow, {
   type Edge,
   useReactFlow,
   ReactFlowProvider,
-  getBezierPath,
   MarkerType
 } from 'reactflow';
 import 'reactflow/dist/style.css';
@@ -64,6 +63,17 @@ function GraphViewInner({
 }: GraphViewProps) {
   const { fitView, zoomIn, zoomOut, setCenter } = useReactFlow();
   const [isInitialized, setIsInitialized] = useState(false);
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+
+  // Pre-compute connected edge IDs for the hovered node
+  const connectedEdgeIds = useMemo(() => {
+    if (!hoveredNodeId) return new Set<string>();
+    return new Set(
+      edges
+        .filter((e) => e.source === hoveredNodeId || e.target === hoveredNodeId)
+        .map((e) => e.id)
+    );
+  }, [hoveredNodeId, edges]);
 
   // Compute node positions based on layout algorithm
   const { rfNodes, rfEdges } = useMemo(() => {
@@ -118,28 +128,40 @@ function GraphViewInner({
 
     const rfEdges: Edge[] = edges
       .filter((e) => visibleNodeIds.has(e.source) && visibleNodeIds.has(e.target))
-      .map((edge) => ({
-        id: edge.id,
-        source: edge.source,
-        target: edge.target,
-        type: 'imports',
-        animated: selectedIds.size > 0 &&
-                 (selectedIds.has(edge.source) || selectedIds.has(edge.target)),
-        style: {
-          stroke: '#64748b',
-          strokeWidth: selectedIds.has(edge.source) || selectedIds.has(edge.target) ? 2 : 1.5,
-          opacity: 0.6
-        },
-        markerEnd: {
-          type: MarkerType.ArrowClosed,
-          color: '#64748b',
-          width: 15,
-          height: 15
-        }
-      }));
+      .map((edge) => {
+        const isConnectedToSelected =
+          selectedIds.has(edge.source) || selectedIds.has(edge.target);
+        const isConnectedToHovered = connectedEdgeIds.has(edge.id);
+        const anyHovered = hoveredNodeId !== null;
+        const anySelected = selectedIds.size > 0;
+
+        const highlighted = isConnectedToHovered || isConnectedToSelected;
+        const dimmed = (anyHovered && !isConnectedToHovered) || (anySelected && !isConnectedToSelected && !isConnectedToHovered);
+
+        const arrowColor = highlighted
+          ? (isConnectedToSelected ? '#60a5fa' : '#93c5fd')
+          : dimmed
+          ? 'transparent'
+          : '#64748b';
+
+        return {
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          type: 'imports',
+          animated: false,
+          data: { highlighted, dimmed },
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            color: arrowColor,
+            width: 14,
+            height: 14
+          }
+        };
+      });
 
     return { rfNodes, rfEdges };
-  }, [nodes, edges, layoutAlgorithm, selectedIds]);
+  }, [nodes, edges, layoutAlgorithm, selectedIds, connectedEdgeIds, hoveredNodeId]);
 
   // Fit view when layout changes
   useEffect(() => {
@@ -170,6 +192,14 @@ function GraphViewInner({
     onNodeDoubleClick(node.id);
   }, [onNodeDoubleClick]);
 
+  const handleNodeMouseEnter = useCallback((_event: React.MouseEvent, node: Node) => {
+    setHoveredNodeId(node.id);
+  }, []);
+
+  const handleNodeMouseLeave = useCallback(() => {
+    setHoveredNodeId(null);
+  }, []);
+
   return (
     <ReactFlow
       nodes={rfNodes}
@@ -178,6 +208,8 @@ function GraphViewInner({
       edgeTypes={edgeTypes}
       onNodeClick={handleNodeClick}
       onNodeDoubleClick={handleNodeDoubleClick}
+      onNodeMouseEnter={handleNodeMouseEnter}
+      onNodeMouseLeave={handleNodeMouseLeave}
       onInit={onInit}
       fitView
       fitViewOptions={{ padding: 0.2 }}
@@ -186,7 +218,7 @@ function GraphViewInner({
       maxZoom={2}
       defaultEdgeOptions={{
         animated: false,
-        style: { stroke: '#64748b', strokeWidth: 1.5 }
+        style: { strokeWidth: 1.5 }
       }}
     >
       <Background
@@ -224,23 +256,21 @@ function GraphViewInner({
         maskColor="rgba(15, 23, 42, 0.6)"
       />
 
-      {/* Layout indicator */}
+      {/* Layout + count indicator — top-right, away from the filter button */}
       <Panel position="top-right" className="!bg-transparent !border-none">
-        <div className="px-3 py-1.5 rounded-full bg-[#3b82f620] backdrop-blur-sm border border-[#3b82f650]">
+        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#3b82f620] backdrop-blur-sm border border-[#3b82f650]">
           <span className="text-sm font-medium text-[#60a5fa]">2D View</span>
+          {rfNodes.length > 0 && (
+            <>
+              <span className="text-[#3b82f680]">·</span>
+              <span className="text-xs text-[#94a3b8]">
+                {rfNodes.length} nodes · {rfEdges.length} edges
+              </span>
+            </>
+          )}
         </div>
       </Panel>
 
-      {/* Node count indicator */}
-      {rfNodes.length > 0 && (
-        <Panel position="top-left" className="!bg-transparent !border-none">
-          <div className="px-3 py-1.5 rounded-lg bg-[#1e293b80] backdrop-blur-sm border border-[#47556950]">
-            <span className="text-xs text-[#94a3b8]">
-              {rfNodes.length} nodes · {rfEdges.length} edges
-            </span>
-          </div>
-        </Panel>
-      )}
     </ReactFlow>
   );
 }
