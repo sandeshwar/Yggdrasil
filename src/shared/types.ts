@@ -167,6 +167,9 @@ export type Api = {
   getCallGraph: (filePath: string) => Promise<CallGraph>;
   findCallChains: (functionName: string) => Promise<CallChain[]>;
 
+  // Native menu events
+  onMenuAction: (callback: (action: string) => void) => void;
+  offMenuAction: (callback: (action: string) => void) => void;
 };
 
 // ============= PHASE 3 TYPES =============

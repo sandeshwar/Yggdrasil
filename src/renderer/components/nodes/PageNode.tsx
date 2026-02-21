@@ -27,7 +27,7 @@ export const PageNode = memo(({ data, selected }: PageNodeProps) => {
         'relative transition-all duration-300',
         'border-2 rounded-lg',
         'cursor-pointer',
-        'hover:shadow-xl hover:scale-105',
+        'hover:scale-105',
         selected && 'ring-2 ring-offset-2 ring-offset-[#0B1118] ring-[#22c55e]'
       )}
       style={{
@@ -35,7 +35,7 @@ export const PageNode = memo(({ data, selected }: PageNodeProps) => {
         height: 90,
         borderColor: selected ? color : color,
         backgroundColor: '#1e293b',
-        boxShadow: selected ? `0 0 25px ${color}50` : `0 4px 12px #00020`,
+        boxShadow: selected ? `0 0 25px ${color}50` : 'none',
         backgroundImage: `linear-gradient(135deg, ${color}10 0%, transparent 50%)`,
         opacity: dimmed ? 0.45 : 1,
         transition: 'opacity 0.2s ease, box-shadow 0.3s ease'

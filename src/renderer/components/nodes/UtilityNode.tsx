@@ -27,7 +27,7 @@ export const UtilityNode = memo(({ data, selected }: UtilityNodeProps) => {
         'relative transition-all duration-200',
         'border rounded-md',
         'cursor-pointer',
-        'hover:shadow-md hover:scale-[1.02]',
+        'hover:scale-[1.02]',
         selected && 'ring-2 ring-offset-1 ring-offset-[#0B1118] ring-[#64748b]'
       )}
       style={{

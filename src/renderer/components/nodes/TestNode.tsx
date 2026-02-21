@@ -27,7 +27,7 @@ export const TestNode = memo(({ data, selected }: TestNodeProps) => {
         'relative transition-all duration-300',
         'border-2',
         'cursor-pointer',
-        'hover:shadow-lg hover:scale-105',
+        'hover:scale-105',
         selected && 'ring-2 ring-offset-2 ring-offset-[#0B1118] ring-[#f59e0b]'
       )}
       style={{
@@ -37,7 +37,7 @@ export const TestNode = memo(({ data, selected }: TestNodeProps) => {
         transform: 'rotate(45deg)',
         borderColor: selected ? color : color,
         backgroundColor: '#1e293b',
-        boxShadow: selected ? `0 0 15px ${color}40` : `0 2px 8px #00010`,
+        boxShadow: selected ? `0 0 15px ${color}40` : 'none',
         borderStyle: 'dashed',
         opacity: dimmed ? 0.45 : 1,
         transition: 'opacity 0.2s ease, box-shadow 0.3s ease'

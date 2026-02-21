@@ -26,7 +26,7 @@ export const HookNode = memo(({ data, selected }: HookNodeProps) => {
         'hook-node',
         'relative transition-all duration-300',
         'cursor-pointer',
-        'hover:shadow-lg hover:scale-105',
+        'hover:scale-105',
         selected && 'ring-2 ring-offset-2 ring-offset-[#0B1118] ring-[#a855f7]'
       )}
       style={{
@@ -37,7 +37,7 @@ export const HookNode = memo(({ data, selected }: HookNodeProps) => {
         borderWidth: 2,
         borderStyle: 'solid',
         backgroundColor: '#1e293b',
-        boxShadow: selected ? `0 0 20px ${color}50` : `0 2px 8px #00010`,
+        boxShadow: selected ? `0 0 20px ${color}50` : 'none',
         opacity: dimmed ? 0.45 : 1,
         transition: 'opacity 0.2s ease, box-shadow 0.3s ease'
       }}

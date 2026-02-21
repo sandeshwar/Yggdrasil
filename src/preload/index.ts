@@ -25,6 +25,14 @@ const api: Api = {
   // Phase 3: Call Graph
   getCallGraph: (filePath) => ipcRenderer.invoke('get-call-graph', filePath),
   findCallChains: (functionName) => ipcRenderer.invoke('find-call-chains', functionName),
+
+  // Native menu events
+  onMenuAction: (callback) => {
+    ipcRenderer.on('menu-action', (_event, action: string) => callback(action));
+  },
+  offMenuAction: (callback) => {
+    ipcRenderer.removeListener('menu-action', (_event, action: string) => callback(action));
+  },
 };
 
 contextBridge.exposeInMainWorld('yggdrasil', api);

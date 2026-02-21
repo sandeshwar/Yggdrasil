@@ -42,7 +42,7 @@ export const BaseCustomNode = memo(({ data, selected }: BaseCustomNodeProps) => 
         'relative transition-all duration-200',
         'border-2 rounded-lg',
         'bg-[#1e293b] text-[#e2e8f0]',
-        'hover:shadow-lg hover:scale-105',
+        'hover:scale-105',
         'cursor-pointer',
         selected && 'ring-2 ring-offset-2 ring-offset-[#0f172a] ring-[#0ea5e9]',
         isCyclic && 'border-amber-400/50 shadow-amber-400/30'

@@ -28,7 +28,7 @@ export const ComponentNode = memo(({ data, selected }: ComponentNodeProps) => {
         'relative transition-all duration-300',
         'border-2 rounded-xl',
         'cursor-pointer overflow-hidden',
-        'hover:shadow-2xl hover:scale-105 hover:-translate-y-1',
+        'hover:scale-105 hover:-translate-y-1',
         selected && 'ring-2 ring-offset-2 ring-offset-[#0B1118] ring-[#3b82f6]'
       )}
       style={{
@@ -36,7 +36,7 @@ export const ComponentNode = memo(({ data, selected }: ComponentNodeProps) => {
         height: 80,
         borderColor: selected ? color : color,
         backgroundColor: '#1e293b',
-        boxShadow: selected ? `0 0 25px ${color}60, 0 8px 32px ${color}20` : `0 4px 12px #00020`,
+        boxShadow: selected ? `0 0 25px ${color}60, 0 8px 32px ${color}20` : 'none',
         transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
         opacity: dimmed ? 0.45 : 1,
       }}

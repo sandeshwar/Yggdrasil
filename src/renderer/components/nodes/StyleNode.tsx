@@ -26,7 +26,7 @@ export const StyleNode = memo(({ data, selected }: StyleNodeProps) => {
         'style-node',
         'relative transition-all duration-300',
         'cursor-pointer',
-        'hover:shadow-lg hover:scale-105',
+        'hover:scale-105',
         selected && 'ring-2 ring-offset-2 ring-offset-[#0B1118] ring-[#ec4899]'
       )}
       style={{
@@ -37,7 +37,7 @@ export const StyleNode = memo(({ data, selected }: StyleNodeProps) => {
         borderWidth: 2,
         borderStyle: 'solid',
         backgroundColor: '#1e293b',
-        boxShadow: selected ? `0 0 15px ${color}40` : `0 2px 6px #00010`,
+        boxShadow: selected ? `0 0 15px ${color}40` : 'none',
         backgroundImage: `linear-gradient(90deg, ${color}20 0%, ${color}05 100%)`,
         opacity: dimmed ? 0.45 : 1,
         transition: 'opacity 0.2s ease, box-shadow 0.3s ease'

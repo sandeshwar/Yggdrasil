@@ -235,18 +235,26 @@ export function App() {
     void refreshRecentProjects();
   }, [refreshRecentProjects]);
 
+  // Listen for native menu bar actions (File > Import)
+  useEffect(() => {
+    const handleMenuAction = (action: string) => {
+      if (action === 'import-local') void openFolder();
+      if (action === 'import-demo') void loadDemo();
+    };
+    window.yggdrasil.onMenuAction(handleMenuAction);
+    return () => {
+      window.yggdrasil.offMenuAction(handleMenuAction);
+    };
+  }, [openFolder, loadDemo]);
+
+
+
   return (
     <div className="layout">
       {/* Top Bar */}
       <header className="topbar">
         <h1>Yggdrasil</h1>
         <div className="actions">
-          <button onClick={() => void openFolder()} disabled={loading}>
-            {loading ? 'Loading...' : 'Import Local Folder'}
-          </button>
-          <button onClick={() => void loadDemo()} disabled={loading}>
-            Load Demo Project
-          </button>
           <SearchBarWithSymbols
             value={filterState.searchQuery}
             onChange={(value) => setSearchQuery(value)}

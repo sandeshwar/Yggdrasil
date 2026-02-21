@@ -27,7 +27,7 @@ export const TypeNode = memo(({ data, selected }: TypeNodeProps) => {
         'relative transition-all duration-300',
         'border-2 rounded-lg',
         'cursor-pointer',
-        'hover:shadow-lg hover:scale-105',
+        'hover:scale-105',
         selected && 'ring-2 ring-offset-2 ring-offset-[#0B1118] ring-[#06b6d4]'
       )}
       style={{
@@ -35,7 +35,7 @@ export const TypeNode = memo(({ data, selected }: TypeNodeProps) => {
         height: 60,
         borderColor: selected ? color : color,
         backgroundColor: '#1e293b',
-        boxShadow: selected ? `0 0 20px ${color}50` : `0 2px 8px #00010`,
+        boxShadow: selected ? `0 0 20px ${color}50` : 'none',
         background: `linear-gradient(135deg, ${color}10 0%, #1e293b 50%)`,
         opacity: dimmed ? 0.45 : 1,
         transition: 'opacity 0.2s ease, box-shadow 0.3s ease'
