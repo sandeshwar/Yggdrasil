@@ -3,12 +3,11 @@ import { Download, X, PanelLeft, PanelRight } from 'lucide-react';
 import type { RecentProject, CodeSymbol } from '../shared/types';
 import { FileTree } from './components/FileTree';
 import { Canvas2D } from './components/Canvas2D';
+import { FlowCanvas } from './components/FlowCanvas';
 import { FilterPanel } from './components/FilterPanel';
 import { ControlsBar } from './components/ControlsBar';
 import { CyclesPanel } from './components/CyclesPanel';
 import { EnhancedInspector } from './components/MetricsPanel';
-
-
 import { SearchBarWithSymbols } from './components/SymbolSearch';
 import { ResizablePanel } from './components/ResizablePanel';
 import { useGraphStore } from './store/useGraphStore';
@@ -37,6 +36,8 @@ export function App() {
   const showFilterPanel = useGraphStore((s) => s.showFilterPanel);
   const sidebarCollapsed = useGraphStore((s) => s.sidebarCollapsed);
   const showInspector = useGraphStore((s) => s.showInspector);
+  const visualizationType = useGraphStore((s) => s.visualizationType);
+  const flowFocusNodeId = useGraphStore((s) => s.flowFocusNodeId);
 
   // Actions
   const setGraphData = useGraphStore((s) => s.setGraphData);
@@ -49,6 +50,7 @@ export function App() {
   const toggleSidebar = useGraphStore((s) => s.toggleSidebar);
   const toggleInspector = useGraphStore((s) => s.toggleInspector);
   const setCircularDependencies = useGraphStore((s) => s.setCircularDependencies);
+  const setFlowFocusNodeId = useGraphStore((s) => s.setFlowFocusNodeId);
 
   // Phase 3: Export handlers
   const handleExportMermaid = useCallback(async () => {
@@ -197,10 +199,21 @@ export function App() {
     }
   }, [setGraphData, setSelectedIds, clearFilters, setCircularDependencies]);
 
-  // Handle node click
+  // Handle node click — also updates flow focus
   const handleNodeClick = useCallback((id: string) => {
     setSelectedIds([id]);
-  }, [setSelectedIds]);
+    setFlowFocusNodeId(id);
+  }, [setSelectedIds, setFlowFocusNodeId]);
+
+  // When switching TO flow view, seed focus node from current selection
+  useEffect(() => {
+    if (visualizationType === 'flow') {
+      const firstSelected = Array.from(selectedIds)[0];
+      if (firstSelected) setFlowFocusNodeId(firstSelected);
+      else if (filteredNodes.length > 0) setFlowFocusNodeId(filteredNodes[0].id);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visualizationType]);
 
   // Handle node double click
   const handleNodeDoubleClick = useCallback((id: string) => {
@@ -363,24 +376,32 @@ export function App() {
               />
 
 
-              {/* Filter Panel */}
-              <FilterPanel />
+              {/* Filter Panel — Graph only */}
+              {visualizationType === 'graph' && <FilterPanel />}
 
-              {/* Cycles Panel */}
-              <CyclesPanel />
+              {/* Cycles Panel — Graph only */}
+              {visualizationType === 'graph' && <CyclesPanel />}
 
-
-              {/* Canvas */}
-              <Canvas2D
-                nodes={filteredNodes}
-                edges={filteredEdges}
-                layoutAlgorithm={layoutAlgorithm}
-                selectedIds={selectedIds}
-                onNodeClick={handleNodeClick}
-                onNodeDoubleClick={handleNodeDoubleClick}
-                onInit={setRfInstance}
-                cyclicNodeIds={cyclicNodeIds}
-              />
+              {/* Canvas: Graph or Flow */}
+              {visualizationType === 'flow' ? (
+                <FlowCanvas
+                  nodes={filteredNodes}
+                  edges={filteredEdges}
+                  focusNodeId={flowFocusNodeId}
+                  onNodeClick={handleNodeClick}
+                />
+              ) : (
+                <Canvas2D
+                  nodes={filteredNodes}
+                  edges={filteredEdges}
+                  layoutAlgorithm={layoutAlgorithm}
+                  selectedIds={selectedIds}
+                  onNodeClick={handleNodeClick}
+                  onNodeDoubleClick={handleNodeDoubleClick}
+                  onInit={setRfInstance}
+                  cyclicNodeIds={cyclicNodeIds}
+                />
+              )}
             </>
           )}
         </main>

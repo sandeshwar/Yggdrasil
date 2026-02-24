@@ -13,11 +13,13 @@ import {
   AlertTriangle,
   Download,
   FileText,
-  Globe
+  Globe,
+  GitBranch,
+  Network
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useGraphStore } from '../store/useGraphStore';
-import type { LayoutAlgorithm } from '../../shared/types';
+import type { LayoutAlgorithm, VisualizationType } from '../../shared/types';
 
 // ============= LAYOUT OPTIONS =============
 const LAYOUT_OPTIONS: Array<{ value: LayoutAlgorithm; label: string; icon: React.ReactNode }> = [
@@ -143,7 +145,9 @@ export function ControlsBar({
     toggleMinimap,
     circularDependencies,
     showCyclesPanel,
-    toggleCyclesPanel
+    toggleCyclesPanel,
+    visualizationType,
+    setVisualizationType
   } = useGraphStore();
 
   const [showExportMenu, setShowExportMenu] = useState(false);
@@ -154,15 +158,49 @@ export function ControlsBar({
     <div className="absolute top-4 left-1/2 -translate-x-1/2 z-10">
       <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0f172a]/95 backdrop-blur-md border border-[#1e293b] shadow-xl">
 
-        {/* Layout Selector */}
-        <Select
-          value={layoutAlgorithm}
-          options={LAYOUT_OPTIONS}
-          onChange={(value) => setLayoutAlgorithm(value as LayoutAlgorithm)}
-        />
+        {/* Visualization Type Toggle: Graph | Flow */}
+        <div className="flex items-center rounded-lg bg-[#0d1520] border border-[#1e293b] overflow-hidden">
+          <button
+            onClick={() => setVisualizationType('graph')}
+            className={cn(
+              'flex items-center gap-1.5 px-3 py-1.5 text-sm transition-all',
+              visualizationType === 'graph'
+                ? 'bg-[#3b82f620] text-[#60a5fa] border-r border-[#1e293b]'
+                : 'text-[#64748b] hover:text-[#94a3b8] border-r border-[#1e293b]'
+            )}
+          >
+            <Network size={14} />
+            <span>Graph</span>
+          </button>
+          <button
+            onClick={() => setVisualizationType('flow')}
+            className={cn(
+              'flex items-center gap-1.5 px-3 py-1.5 text-sm transition-all',
+              visualizationType === 'flow'
+                ? 'bg-[#a855f720] text-[#c084fc]'
+                : 'text-[#64748b] hover:text-[#94a3b8]'
+            )}
+          >
+            <GitBranch size={14} />
+            <span>Flow</span>
+          </button>
+        </div>
 
         {/* Separator */}
         <div className="w-px h-6 bg-[#1e293b]" />
+
+        {/* Layout Selector — only visible in Graph mode */}
+        {visualizationType === 'graph' && (
+          <>
+            <Select
+              value={layoutAlgorithm}
+              options={LAYOUT_OPTIONS}
+              onChange={(value) => setLayoutAlgorithm(value as LayoutAlgorithm)}
+            />
+            {/* Separator */}
+            <div className="w-px h-6 bg-[#1e293b]" />
+          </>
+        )}
 
         {/* Zoom Controls */}
         <div className="flex items-center gap-1">

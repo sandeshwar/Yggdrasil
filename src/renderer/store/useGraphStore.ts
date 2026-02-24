@@ -7,6 +7,7 @@ import type {
   EdgeType,
   LayoutAlgorithm,
   ViewMode,
+  VisualizationType,
   FilterState,
   CameraState,
   SelectionState,
@@ -38,6 +39,8 @@ interface GraphStore {
   // ============= VIEW STATE =============
   viewMode: ViewMode;
   layoutAlgorithm: LayoutAlgorithm;
+  visualizationType: VisualizationType;
+  flowFocusNodeId: string | null;
 
   // ============= SELECTION =============
   selectedIds: Set<string>;
@@ -74,6 +77,8 @@ interface GraphStore {
 
   setViewMode: (mode: ViewMode) => void;
   setLayoutAlgorithm: (algorithm: LayoutAlgorithm) => void;
+  setVisualizationType: (type: VisualizationType) => void;
+  setFlowFocusNodeId: (id: string | null) => void;
 
   setSelectedIds: (ids: Set<string> | string[]) => void;
   addSelectedId: (id: string) => void;
@@ -135,6 +140,8 @@ export const useGraphStore = create<GraphStore>()(
 
       viewMode: '2d',
       layoutAlgorithm: 'grid',
+      visualizationType: 'graph' as VisualizationType,
+      flowFocusNodeId: null,
 
       selectedIds: new Set(),
 
@@ -237,6 +244,14 @@ export const useGraphStore = create<GraphStore>()(
 
       setLayoutAlgorithm: (algorithm) => {
         set({ layoutAlgorithm: algorithm }, false, 'setLayoutAlgorithm');
+      },
+
+      setVisualizationType: (type) => {
+        set({ visualizationType: type }, false, 'setVisualizationType');
+      },
+
+      setFlowFocusNodeId: (id) => {
+        set({ flowFocusNodeId: id }, false, 'setFlowFocusNodeId');
       },
 
       setSelectedIds: (ids) => {
@@ -370,6 +385,8 @@ export const useGraphStore = create<GraphStore>()(
           selectedNodeCallGraph: null,
           viewMode: '2d',
           layoutAlgorithm: 'grid',
+          visualizationType: 'graph' as VisualizationType,
+          flowFocusNodeId: null,
           selectedIds: new Set(),
           filterState: createInitialFilterState(),
           cameraState: createInitialCameraState(),

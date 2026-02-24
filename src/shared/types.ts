@@ -34,6 +34,9 @@ export type LayoutAlgorithm = 'grid' | 'force-directed' | 'hierarchical' | 'circ
 // ============= VIEW MODES =============
 export type ViewMode = '2d';
 
+// ============= VISUALIZATION TYPES =============
+export type VisualizationType = 'graph' | 'flow';
+
 // ============= POSITION TYPES =============
 export interface Position2D {
   x: number;
