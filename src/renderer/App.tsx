@@ -38,6 +38,7 @@ export function App() {
   const showInspector = useGraphStore((s) => s.showInspector);
   const visualizationType = useGraphStore((s) => s.visualizationType);
   const flowFocusNodeId = useGraphStore((s) => s.flowFocusNodeId);
+  const flowExpandedNodes = useGraphStore((s) => s.flowExpandedNodes);
 
   // Actions
   const setGraphData = useGraphStore((s) => s.setGraphData);
@@ -51,6 +52,10 @@ export function App() {
   const toggleInspector = useGraphStore((s) => s.toggleInspector);
   const setCircularDependencies = useGraphStore((s) => s.setCircularDependencies);
   const setFlowFocusNodeId = useGraphStore((s) => s.setFlowFocusNodeId);
+  const setFlowRootNodeId = useGraphStore((s) => s.setFlowRootNodeId);
+  const addFlowExpandedNode = useGraphStore((s) => s.addFlowExpandedNode);
+  const removeFlowExpandedNode = useGraphStore((s) => s.removeFlowExpandedNode);
+  const clearFlowExpandedNodes = useGraphStore((s) => s.clearFlowExpandedNodes);
 
   // Phase 3: Export handlers
   const handleExportMermaid = useCallback(async () => {
@@ -260,6 +265,22 @@ export function App() {
     });
   }, [edges, filteredNodes, filterState.visibleEdgeTypes, selectedIds]);
 
+  // Calculate dependency counts per node for Flow view badges/sorting
+  // Keyed by node.path so FileTree can look it up directly
+  const dependencyCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    // Create id -> path mapping
+    const idToPath = new Map(nodes.map(n => [n.id, n.path]));
+
+    for (const edge of edges) {
+      const sourcePath = idToPath.get(edge.source);
+      const targetPath = idToPath.get(edge.target);
+      if (sourcePath) counts.set(sourcePath, (counts.get(sourcePath) || 0) + 1);
+      if (targetPath) counts.set(targetPath, (counts.get(targetPath) || 0) + 1);
+    }
+    return counts;
+  }, [nodes, edges]);
+
   // Get selected node
   const selectedNode = useMemo(() => {
     const firstId = Array.from(selectedIds)[0];
@@ -337,18 +358,59 @@ export function App() {
     }
   }, [setGraphData, setSelectedIds, clearFilters, setCircularDependencies]);
 
-  // Handle node click — also updates flow focus
+  // Handle node click from sidebar or canvas
   const handleNodeClick = useCallback((id: string) => {
     setSelectedIds([id]);
     setFlowFocusNodeId(id);
-  }, [setSelectedIds, setFlowFocusNodeId]);
+    // In Flow mode, sidebar clicks should always set a new root
+    // Canvas node clicks are handled by onExpandNode/onCollapseNode separately
+    if (visualizationType === 'flow') {
+      const currentRoot = useGraphStore.getState().flowRootNodeId;
+      // If clicking a different node than current root, it's a sidebar click - update root
+      if (currentRoot !== id) {
+        setFlowRootNodeId(id);
+        clearFlowExpandedNodes();
+        addFlowExpandedNode(id); // Auto-expand root to show connections
+      }
+      // If clicking the same node, do nothing (canvas toggle handles it)
+    }
+  }, [setSelectedIds, setFlowFocusNodeId, setFlowRootNodeId, addFlowExpandedNode, clearFlowExpandedNodes, visualizationType]);
 
-  // When switching TO flow view, seed focus node from current selection
+  // Handle expanding a node in Flow mode
+  const handleExpandNode = useCallback((id: string) => {
+    addFlowExpandedNode(id);
+  }, [addFlowExpandedNode]);
+
+  // Handle collapsing a node in Flow mode
+  const handleCollapseNode = useCallback((id: string) => {
+    removeFlowExpandedNode(id);
+  }, [removeFlowExpandedNode]);
+
+  // When switching TO flow view, seed with initial node
   useEffect(() => {
     if (visualizationType === 'flow') {
+      clearFlowExpandedNodes();
+      setFlowRootNodeId(null); // Clear root - will be set when user clicks a file
       const firstSelected = Array.from(selectedIds)[0];
-      if (firstSelected) setFlowFocusNodeId(firstSelected);
-      else if (filteredNodes.length > 0) setFlowFocusNodeId(filteredNodes[0].id);
+      if (firstSelected) {
+        setFlowRootNodeId(firstSelected);
+        addFlowExpandedNode(firstSelected);
+        setFlowFocusNodeId(firstSelected);
+      } else if (filteredNodes.length > 0) {
+        // Find node with the most dependencies (connections)
+        const mostConnectedNode = filteredNodes.reduce((best, node) => {
+          const count = dependencyCounts.get(node.path) || 0;
+          const bestCount = dependencyCounts.get(best.path) || 0;
+          return count > bestCount ? node : best;
+        }, filteredNodes[0]);
+        setFlowRootNodeId(mostConnectedNode.id);
+        addFlowExpandedNode(mostConnectedNode.id);
+        setFlowFocusNodeId(mostConnectedNode.id);
+      }
+    } else {
+      // Clear expanded nodes and root when leaving Flow mode
+      clearFlowExpandedNodes();
+      setFlowRootNodeId(null);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visualizationType]);
@@ -461,6 +523,8 @@ export function App() {
               files={filteredNodes.map((n) => n.path)}
               selectedId={Array.from(selectedIds)[0] ?? null}
               onSelect={handleNodeClick}
+              sortByDependencies={visualizationType === 'flow'}
+              dependencyCounts={dependencyCounts}
             />
             <h2>Recent Projects</h2>
             <div className="recents">
@@ -532,6 +596,9 @@ export function App() {
                   edges={filteredEdges}
                   focusNodeId={flowFocusNodeId}
                   onNodeClick={handleNodeClick}
+                  onExpandNode={handleExpandNode}
+                  onCollapseNode={handleCollapseNode}
+                  expandedNodes={flowExpandedNodes}
                 />
               ) : (
                 <Canvas2D
