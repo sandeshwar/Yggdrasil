@@ -353,6 +353,39 @@ code, pre, .font-mono {
   color: var(--text-primary);
 }
 
+.tree-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tree-file-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-dependency-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: rgba(96, 165, 250, 0.2);
+  color: #60a5fa;
+  font-size: 10px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.tree-file.selected .tree-dependency-badge {
+  background: rgba(96, 165, 250, 0.4);
+}
+
 .tree-file.selected {
   background: rgba(59, 130, 246, 0.15);
   color: #60a5fa;
@@ -498,10 +531,20 @@ code, pre, .font-mono {
 
 .react-flow__edge {
   cursor: pointer;
+  stroke-opacity: 1 !important;
+  z-index: 1 !important;
+}
+
+.react-flow__edge path {
+  stroke-opacity: 1 !important;
 }
 
 .react-flow__edge.selected {
-  stroke-opacity: 1;
+  stroke-opacity: 1 !important;
+}
+
+.react-flow__edge-path {
+  stroke-opacity: 1 !important;
 }
 
 .react-flow__node {
