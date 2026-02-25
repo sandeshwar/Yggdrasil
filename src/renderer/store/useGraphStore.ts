@@ -41,6 +41,8 @@ interface GraphStore {
   layoutAlgorithm: LayoutAlgorithm;
   visualizationType: VisualizationType;
   flowFocusNodeId: string | null;
+  flowRootNodeId: string | null;  // The initial file clicked from sidebar (anchor of the flow)
+  flowExpandedNodes: Set<string>;  // Multiple nodes that can be expanded in Flow view
 
   // ============= SELECTION =============
   selectedIds: Set<string>;
@@ -79,6 +81,10 @@ interface GraphStore {
   setLayoutAlgorithm: (algorithm: LayoutAlgorithm) => void;
   setVisualizationType: (type: VisualizationType) => void;
   setFlowFocusNodeId: (id: string | null) => void;
+  setFlowRootNodeId: (id: string | null) => void;
+  addFlowExpandedNode: (id: string) => void;
+  removeFlowExpandedNode: (id: string) => void;
+  clearFlowExpandedNodes: () => void;
 
   setSelectedIds: (ids: Set<string> | string[]) => void;
   addSelectedId: (id: string) => void;
@@ -142,6 +148,8 @@ export const useGraphStore = create<GraphStore>()(
       layoutAlgorithm: 'grid',
       visualizationType: 'graph' as VisualizationType,
       flowFocusNodeId: null,
+      flowRootNodeId: null,
+      flowExpandedNodes: new Set(),
 
       selectedIds: new Set(),
 
@@ -179,7 +187,8 @@ export const useGraphStore = create<GraphStore>()(
           symbolSearchResults: [],
           selectedNodeMetrics: null,
           selectedNodeChurn: null,
-          selectedNodeCallGraph: null
+          selectedNodeCallGraph: null,
+          flowRootNodeId: null
         }, false, 'clearGraphData');
       },
 
@@ -252,6 +261,28 @@ export const useGraphStore = create<GraphStore>()(
 
       setFlowFocusNodeId: (id) => {
         set({ flowFocusNodeId: id }, false, 'setFlowFocusNodeId');
+      },
+
+      setFlowRootNodeId: (id) => {
+        set({ flowRootNodeId: id }, false, 'setFlowRootNodeId');
+      },
+
+      addFlowExpandedNode: (id) => {
+        set((state) => ({
+          flowExpandedNodes: new Set(state.flowExpandedNodes).add(id)
+        }), false, 'addFlowExpandedNode');
+      },
+
+      removeFlowExpandedNode: (id) => {
+        set((state) => {
+          const newSet = new Set(state.flowExpandedNodes);
+          newSet.delete(id);
+          return { flowExpandedNodes: newSet };
+        }, false, 'removeFlowExpandedNode');
+      },
+
+      clearFlowExpandedNodes: () => {
+        set({ flowExpandedNodes: new Set() }, false, 'clearFlowExpandedNodes');
       },
 
       setSelectedIds: (ids) => {
@@ -387,6 +418,8 @@ export const useGraphStore = create<GraphStore>()(
           layoutAlgorithm: 'grid',
           visualizationType: 'graph' as VisualizationType,
           flowFocusNodeId: null,
+          flowRootNodeId: null,
+          flowExpandedNodes: new Set(),
           selectedIds: new Set(),
           filterState: createInitialFilterState(),
           cameraState: createInitialCameraState(),
