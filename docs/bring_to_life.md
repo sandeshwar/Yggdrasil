@@ -3,7 +3,7 @@
 > **Project Working Name**: Yggdrasil (World Tree) - Codebase Visualization Platform
 > **Motto**: *See Your Code, Understand Your Architecture*
 > **Version**: 0.1.0 - Initial Architecture Plan
-> **Last Updated**: 2025-02-10
+> **Last Updated**: 2026-02-25
 
 ---
 
@@ -236,15 +236,15 @@ interface AnalysisOrchestrator {
 
 | Language | Parser | Status | Notes |
 |----------|--------|--------|-------|
-| TypeScript | TypeScript Compiler API | MVP | Full type info |
-| JavaScript | Babel Parser | MVP | JSX support |
-| Python | tree-sitter-python | Phase 2 | AST only |
-| Go | tree-sitter-go | Phase 2 | AST only |
-| Rust | tree-sitter-rust | Phase 2 | AST only |
-| Java | tree-sitter-java | Phase 3 | AST only |
-| C# | tree-sitter-c-sharp | Phase 3 | AST only |
-| PHP | tree-sitter-php | Phase 3 | AST only |
-| Ruby | tree-sitter-ruby | Phase 3 | AST only |
+| TypeScript | TypeScript Compiler API | ✅ Implemented | Full type info, imports/exports |
+| JavaScript | Babel Parser | ✅ Implemented | JSX support |
+| Python | tree-sitter-python | ❌ Not Started | Planned for Phase 4 |
+| Go | tree-sitter-go | ❌ Not Started | Planned for Phase 4 |
+| Rust | tree-sitter-rust | ❌ Not Started | Planned for Phase 4 |
+| Java | tree-sitter-java | ❌ Not Started | Planned for Phase 4 |
+| C# | tree-sitter-c-sharp | ❌ Not Started | Planned for Phase 4 |
+| PHP | tree-sitter-php | ❌ Not Started | Planned for Phase 4 |
+| Ruby | tree-sitter-ruby | ❌ Not Started | Planned for Phase 4 |
 
 **Parser Interface:**
 ```typescript
@@ -1107,12 +1107,12 @@ const SPACING = {
 
 **Deliverable:** Usable tool for small React/Next.js projects (<1000 files) ✅
 
-### Phase 2: Enhanced Visualization (1-2 months) ✅ **COMPLETED**
+### Phase 2: Enhanced Visualization (1-2 months) ⚠️ **PARTIALLY COMPLETED**
 
 **Goal:** Professional visualization experience
 
-- [x] 3D visualization (React Three Fiber)
-- [x] 2D/3D view switching with transition
+- [ ] 3D visualization (React Three Fiber) — **REMOVED/NOT IMPLEMENTED**
+- [ ] 2D/3D view switching with transition — **N/A (no 3D view)**
 - [x] Force-directed layout algorithm
 - [x] Hierarchical layout option
 - [x] Minimap navigation
@@ -1121,10 +1121,12 @@ const SPACING = {
 - [x] Edge filtering by type
 - [x] Custom node renderers by type
 - [x] Animated edge connections
+- [x] Flow view (focus-based upstream/downstream visualization)
 
-**Deliverable:** Polished visualization supporting medium projects ✅
+**Deliverable:** Polished 2D visualization supporting medium projects ✅
+**Note:** 3D view was removed. Current implementation has two 2D views: "Graph" (full dependency graph) and "Flow" (focus-based flow visualization).
 
-### Phase 3: Analysis Features (2-3 months)
+### Phase 3: Analysis Features (2-3 months) ✅ **COMPLETED**
 
 **Goal:** Deeper code understanding features
 
@@ -1139,13 +1141,15 @@ const SPACING = {
 - [x] Call graph traversal
 - [x] Export to diagram (Mermaid/PlantUML)
 
-**Deliverable:** Comprehensive analysis tool
-**Status:** ✅ Completed (88 tests passing)
+**Deliverable:** Comprehensive analysis tool ✅
+**Status:** All features implemented with test coverage
 
-### Phase 4: Multi-Language Support (2-3 months)
+### Phase 4: Multi-Language Support (2-3 months) 🔄 **IN PROGRESS**
 
 **Goal:** Support for all major languages
 
+- [x] TypeScript parser (MVP - TypeScript Compiler API)
+- [x] JavaScript/JSX parser (MVP - Babel parser)
 - [ ] Python parser (tree-sitter)
 - [ ] Go parser (tree-sitter)
 - [ ] Rust parser (tree-sitter)
@@ -1157,6 +1161,7 @@ const SPACING = {
 - [ ] Multi-language project support
 
 **Deliverable:** Language-agnostic codebase visualizer
+**Status:** TypeScript/JavaScript fully supported. Other language parsers not yet implemented.
 
 ### Phase 5: Advanced Features (3-4 months)
 
