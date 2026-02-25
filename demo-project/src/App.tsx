@@ -1,24 +1,31 @@
-import { Header } from '../components/Header';
-import { Counter } from './Counter';
-import { LoginForm } from '../components/LoginForm';
-import { TodoList } from '../components/TodoList';
-import { Button } from '../components/Button';
-import { Card } from '../components/Card';
-import '../styles/global.css';
-import '../styles/components.css';
+import { useState } from 'react';
+import { Header } from './components/Shared/Header';
+import { Dashboard } from './components/Dashboard/Dashboard';
+import { SettingsPanel } from './components/Settings/SettingsPanel';
+import { useAuth } from './hooks/useAuth';
+import type { User } from './types';
+import './styles/components.css';
 
-export function App() {
+function App() {
+  const [view, setView] = useState<'dashboard' | 'settings'>('dashboard');
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return <div className="loading">Loading...</div>;
+  }
+
   return (
-    <main className="min-h-screen p-8">
-      <Header />
-      <Counter />
-      <div className="grid grid-cols-2 gap-4 mt-8">
-        <LoginForm />
-        <TodoList />
-      </div>
-      <Card title="Demo Card">
-        <Button>Click Me</Button>
-      </Card>
-    </main>
+    <div className="app">
+      <Header
+        user={user}
+        onViewChange={setView}
+        currentView={view}
+      />
+      <main className="main-content">
+        {view === 'dashboard' ? <Dashboard /> : <SettingsPanel />}
+      </main>
+    </div>
   );
 }
+
+export default App;

@@ -1,0 +1,18 @@
+/* About page styles */
+.about-page {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: var(--spacing-lg);
+}
+
+.about-page h1 {
+  font-size: 32px;
+  font-weight: 700;
+  margin-bottom: var(--spacing-lg);
+}
+
+.about-page p {
+  font-size: 16px;
+  line-height: 1.8;
+  margin-bottom: var(--spacing-sm);
+}

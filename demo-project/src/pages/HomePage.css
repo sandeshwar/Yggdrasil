@@ -1,0 +1,21 @@
+/* Home page styles */
+.home-page {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--spacing-lg);
+}
+
+.welcome-section {
+  margin-bottom: var(--spacing-lg);
+}
+
+.welcome-section h1 {
+  font-size: 32px;
+  font-weight: 700;
+  margin-bottom: var(--spacing-sm);
+}
+
+.welcome-section p {
+  font-size: 16px;
+  color: var(--color-text-muted);
+}

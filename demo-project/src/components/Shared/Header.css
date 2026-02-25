@@ -1,0 +1,55 @@
+/* Header component styles */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--spacing-md) var(--spacing-lg);
+  background-color: var(--color-surface);
+  border-bottom: 1px solid #334155;
+}
+
+.header-logo {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.logo {
+  width: 32px;
+  height: 32px;
+}
+
+.header-logo h1 {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.header-nav {
+  display: flex;
+  gap: var(--spacing-sm);
+}
+
+.nav-button {
+  padding: 8px 16px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  border-radius: var(--border-radius);
+  transition: all 0.2s;
+}
+
+.nav-button:hover {
+  color: var(--color-text);
+  background-color: rgba(59, 130, 246, 0.1);
+}
+
+.nav-button.active {
+  color: var(--color-primary);
+  background-color: rgba(59, 130, 246, 0.2);
+}
+
+.header-user {
+  font-size: 14px;
+  color: var(--color-text-muted);
+}

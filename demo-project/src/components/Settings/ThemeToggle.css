@@ -1,0 +1,26 @@
+/* Theme toggle styles */
+.theme-toggle {
+  display: flex;
+  gap: var(--spacing-sm);
+}
+
+.theme-toggle button {
+  flex: 1;
+  padding: 10px;
+  border: 1px solid #334155;
+  background-color: var(--color-background);
+  color: var(--color-text);
+  border-radius: var(--border-radius);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.theme-toggle button:hover {
+  background-color: var(--color-surface);
+}
+
+.theme-toggle button.active {
+  background-color: var(--color-primary);
+  border-color: var(--color-primary);
+  color: white;
+}

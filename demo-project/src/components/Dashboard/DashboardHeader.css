@@ -1,0 +1,15 @@
+/* Dashboard header styles */
+.dashboard-header {
+  margin-bottom: var(--spacing-lg);
+}
+
+.dashboard-title {
+  font-size: 28px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.dashboard-subtitle {
+  font-size: 16px;
+  color: var(--color-text-muted);
+}
