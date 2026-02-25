@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import ReactFlow, {
   Background,
   Controls,
@@ -45,6 +45,8 @@ interface CustomNodeData {
   isExpanded: boolean;
   isConnected: boolean;
   onToggle: () => void;
+  hiddenConnectionCount: number;
+  isShaking?: boolean;
 }
 
 function CustomNode({ data }: { data: CustomNodeData }) {
@@ -66,11 +68,14 @@ function CustomNode({ data }: { data: CustomNodeData }) {
         justifyContent: 'center',
         padding: '8px 12px',
         gap: 4,
-        boxShadow: data.isConnected ? `0 2px 8px #00000040` : 'none',
+        boxShadow: data.isExpanded
+          ? `0 0 12px ${cfg.color}66, 0 0 24px ${cfg.color}33, 0 2px 8px #00000040`
+          : data.isConnected ? `0 2px 8px #00000040` : 'none',
         opacity: data.isConnected ? 1 : 0.4,
-        transition: 'all 0.15s ease',
+        transition: 'all 0.2s ease',
         cursor: 'pointer',
         position: 'relative',
+        animation: data.isShaking ? 'shake 0.5s ease-in-out' : 'none',
       }}
     >
       {/* Handle for incoming connections (left side) */}
@@ -99,6 +104,28 @@ function CustomNode({ data }: { data: CustomNodeData }) {
 
       {/* Type badge */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        {data.hiddenConnectionCount > 0 && (
+          <span style={{
+            position: 'absolute',
+            top: -6,
+            right: -6,
+            background: '#ef4444',
+            color: '#fff',
+            fontSize: 10,
+            fontWeight: 700,
+            borderRadius: 999,
+            minWidth: 18,
+            height: 18,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '0 5px',
+            boxShadow: '0 2px 4px rgba(0,0,0,0.3)',
+            zIndex: 10,
+          }}>
+            {data.hiddenConnectionCount}
+          </span>
+        )}
         <span style={{ color: cfg.color, flexShrink: 0 }}>
           <cfg.Icon size={12} />
         </span>
@@ -223,6 +250,7 @@ function calculateFlowLayout(
         isExpanded,
         isConnected: true,
         onToggle: () => {}, // Will be set by the component
+        hiddenConnectionCount: 0, // Will be calculated after all nodes placed
       },
       sourcePosition: Position.Right,
       targetPosition: Position.Left,
@@ -355,6 +383,96 @@ function calculateFlowLayout(
     });
   }
 
+  // ============= STEP 4: 2-Level Deep Expansion =============
+  // For each expanded node, also show its children's connections (level 2)
+  // This creates a deeper tree view automatically
+  const nodesToExpandFurther: string[] = [];
+
+  // Collect all visible nodes that should have their children expanded (level 2)
+  for (const expandedId of expandedNodeIds) {
+    if (!placedNodeIds.has(expandedId)) continue;
+
+    const downstream = downstreamMap.get(expandedId) ?? [];
+    const upstream = upstreamMap.get(expandedId) ?? [];
+
+    // Add downstream children for level 2 expansion
+    downstream.forEach(targetId => {
+      if (placedNodeIds.has(targetId)) {
+        nodesToExpandFurther.push(targetId);
+      }
+    });
+
+    // Add upstream children for level 2 expansion
+    upstream.forEach(sourceId => {
+      if (placedNodeIds.has(sourceId)) {
+        nodesToExpandFurther.push(sourceId);
+      }
+    });
+  }
+
+  // Now expand the level 2 nodes (children of expanded nodes)
+  for (const nodeId of nodesToExpandFurther) {
+    const expandedNode = reactFlowNodes.find(n => n.id === nodeId);
+    if (!expandedNode) continue;
+
+    const downstream = downstreamMap.get(nodeId) ?? [];
+    const upstream = upstreamMap.get(nodeId) ?? [];
+
+    // Expand downstream (to the right) - level 2
+    downstream.forEach((targetId, i) => {
+      if (placedNodeIds.has(targetId)) {
+        addFlowEdge(nodeId, targetId);
+        return;
+      }
+
+      const verticalOffset = (i - (downstream.length - 1) / 2) * (NODE_HEIGHT + VERTICAL_SPACING);
+      addNode(
+        targetId,
+        expandedNode.position.x + NODE_WIDTH + HORIZONTAL_SPACING,
+        expandedNode.position.y + verticalOffset,
+        expandedNodeIds.has(targetId)
+      );
+      addFlowEdge(nodeId, targetId);
+    });
+
+    // Expand upstream (to the left) - level 2
+    upstream.forEach((sourceId, i) => {
+      if (placedNodeIds.has(sourceId)) {
+        addFlowEdge(sourceId, nodeId);
+        return;
+      }
+
+      const verticalOffset = (i - (upstream.length - 1) / 2) * (NODE_HEIGHT + VERTICAL_SPACING);
+      addNode(
+        sourceId,
+        expandedNode.position.x - NODE_WIDTH - HORIZONTAL_SPACING,
+        expandedNode.position.y + verticalOffset,
+        expandedNodeIds.has(sourceId)
+      );
+      addFlowEdge(sourceId, nodeId);
+    });
+  }
+
+  // Calculate hidden connection counts for each node
+  // Hidden = total connections - visible connections
+  reactFlowNodes.forEach(node => {
+    const nodeId = node.id;
+    const downstream = downstreamMap.get(nodeId) ?? [];
+    const upstream = upstreamMap.get(nodeId) ?? [];
+    const totalConnections = downstream.length + upstream.length;
+
+    // Count visible connections (both endpoints in placedNodeIds)
+    let visibleConnections = 0;
+    downstream.forEach(targetId => {
+      if (placedNodeIds.has(targetId)) visibleConnections++;
+    });
+    upstream.forEach(sourceId => {
+      if (placedNodeIds.has(sourceId)) visibleConnections++;
+    });
+
+    node.data.hiddenConnectionCount = Math.max(0, totalConnections - visibleConnections);
+  });
+
   return { nodes: reactFlowNodes, edges: reactFlowEdges };
 }
 
@@ -380,19 +498,53 @@ export function FlowCanvas({
 }: FlowCanvasProps) {
   const [rfNodes, setRfNodes] = useState<Node<CustomNodeData>[]>([]);
   const [rfEdges, setRfEdges] = useState<Edge[]>([]);
+  const [toast, setToast] = useState<{ message: string; visible: boolean } | null>(null);
+  const [shakingNodeId, setShakingNodeId] = useState<string | null>(null);
+
+  // Track previous state to detect when expansion adds no new nodes
+  const previousStateRef = useRef<{
+    rootNodeId: string | null;
+    expandedSize: number;
+    nodeCount: number;
+  }>({ rootNodeId: null, expandedSize: 0, nodeCount: 0 });
 
   // Get the root node from store - this is the initial file clicked from sidebar
   const flowRootNodeId = useGraphStore(state => state.flowRootNodeId);
 
   // Handle node click - toggle expanded/collapsed
+  // Use ref to avoid changing when expandedNodes changes
+  const expandedNodesRef = useRef(expandedNodes);
+  useEffect(() => {
+    expandedNodesRef.current = expandedNodes;
+  }, [expandedNodes]);
+
   const handleNodeToggle = useCallback((nodeId: string) => {
-    const isExpanded = expandedNodes.has(nodeId);
+    const isExpanded = expandedNodesRef.current.has(nodeId);
     if (isExpanded) {
       onCollapseNode?.(nodeId);
     } else {
       onExpandNode?.(nodeId);
     }
-  }, [expandedNodes, onExpandNode, onCollapseNode]);
+  }, [onExpandNode, onCollapseNode]);
+
+  // Separate effect for shake state - doesn't affect layout
+  useEffect(() => {
+    if (!shakingNodeId) {
+      setRfNodes(prev => prev.map(node => ({
+        ...node,
+        data: { ...node.data, isShaking: false },
+      })));
+      return;
+    }
+
+    setRfNodes(prev => prev.map(node => ({
+      ...node,
+      data: { ...node.data, isShaking: node.id === shakingNodeId },
+    })));
+
+    const shakeTimer = setTimeout(() => setShakingNodeId(null), 500);
+    return () => clearTimeout(shakeTimer);
+  }, [shakingNodeId]);
 
   // Calculate nodes and edges based on root + expanded nodes
   useEffect(() => {
@@ -402,11 +554,45 @@ export function FlowCanvas({
       data: {
         ...node.data,
         onToggle: () => handleNodeToggle(node.id),
+        isShaking: false, // Set by separate effect
       },
     }));
 
     console.log('FlowCanvas: setting', nodesWithHandler.length, 'nodes and', layout.edges.length, 'edges');
-    console.log('Edges data:', layout.edges);
+
+    const currentRootNodeId = flowRootNodeId;
+    const currentExpandedSize = expandedNodes.size;
+    const currentNodeCount = nodesWithHandler.length;
+
+    const prev = previousStateRef.current;
+
+    // Detect if expansion resulted in no new nodes
+    // Only check if:
+    // 1. Root hasn't changed
+    // 2. Expanded size increased (user clicked to expand)
+    // 3. Node count stayed the same
+    if (
+      prev.rootNodeId === currentRootNodeId &&
+      currentExpandedSize > prev.expandedSize &&
+      currentNodeCount === prev.nodeCount &&
+      prev.nodeCount > 0
+    ) {
+      // Expansion added no new nodes - trigger feedback
+      const lastExpanded = Array.from(expandedNodes).pop() ?? null;
+      setShakingNodeId(lastExpanded);
+      setToast({ message: 'No new connections', visible: true });
+
+      // Clear toast after 1.5 seconds
+      const toastTimer = setTimeout(() => setToast(null), 1500);
+      return () => clearTimeout(toastTimer);
+    }
+
+    // Update ref for next comparison
+    previousStateRef.current = {
+      rootNodeId: currentRootNodeId,
+      expandedSize: currentExpandedSize,
+      nodeCount: currentNodeCount,
+    };
 
     setRfNodes(nodesWithHandler);
     setRfEdges(layout.edges);
@@ -490,6 +676,27 @@ export function FlowCanvas({
           }}
         />
       </ReactFlow>
+
+      {/* Toast notification */}
+      {toast?.visible && (
+        <div style={{
+          position: 'absolute',
+          top: 20,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          background: 'rgba(239, 68, 68, 0.95)',
+          color: '#fff',
+          padding: '10px 20px',
+          borderRadius: 8,
+          fontSize: 13,
+          fontWeight: 600,
+          boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
+          zIndex: 100,
+          animation: 'fadeIn 0.3s ease-out',
+        }}>
+          {toast.message}
+        </div>
+      )}
 
       {/* Legend */}
       <div style={{
