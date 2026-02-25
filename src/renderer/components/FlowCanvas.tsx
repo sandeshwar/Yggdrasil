@@ -1,13 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { GitBranch, Code2, FileCode, Wrench, Palette, TestTube, Braces, File } from 'lucide-react';
-import type { GraphNodeType, GraphEdgeType, NodeType } from '../../shared/types';
+import { useCallback, useEffect, useState } from 'react';
+import ReactFlow, {
+  Background,
+  Controls,
+  MiniMap,
+  Handle,
+  Connection,
+  Position,
+  MarkerType,
+  type Node,
+  type Edge,
+} from 'reactflow';
+import 'reactflow/dist/style.css';
+import { Code2, GitBranch, FileCode, Wrench, Palette, TestTube, Braces, File } from 'lucide-react';
+import type { GraphNodeType, GraphEdgeType } from '../../shared/types';
+import { useGraphStore } from '../store/useGraphStore';
 
 // ============= CONSTANTS =============
-const COLUMN_WIDTH = 220;
-const COLUMN_GAP = 80;
-const NODE_HEIGHT = 80;
-const NODE_GAP = 16;
-const MAX_DEPTH = 3; // max columns each side
+const NODE_WIDTH = 180;
+const NODE_HEIGHT = 70;
+const HORIZONTAL_SPACING = 150;
+const VERTICAL_SPACING = 80;
 
 // ============= NODE TYPE CONFIG =============
 const NODE_TYPE_CONFIG: Record<string, { color: string; bg: string; border: string; Icon: React.FC<{ size?: number }> }> = {
@@ -25,256 +37,108 @@ const NODE_TYPE_CONFIG: Record<string, { color: string; bg: string; border: stri
 const getNodeTypeConfig = (type?: string) =>
   NODE_TYPE_CONFIG[type ?? 'FILE'] ?? NODE_TYPE_CONFIG.FILE;
 
-// ============= BFS COLUMN ASSIGNMENT =============
-interface FlowColumn {
-  colIndex: number; // 0 = focus, negative = upstream, positive = downstream
-  nodeIds: string[];
-}
-
-function buildFlowColumns(
-  nodes: GraphNodeType[],
-  edges: GraphEdgeType[],
-  focusId: string
-): FlowColumn[] {
-  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-  if (!nodeMap.has(focusId)) return [];
-
-  // Build adjacency: who imports whom
-  const downstreamMap = new Map<string, string[]>(); // source → targets (imports)
-  const upstreamMap = new Map<string, string[]>();   // target → sources (importedBy)
-
-  nodes.forEach((n) => {
-    downstreamMap.set(n.id, []);
-    upstreamMap.set(n.id, []);
-  });
-
-  edges.forEach((e) => {
-    if (nodeMap.has(e.source) && nodeMap.has(e.target)) {
-      downstreamMap.get(e.source)?.push(e.target);
-      upstreamMap.get(e.target)?.push(e.source);
-    }
-  });
-
-  const assigned = new Map<string, number>(); // nodeId → colIndex
-  assigned.set(focusId, 0);
-
-  const columnMap = new Map<number, string[]>();
-  columnMap.set(0, [focusId]);
-
-  // BFS downstream (right side, positive cols)
-  let frontier = [focusId];
-  for (let depth = 1; depth <= MAX_DEPTH; depth++) {
-    const next: string[] = [];
-    for (const id of frontier) {
-      const targets = downstreamMap.get(id) ?? [];
-      for (const t of targets) {
-        if (!assigned.has(t)) {
-          assigned.set(t, depth);
-          const col = columnMap.get(depth) ?? [];
-          col.push(t);
-          columnMap.set(depth, col);
-          next.push(t);
-        }
-      }
-    }
-    frontier = next;
-    if (frontier.length === 0) break;
-  }
-
-  // BFS upstream (left side, negative cols)
-  frontier = [focusId];
-  for (let depth = 1; depth <= MAX_DEPTH; depth++) {
-    const next: string[] = [];
-    for (const id of frontier) {
-      const sources = upstreamMap.get(id) ?? [];
-      for (const s of sources) {
-        if (!assigned.has(s)) {
-          assigned.set(s, -depth);
-          const col = columnMap.get(-depth) ?? [];
-          col.push(s);
-          columnMap.set(-depth, col);
-          next.push(s);
-        }
-      }
-    }
-    frontier = next;
-    if (frontier.length === 0) break;
-  }
-
-  // Sort column indices
-  const sortedIndices = Array.from(columnMap.keys()).sort((a, b) => a - b);
-  return sortedIndices.map((i) => ({ colIndex: i, nodeIds: columnMap.get(i)! }));
-}
-
-// ============= LAYOUT POSITIONS =============
-interface NodeRect {
-  id: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  colIndex: number;
-}
-
-function computePositions(columns: FlowColumn[]): NodeRect[] {
-  const rects: NodeRect[] = [];
-
-  // Map colIndex → display X (columns sorted left to right already)
-  const colIndices = columns.map((c) => c.colIndex);
-  const minCol = Math.min(...colIndices, 0);
-  const maxCol = Math.max(...colIndices, 0);
-
-  // Total width
-  const colCount = maxCol - minCol + 1;
-  const totalWidth = colCount * COLUMN_WIDTH + (colCount - 1) * COLUMN_GAP;
-
-  // x for a given colIndex (0 = focus, displayed at center)
-  const focusX = -minCol * (COLUMN_WIDTH + COLUMN_GAP);
-
-  for (const col of columns) {
-    const colX = focusX + col.colIndex * (COLUMN_WIDTH + COLUMN_GAP);
-    const colHeight = col.nodeIds.length * NODE_HEIGHT + (col.nodeIds.length - 1) * NODE_GAP;
-    const startY = -colHeight / 2;
-
-    col.nodeIds.forEach((id, i) => {
-      rects.push({
-        id,
-        x: colX,
-        y: startY + i * (NODE_HEIGHT + NODE_GAP),
-        width: COLUMN_WIDTH,
-        height: NODE_HEIGHT,
-        colIndex: col.colIndex,
-      });
-    });
-  }
-
-  return rects;
-}
-
-// ============= EDGE PATH =============
-function buildEdgePath(
-  sourceRect: NodeRect,
-  targetRect: NodeRect,
-  isUpstream: boolean
-): string {
-  // source: right edge if downstream, left edge if upstream
-  const sx = isUpstream
-    ? sourceRect.x
-    : sourceRect.x + sourceRect.width;
-  const sy = sourceRect.y + sourceRect.height / 2;
-
-  const tx = isUpstream
-    ? targetRect.x + targetRect.width
-    : targetRect.x;
-  const ty = targetRect.y + targetRect.height / 2;
-
-  const cp = Math.abs(tx - sx) * 0.45;
-
-  const c1x = isUpstream ? sx - cp : sx + cp;
-  const c2x = isUpstream ? tx + cp : tx - cp;
-
-  return `M ${sx} ${sy} C ${c1x} ${sy} ${c2x} ${ty} ${tx} ${ty}`;
-}
-
-// ============= FLOW NODE CARD =============
-interface FlowNodeCardProps {
-  node: GraphNodeType;
-  rect: NodeRect;
-  isFocus: boolean;
+// ============= CUSTOM NODE COMPONENT =============
+interface CustomNodeData {
+  label: string;
+  path: string;
+  nodeType: string;
+  isExpanded: boolean;
   isConnected: boolean;
-  isDimmed: boolean;
-  onClick: (id: string) => void;
+  onToggle: () => void;
 }
 
-function FlowNodeCard({ node, rect, isFocus, isConnected, isDimmed, onClick }: FlowNodeCardProps) {
-  const cfg = getNodeTypeConfig(node.type);
-  const label = node.label ?? node.path.split('/').pop() ?? node.id;
-  const shortPath = node.path.split('/').slice(-2).join('/');
+function CustomNode({ data }: { data: CustomNodeData }) {
+  const cfg = getNodeTypeConfig(data.nodeType);
+  const fileName = data.path.split('/').pop() ?? data.path;
+  const shortPath = data.path.split('/').slice(-2).join('/');
 
   return (
     <div
-      onClick={() => onClick(node.id)}
-      title={node.path}
+      onClick={data.onToggle}
       style={{
-        position: 'absolute',
-        left: rect.x,
-        top: rect.y,
-        width: rect.width,
-        height: rect.height,
-        boxSizing: 'border-box',
-        cursor: 'pointer',
-        borderRadius: 10,
-        border: `2px solid ${isFocus ? cfg.color : isConnected ? cfg.border : '#2d3748'}`,
-        background: isFocus
-          ? `linear-gradient(135deg, ${cfg.bg}ee, #0f172aee)`
-          : isDimmed
-          ? '#0d1520aa'
-          : '#141c2bee',
+        width: NODE_WIDTH,
+        height: NODE_HEIGHT,
+        background: data.isConnected ? '#141c2bee' : '#0d1520aa',
+        border: `2px solid ${data.isConnected ? cfg.border : '#2d3748'}`,
+        borderRadius: 8,
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'center',
         padding: '8px 12px',
         gap: 4,
-        transition: 'all 0.18s ease',
-        boxShadow: isFocus
-          ? `0 0 0 3px ${cfg.color}60, 0 4px 24px ${cfg.color}30`
-          : isConnected
-          ? `0 2px 12px #00000060`
-          : 'none',
-        opacity: isDimmed ? 0.35 : 1,
-        userSelect: 'none',
-        backdropFilter: 'blur(6px)',
+        boxShadow: data.isConnected ? `0 2px 8px #00000040` : 'none',
+        opacity: data.isConnected ? 1 : 0.4,
+        transition: 'all 0.15s ease',
+        cursor: 'pointer',
+        position: 'relative',
       }}
     >
-      {/* Header: icon + type badge */}
+      {/* Handle for incoming connections (left side) */}
+      <Handle
+        type="target"
+        position={Position.Left}
+        style={{
+          background: cfg.color,
+          width: 8,
+          height: 8,
+          border: '2px solid #fff',
+        }}
+      />
+
+      {/* Handle for outgoing connections (right side) */}
+      <Handle
+        type="source"
+        position={Position.Right}
+        style={{
+          background: cfg.color,
+          width: 8,
+          height: 8,
+          border: '2px solid #fff',
+        }}
+      />
+
+      {/* Type badge */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <span style={{ color: cfg.color, flexShrink: 0 }}>
-          <cfg.Icon size={13} />
+          <cfg.Icon size={12} />
         </span>
         <span style={{
           fontSize: 10,
           fontWeight: 600,
-          letterSpacing: '0.06em',
-          textTransform: 'uppercase',
           color: cfg.color,
           opacity: 0.85,
+          textTransform: 'uppercase',
+          letterSpacing: '0.05em',
         }}>
-          {node.type ?? 'FILE'}
+          {data.nodeType ?? 'FILE'}
         </span>
-        {isFocus && (
+        {data.isExpanded && (
           <span style={{
             marginLeft: 'auto',
-            fontSize: 9,
-            fontWeight: 700,
-            letterSpacing: '0.08em',
-            textTransform: 'uppercase',
-            color: cfg.color,
-            background: `${cfg.color}22`,
-            border: `1px solid ${cfg.color}55`,
-            borderRadius: 4,
-            padding: '1px 5px',
+            fontSize: 10,
+            color: '#4ade80',
+            fontWeight: 600,
           }}>
-            Focus
+            ●
           </span>
         )}
       </div>
 
-      {/* Label */}
+      {/* File name */}
       <div style={{
         fontSize: 13,
         fontWeight: 600,
-        color: isFocus ? '#f1f5f9' : isConnected ? '#e2e8f0' : '#94a3b8',
+        color: data.isConnected ? '#e2e8f0' : '#94a3b8',
         whiteSpace: 'nowrap',
         overflow: 'hidden',
         textOverflow: 'ellipsis',
-        lineHeight: 1.3,
       }}>
-        {label}
+        {fileName}
       </div>
 
       {/* Path */}
       <div style={{
-        fontSize: 10,
+        fontSize: 9,
         color: '#475569',
         whiteSpace: 'nowrap',
         overflow: 'hidden',
@@ -286,44 +150,212 @@ function FlowNodeCard({ node, rect, isFocus, isConnected, isDimmed, onClick }: F
   );
 }
 
-// ============= COLUMN HEADER =============
-function ColumnHeader({ colIndex, x, nodeCount }: { colIndex: number; x: number; nodeCount: number }) {
-  const label =
-    colIndex === 0
-      ? 'Focus'
-      : colIndex < 0
-      ? `${-colIndex} level${-colIndex > 1 ? 's' : ''} upstream`
-      : `${colIndex} level${colIndex > 1 ? 's' : ''} downstream`;
+const nodeTypes = {
+  customNode: CustomNode,
+};
 
-  const color =
-    colIndex === 0
-      ? '#60a5fa'
-      : colIndex < 0
-      ? '#a78bfa'
-      : '#34d399';
+// ============= LAYOUT FUNCTIONS =============
 
-  return (
-    <div
-      style={{
-        position: 'absolute',
-        left: x,
-        top: -52,
-        width: COLUMN_WIDTH,
-        textAlign: 'center',
-        fontSize: 11,
-        fontWeight: 600,
-        color,
-        letterSpacing: '0.05em',
-        textTransform: 'uppercase',
-        pointerEvents: 'none',
-      }}
-    >
-      {label}
-      <div style={{ fontSize: 10, fontWeight: 400, color: '#475569', marginTop: 2 }}>
-        {nodeCount} node{nodeCount !== 1 ? 's' : ''}
-      </div>
-    </div>
-  );
+/**
+ * Build upstream and downstream adjacency maps
+ */
+function buildAdjacencyMaps(edges: GraphEdgeType[]) {
+  const downstreamMap = new Map<string, string[]>();
+  const upstreamMap = new Map<string, string[]>();
+
+  edges.forEach(e => {
+    if (!downstreamMap.has(e.source)) downstreamMap.set(e.source, []);
+    if (!downstreamMap.has(e.target)) downstreamMap.set(e.target, []);
+    if (!upstreamMap.has(e.source)) upstreamMap.set(e.source, []);
+    if (!upstreamMap.has(e.target)) upstreamMap.set(e.target, []);
+
+    downstreamMap.get(e.source)!.push(e.target);
+    upstreamMap.get(e.target)!.push(e.source);
+  });
+
+  return { downstreamMap, upstreamMap };
+}
+
+/**
+ * Calculate the visible nodes and their positions based on:
+ * - rootNodeId: the anchor file from sidebar
+ * - expandedNodeIds: nodes that have been clicked to show their connections
+ */
+function calculateFlowLayout(
+  rootNodeId: string | null,
+  expandedNodeIds: Set<string>,
+  allNodes: GraphNodeType[],
+  allEdges: GraphEdgeType[]
+): { nodes: Node<CustomNodeData>[]; edges: Edge[] } {
+  if (!rootNodeId || !allNodes.find(n => n.id === rootNodeId)) {
+    return { nodes: [], edges: [] };
+  }
+
+  const nodeMap = new Map(allNodes.map(n => [n.id, n]));
+  const { downstreamMap, upstreamMap } = buildAdjacencyMaps(allEdges);
+
+  const reactFlowNodes: Node<CustomNodeData>[] = [];
+  const reactFlowEdges: Edge[] = [];
+  const placedNodeIds = new Set<string>();
+
+  // Helper to add a node at a position
+  const addNode = (
+    nodeId: string,
+    x: number,
+    y: number,
+    isExpanded: boolean
+  ) => {
+    if (placedNodeIds.has(nodeId)) return null;
+
+    const node = nodeMap.get(nodeId);
+    if (!node) return null;
+
+    placedNodeIds.add(nodeId);
+
+    reactFlowNodes.push({
+      id: nodeId,
+      type: 'customNode',
+      position: { x, y },
+      data: {
+        label: node.label ?? node.path.split('/').pop() ?? node.id,
+        path: node.path,
+        nodeType: node.type ?? 'FILE',
+        isExpanded,
+        isConnected: true,
+        onToggle: () => {}, // Will be set by the component
+      },
+      sourcePosition: Position.Right,
+      targetPosition: Position.Left,
+    });
+
+    return node;
+  };
+
+  // Helper to add an edge
+  const addFlowEdge = (source: string, target: string) => {
+    const edgeKey = `${source}-${target}`;
+    const edgeKeyReverse = `${target}-${source}`;
+
+    // Avoid duplicate edges
+    if (reactFlowEdges.some(e => e.id === edgeKey || e.id === edgeKeyReverse)) {
+      return;
+    }
+
+    // Create minimal edge - let defaultEdgeOptions handle styling
+    reactFlowEdges.push({
+      id: edgeKey,
+      source,
+      target,
+    });
+  };
+
+  // Helper to add connection lines between nodes
+  const addConnections = (nodeId: string) => {
+    // Add downstream edges
+    const downstream = downstreamMap.get(nodeId) ?? [];
+    downstream.forEach(targetId => {
+      if (placedNodeIds.has(targetId)) {
+        addFlowEdge(nodeId, targetId);
+      }
+    });
+
+    // Add upstream edges
+    const upstream = upstreamMap.get(nodeId) ?? [];
+    upstream.forEach(sourceId => {
+      if (placedNodeIds.has(sourceId)) {
+        addFlowEdge(sourceId, nodeId);
+      }
+    });
+  };
+
+  // ============= STEP 1: Place root node at center-left =============
+  const rootX = 100;
+  const rootY = 300;
+  addNode(rootNodeId, rootX, rootY, expandedNodeIds.has(rootNodeId));
+
+  // ============= STEP 2: Expand root node's immediate connections =============
+  // Show both upstream and downstream for root (always visible)
+  if (expandedNodeIds.has(rootNodeId)) {
+    const downstream = downstreamMap.get(rootNodeId) ?? [];
+    const upstream = upstreamMap.get(rootNodeId) ?? [];
+
+    // Position downstream nodes to the right
+    downstream.forEach((targetId, i) => {
+      const offset = (i - (downstream.length - 1) / 2) * (NODE_HEIGHT + VERTICAL_SPACING);
+      const addedNode = addNode(targetId, rootX + NODE_WIDTH + HORIZONTAL_SPACING, rootY + offset, expandedNodeIds.has(targetId));
+      if (addedNode) {
+        addFlowEdge(rootNodeId, targetId);
+      }
+    });
+
+    // Position upstream nodes to the left
+    upstream.forEach((sourceId, i) => {
+      const offset = (i - (upstream.length - 1) / 2) * (NODE_HEIGHT + VERTICAL_SPACING);
+      const addedNode = addNode(sourceId, rootX - NODE_WIDTH - HORIZONTAL_SPACING, rootY + offset, expandedNodeIds.has(sourceId));
+      if (addedNode) {
+        addFlowEdge(sourceId, rootNodeId);
+      }
+    });
+  }
+
+  // ============= STEP 3: Expand other expanded nodes =============
+  // For each expanded node (except root), show its children
+  for (const expandedId of expandedNodeIds) {
+    if (expandedId === rootNodeId) continue;
+    if (!placedNodeIds.has(expandedId)) continue;
+
+    // Find the parent that caused this node to be visible
+    // This determines which side we expand to
+    const parentNode = reactFlowNodes.find(n =>
+      downstreamMap.get(n.id)?.includes(expandedId) ||
+      upstreamMap.get(n.id)?.includes(expandedId)
+    );
+
+    if (!parentNode) continue;
+
+    const downstream = downstreamMap.get(expandedId) ?? [];
+    const upstream = upstreamMap.get(expandedId) ?? [];
+
+    // Expand downstream (to the right)
+    downstream.forEach((targetId, i) => {
+      if (placedNodeIds.has(targetId)) {
+        addFlowEdge(expandedId, targetId);
+        return;
+      }
+
+      // Position relative to parent node
+      const verticalOffset = (i - (downstream.length - 1) / 2) * (NODE_HEIGHT + VERTICAL_SPACING);
+      addNode(
+        targetId,
+        parentNode.position.x + NODE_WIDTH + HORIZONTAL_SPACING * 2,
+        parentNode.position.y + verticalOffset,
+        expandedNodeIds.has(targetId)
+      );
+      addFlowEdge(expandedId, targetId);
+    });
+
+    // Expand upstream (to the left)
+    upstream.forEach((sourceId, i) => {
+      if (placedNodeIds.has(sourceId)) {
+        addFlowEdge(sourceId, expandedId);
+        return;
+      }
+
+      // Skip if this is the node that led us here (avoid back-edge)
+      if (sourceId === parentNode.id) return;
+
+      const verticalOffset = (i - (upstream.length - 1) / 2) * (NODE_HEIGHT + VERTICAL_SPACING);
+      addNode(
+        sourceId,
+        parentNode.position.x - NODE_WIDTH - HORIZONTAL_SPACING * 2,
+        parentNode.position.y + verticalOffset,
+        expandedNodeIds.has(sourceId)
+      );
+      addFlowEdge(sourceId, expandedId);
+    });
+  }
+
+  return { nodes: reactFlowNodes, edges: reactFlowEdges };
 }
 
 // ============= MAIN FLOW CANVAS =============
@@ -332,75 +364,70 @@ export interface FlowCanvasProps {
   edges: GraphEdgeType[];
   focusNodeId: string | null;
   onNodeClick: (id: string) => void;
+  onExpandNode?: (id: string) => void;
+  onCollapseNode?: (id: string) => void;
+  expandedNodes?: Set<string>;
 }
 
-export function FlowCanvas({ nodes, edges, focusNodeId, onNodeClick }: FlowCanvasProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
+export function FlowCanvas({
+  nodes,
+  edges,
+  focusNodeId,
+  onNodeClick,
+  onExpandNode,
+  onCollapseNode,
+  expandedNodes = new Set(),
+}: FlowCanvasProps) {
+  const [rfNodes, setRfNodes] = useState<Node<CustomNodeData>[]>([]);
+  const [rfEdges, setRfEdges] = useState<Edge[]>([]);
 
-  // Build columns and rects
-  const { columns, rects, rectMap } = useMemo(() => {
-    if (!focusNodeId) return { columns: [], rects: [], rectMap: new Map<string, NodeRect>() };
-    const cols = buildFlowColumns(nodes, edges, focusNodeId);
-    const r = computePositions(cols);
-    const rm = new Map(r.map((rc) => [rc.id, rc]));
-    return { columns: cols, rects: r, rectMap: rm };
-  }, [nodes, edges, focusNodeId]);
+  // Get the root node from store - this is the initial file clicked from sidebar
+  const flowRootNodeId = useGraphStore(state => state.flowRootNodeId);
 
-  // Compute canvas bounding box
-  const { canvasWidth, canvasHeight, offsetX, offsetY } = useMemo(() => {
-    if (rects.length === 0) return { canvasWidth: 0, canvasHeight: 0, offsetX: 0, offsetY: 0 };
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    rects.forEach((r) => {
-      minX = Math.min(minX, r.x);
-      maxX = Math.max(maxX, r.x + r.width);
-      minY = Math.min(minY, r.y);
-      maxY = Math.max(maxY, r.y + r.height);
-    });
-    const pad = 80;
-    const headerPad = 80;
-    return {
-      canvasWidth: maxX - minX + pad * 2,
-      canvasHeight: maxY - minY + pad * 2 + headerPad,
-      offsetX: -minX + pad,
-      offsetY: -minY + pad + headerPad,
-    };
-  }, [rects]);
+  // Handle node click - toggle expanded/collapsed
+  const handleNodeToggle = useCallback((nodeId: string) => {
+    const isExpanded = expandedNodes.has(nodeId);
+    if (isExpanded) {
+      onCollapseNode?.(nodeId);
+    } else {
+      onExpandNode?.(nodeId);
+    }
+  }, [expandedNodes, onExpandNode, onCollapseNode]);
 
-  // Scroll focus node into view on change
+  // Calculate nodes and edges based on root + expanded nodes
   useEffect(() => {
-    if (!containerRef.current || !focusNodeId) return;
-    const focusRect = rectMap.get(focusNodeId);
-    if (!focusRect) return;
-    const cx = offsetX + focusRect.x + focusRect.width / 2;
-    const container = containerRef.current;
-    const targetScroll = cx - container.clientWidth / 2;
-    container.scrollTo({ left: targetScroll, behavior: 'smooth' });
-  }, [focusNodeId, offsetX, rectMap]);
+    const layout = calculateFlowLayout(flowRootNodeId, expandedNodes, nodes, edges);
+    const nodesWithHandler = layout.nodes.map(node => ({
+      ...node,
+      data: {
+        ...node.data,
+        onToggle: () => handleNodeToggle(node.id),
+      },
+    }));
 
-  // Build visible edges (only between nodes in the layout)
-  const visibleEdges = useMemo(() => {
-    const assignedIds = new Set(rects.map((r) => r.id));
-    return edges.filter(
-      (e) => assignedIds.has(e.source) && assignedIds.has(e.target)
-    );
-  }, [edges, rects]);
+    console.log('FlowCanvas: setting', nodesWithHandler.length, 'nodes and', layout.edges.length, 'edges');
+    console.log('Edges data:', layout.edges);
 
-  // Connected neighbours of hovered / focus
-  const connectedIds = useMemo(() => {
-    const active = hoveredId ?? focusNodeId;
-    if (!active) return new Set<string>();
-    const s = new Set<string>([active]);
-    visibleEdges.forEach((e) => {
-      if (e.source === active) s.add(e.target);
-      if (e.target === active) s.add(e.source);
-    });
-    return s;
-  }, [hoveredId, focusNodeId, visibleEdges]);
+    setRfNodes(nodesWithHandler);
+    setRfEdges(layout.edges);
+  }, [flowRootNodeId, expandedNodes, nodes, edges, handleNodeToggle]);
 
-  const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  // Handle new connections (not used in read-only view)
+  const onConnect = useCallback((connection: Connection) => {
+    // Not used in read-only mode
+  }, []);
 
-  if (!focusNodeId) {
+  // Handle nodes/edges changes (required by ReactFlow)
+  const onNodesChange = useCallback((changes: any) => {
+    // Not used in read-only mode
+  }, []);
+
+  const onEdgesChange = useCallback((changes: any) => {
+    // Not used in read-only mode
+  }, []);
+
+  // Empty state
+  if (!flowRootNodeId || rfNodes.length === 0) {
     return (
       <div style={{
         width: '100%',
@@ -412,180 +439,78 @@ export function FlowCanvas({ nodes, edges, focusNodeId, onNodeClick }: FlowCanva
         color: '#475569',
         gap: 12,
         fontFamily: 'Inter, system-ui, sans-serif',
+        background: '#0B1118',
       }}>
         <GitBranch size={40} style={{ opacity: 0.3 }} />
-        <div style={{ fontSize: 16, fontWeight: 600, color: '#64748b' }}>No focus node selected</div>
-        <div style={{ fontSize: 13, color: '#475569' }}>Click a node in the Graph view first, then switch to Flow</div>
+        <div style={{ fontSize: 16, fontWeight: 600, color: '#64748b' }}>No file selected</div>
+        <div style={{ fontSize: 13, color: '#475569' }}>Click a file from the sidebar to explore its relationships</div>
       </div>
     );
   }
 
   return (
-    <div
-      ref={containerRef}
-      style={{
-        width: '100%',
-        height: '100%',
-        overflowX: 'auto',
-        overflowY: 'auto',
-        background: '#0B1118',
-        position: 'relative',
-        fontFamily: 'Inter, system-ui, sans-serif',
-      }}
-    >
-      {/* Inner canvas — sized to content */}
-      <div style={{
-        position: 'relative',
-        width: canvasWidth,
-        height: canvasHeight,
-        minWidth: '100%',
-        minHeight: '100%',
-      }}>
-
-        {/* SVG edge layer */}
-        <svg
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            width: canvasWidth,
-            height: canvasHeight,
-            pointerEvents: 'none',
-            zIndex: 0,
+    <div style={{ width: '100%', height: '100%', background: '#0B1118' }}>
+      <ReactFlow
+        nodes={rfNodes}
+        edges={rfEdges}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onConnect={onConnect}
+        nodeTypes={nodeTypes}
+        fitView
+        fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+        defaultViewport={{ x: 0, y: 0, zoom: 1 }}
+        minZoom={0.2}
+        maxZoom={2}
+        style={{ background: '#0B1118' }}
+        defaultEdgeOptions={{
+          style: { stroke: '#60a5fa', strokeWidth: 2 },
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            color: '#60a5fa',
+            width: 16,
+            height: 16,
+          },
+        }}
+        selectNodesOnDrag={false}
+      >
+        {/* Temporarily removed Background to debug edge visibility */}
+        {/* <Background color="#1e293b" gap={16} /> */}
+        <Controls />
+        <MiniMap
+          nodeColor={(node) => {
+            const data = node.data as CustomNodeData;
+            const cfg = getNodeTypeConfig(data.nodeType);
+            return cfg.color;
           }}
-        >
-          <defs>
-            <marker
-              id="flow-arrow"
-              markerWidth="8"
-              markerHeight="8"
-              refX="7"
-              refY="3"
-              orient="auto"
-            >
-              <path d="M 0 0 L 8 3 L 0 6 Z" fill="#475569" />
-            </marker>
-            <marker
-              id="flow-arrow-highlight"
-              markerWidth="8"
-              markerHeight="8"
-              refX="7"
-              refY="3"
-              orient="auto"
-            >
-              <path d="M 0 0 L 8 3 L 0 6 Z" fill="#60a5fa" />
-            </marker>
-          </defs>
+          maskColor="rgba(0, 0, 0, 0.6)"
+          style={{
+            background: '#0f172a',
+            border: '1px solid #1e293b',
+          }}
+        />
+      </ReactFlow>
 
-          {visibleEdges.map((edge) => {
-            const srcRect = rectMap.get(edge.source);
-            const tgtRect = rectMap.get(edge.target);
-            if (!srcRect || !tgtRect) return null;
-
-            // Offset rects by canvas offset
-            const sr: NodeRect = { ...srcRect, x: srcRect.x + offsetX, y: srcRect.y + offsetY };
-            const tr: NodeRect = { ...tgtRect, x: tgtRect.x + offsetX, y: tgtRect.y + offsetY };
-
-            const isUpstream = srcRect.colIndex > tgtRect.colIndex;
-            const path = buildEdgePath(sr, tr, isUpstream);
-
-            const active = hoveredId ?? focusNodeId;
-            const isHighlighted = active ? (edge.source === active || edge.target === active) : false;
-            const isDimmed = active ? !isHighlighted : false;
-
-            return (
-              <path
-                key={edge.id}
-                d={path}
-                fill="none"
-                stroke={isHighlighted ? '#60a5fa' : '#2d3748'}
-                strokeWidth={isHighlighted ? 2 : 1.5}
-                strokeOpacity={isDimmed ? 0.15 : isHighlighted ? 0.9 : 0.45}
-                markerEnd={`url(#${isHighlighted ? 'flow-arrow-highlight' : 'flow-arrow'})`}
-                style={{ transition: 'stroke-opacity 0.2s, stroke 0.2s' }}
-              />
-            );
-          })}
-        </svg>
-
-        {/* Column header labels */}
-        {columns.map((col) => {
-          const colX = (rectMap.get(col.nodeIds[0])?.x ?? 0) + offsetX;
-          return (
-            <ColumnHeader
-              key={col.colIndex}
-              colIndex={col.colIndex}
-              x={colX}
-              nodeCount={col.nodeIds.length}
-            />
-          );
-        })}
-
-        {/* Column vertical dividers (subtle) */}
-        {columns.map((col, i) => {
-          if (i === 0) return null;
-          const colX = (rectMap.get(col.nodeIds[0])?.x ?? 0) + offsetX - COLUMN_GAP / 2;
-          return (
-            <div
-              key={`divider-${col.colIndex}`}
-              style={{
-                position: 'absolute',
-                left: colX,
-                top: 40,
-                width: 1,
-                height: canvasHeight - 60,
-                background: 'linear-gradient(to bottom, transparent, #1e293b55, transparent)',
-                pointerEvents: 'none',
-              }}
-            />
-          );
-        })}
-
-        {/* Node cards layer */}
-        {rects.map((rect) => {
-          const node = nodeMap.get(rect.id);
-          if (!node) return null;
-          const isFocus = rect.id === focusNodeId;
-          const isConnected = connectedIds.has(rect.id);
-          const isDimmed = !isConnected && (hoveredId !== null || false);
-          return (
-            <FlowNodeCard
-              key={rect.id}
-              node={node}
-              rect={{ ...rect, x: rect.x + offsetX, y: rect.y + offsetY }}
-              isFocus={isFocus}
-              isConnected={isConnected}
-              isDimmed={isDimmed}
-              onClick={onNodeClick}
-            />
-          );
-        })}
-      </div>
-
-      {/* Legend overlay */}
+      {/* Legend */}
       <div style={{
-        position: 'sticky',
+        position: 'absolute',
         bottom: 16,
         left: '50%',
         transform: 'translateX(-50%)',
         display: 'flex',
         alignItems: 'center',
-        gap: 20,
-        padding: '6px 20px',
+        gap: 16,
+        padding: '6px 16px',
         borderRadius: 999,
         background: 'rgba(15,23,42,0.92)',
         border: '1px solid #1e293b',
-        backdropFilter: 'blur(12px)',
         fontSize: 11,
         color: '#64748b',
         pointerEvents: 'none',
-        width: 'max-content',
-        zIndex: 50,
+        zIndex: 10,
       }}>
-        <span style={{ color: '#a78bfa' }}>← Upstream (imports this)</span>
-        <span style={{ color: '#60a5fa', fontWeight: 700 }}>● Focus</span>
-        <span style={{ color: '#34d399' }}>Downstream (imported by this) →</span>
-        <span style={{ color: '#475569' }}>· Click any node to re-focus</span>
+        <span style={{ color: '#60a5fa', fontWeight: 700 }}>● Click node to expand/collapse</span>
+        <span style={{ color: '#4ade80', fontWeight: 700 }}>● = Expanded</span>
       </div>
     </div>
   );
