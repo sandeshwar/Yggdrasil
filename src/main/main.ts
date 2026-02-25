@@ -7,12 +7,22 @@ import { addRecentProject, getRecentProjects } from './recent-projects.js';
 // Phase 3 imports
 import { analyzeCodeHealth } from './analysis/codeMetrics.js';
 import { getGitHistoryForFile, getFileChurn } from './analysis/gitAnalysis.js';
+import type { GitBranch } from './git/branchManager.js';
+import {
+  isGitRepository,
+  getBranches,
+  getCurrentBranch,
+  compareBranches,
+  getFileAtBranch,
+  listFilesAtBranch
+} from './git/branchManager.js';
 
 import { createSymbolIndex, findSymbolUsages } from './analysis/symbolSearch.js';
 import { exportToMermaid, exportToPlantUML } from './analysis/diagramExport.js';
 import { buildCallGraph, findCallChains } from './analysis/callGraph.js';
+import { exportProjectToFile, importProjectFromFile, importToAnalysisResult, validateImport } from './analysis/projectExport.js';
 
-import type { GraphNodeType } from '../shared/types.js';
+import type { GraphNodeType, GraphEdgeType, CircularDependency } from '../shared/types.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,6 +31,7 @@ const isDev = !app.isPackaged;
 
 // Store current project data for Phase 3 analysis
 let currentNodes: GraphNodeType[] = [];
+let currentEdges: GraphEdgeType[] = [];
 let currentProjectPath = '';
 
 async function createWindow(): Promise<void> {
@@ -57,10 +68,38 @@ ipcMain.handle('pick-folder', async () => {
   return result.filePaths[0] ?? null;
 });
 
+ipcMain.handle('show-save-dialog', async (_event, options?: { defaultName?: string; filters?: Array<{ name: string; extensions: string[] }> }) => {
+  const result = await dialog.showSaveDialog({
+    defaultPath: options?.defaultName,
+    filters: options?.filters || [
+      { name: 'All Files', extensions: ['*'] }
+    ],
+    properties: ['createDirectory']
+  });
+  if (result.canceled || !result.filePath) {
+    return null;
+  }
+  return result.filePath;
+});
+
+ipcMain.handle('show-open-dialog', async (_event, options?: { filters?: Array<{ name: string; extensions: string[] }> }) => {
+  const result = await dialog.showOpenDialog({
+    filters: options?.filters || [
+      { name: 'All Files', extensions: ['*'] }
+    ],
+    properties: ['openFile']
+  });
+  if (result.canceled || result.filePaths.length === 0) {
+    return null;
+  }
+  return result.filePaths[0];
+});
+
 ipcMain.handle('analyze-project', async (_event, projectPath: string) => {
   currentProjectPath = projectPath;
   const analyzed = await analyzeProject(projectPath);
   currentNodes = analyzed.nodes;
+  currentEdges = analyzed.edges;
   await addRecentProject(projectPath);
   return analyzed;
 });
@@ -70,6 +109,7 @@ ipcMain.handle('load-demo-project', async () => {
   currentProjectPath = demoPath;
   const analyzed = await analyzeProject(demoPath);
   currentNodes = analyzed.nodes;
+  currentEdges = analyzed.edges;
   return analyzed;
 });
 
@@ -131,6 +171,112 @@ ipcMain.handle('find-call-chains', async (_event, functionName: string) => {
   return findCallChains(graph, functionName);
 });
 
+// Phase 6: Project Export/Import
+ipcMain.handle('export-project-to-file', async (_event, outputPath: string, options = {}) => {
+  const projectName = currentProjectPath.split(/[/\\]/).pop() || 'unnamed-project';
+  return exportProjectToFile(
+    currentNodes,
+    currentEdges,
+    currentProjectPath,
+    projectName,
+    outputPath,
+    [] as CircularDependency[], // circularDependencies - would need to be tracked separately
+    options
+  );
+});
+
+ipcMain.handle('import-project-from-file', async (_event, filePath: string) => {
+  const result = importProjectFromFile(filePath);
+  if (result.success && result.data) {
+    // Convert to analysis result format
+    const analysisResult = importToAnalysisResult(result.data);
+    // Update current project state
+    currentNodes = analysisResult.nodes;
+    currentProjectPath = analysisResult.projectPath;
+    return {
+      success: true,
+      data: analysisResult,
+      validation: result.validation,
+    };
+  }
+  return result;
+});
+
+ipcMain.handle('validate-import-file', async (_event, filePath: string) => {
+  const result = importProjectFromFile(filePath);
+  if (result.success) {
+    return result.validation;
+  }
+  return {
+    valid: false,
+    version: 'unknown',
+    projectName: 'unknown',
+    nodeCount: 0,
+    edgeCount: 0,
+    warnings: [],
+    errors: [result.error || 'Unknown error'],
+  };
+});
+
+// Phase 6: Git Branch Operations
+ipcMain.handle('git-is-repo', async () => {
+  return isGitRepository(currentProjectPath);
+});
+
+ipcMain.handle('git-get-branches', async () => {
+  return getBranches(currentProjectPath);
+});
+
+ipcMain.handle('git-get-current-branch', async () => {
+  return getCurrentBranch(currentProjectPath);
+});
+
+ipcMain.handle('git-analyze-branch', async (_event, branchName: string) => {
+  // Analyze a specific branch without checking out
+  // Get list of files at that branch and analyze them
+  const files = await listFilesAtBranch(currentProjectPath, branchName);
+
+  // Filter for analyzable files
+  const analyzableFiles = files.filter(f =>
+    /\.(ts|tsx|js|jsx)$/.test(f)
+  );
+
+  // Build nodes by reading each file
+  const nodes: GraphNodeType[] = [];
+  const edges: GraphEdgeType[] = [];
+
+  for (const file of analyzableFiles) {
+    const content = await getFileAtBranch(currentProjectPath, branchName, file);
+    if (!content) continue;
+
+    // For each file, we need to parse imports...
+    // This is a simplified version - in production, we'd reuse the full analysis logic
+    const lines = content.split(/\r?\n/).length;
+    const previewLines = content.split(/\r?\n/).slice(0, 20);
+
+    nodes.push({
+      id: file,
+      label: path.basename(file),
+      path: file,
+      imports: [], // Would need full parsing
+      importedBy: [],
+      lines,
+      preview: previewLines.join('\n'),
+    });
+  }
+
+  return {
+    nodes,
+    edges,
+    projectPath: `<branch:${branchName}> ${currentProjectPath}`,
+    files: analyzableFiles,
+    projectName: `${branchName} - ${currentProjectPath.split(/[/\\]/).pop()}`,
+  };
+});
+
+ipcMain.handle('git-compare-branches', async (_event, branchA: string, branchB: string) => {
+  return compareBranches(currentProjectPath, branchA, branchB);
+});
 
 
 function buildMenu(): void {
@@ -172,8 +318,23 @@ function buildMenu(): void {
               click(_item, focusedWindow) {
                 (focusedWindow as BrowserWindow | null)?.webContents.send('menu-action', 'import-demo');
               }
+            },
+            {
+              label: 'From Export File…',
+              accelerator: 'CmdOrCtrl+Shift+O',
+              click(_item, focusedWindow) {
+                (focusedWindow as BrowserWindow | null)?.webContents.send('menu-action', 'import-export-file');
+              }
             }
           ]
+        },
+        { type: 'separator' as const },
+        {
+          label: 'Export Project…',
+          accelerator: 'CmdOrCtrl+E',
+          click(_item, focusedWindow) {
+            (focusedWindow as BrowserWindow | null)?.webContents.send('menu-action', 'export-project');
+          }
         },
         { type: 'separator' as const },
         isMac ? { role: 'close' as const } : { role: 'quit' as const }

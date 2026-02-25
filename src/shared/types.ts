@@ -147,6 +147,8 @@ export type RecentProject = {
 // ============= API =============
 export type Api = {
   pickFolder: () => Promise<string | null>;
+  showSaveDialog: (options?: { defaultName?: string; filters?: Array<{ name: string; extensions: string[] }> }) => Promise<string | null>;
+  showOpenDialog: (options?: { filters?: Array<{ name: string; extensions: string[] }> }) => Promise<string | null>;
   analyzeProject: (projectPath: string) => Promise<AnalysisResult>;
   loadDemoProject: () => Promise<AnalysisResult>;
   getRecentProjects: () => Promise<RecentProject[]>;
@@ -169,6 +171,50 @@ export type Api = {
   // Phase 3: Call Graph
   getCallGraph: (filePath: string) => Promise<CallGraph>;
   findCallChains: (functionName: string) => Promise<CallChain[]>;
+
+  // Phase 6: Project Export/Import
+  exportProjectToFile: (outputPath: string, options?: { compressed?: boolean; includeViewState?: boolean }) => Promise<{
+    success: boolean;
+    path: string;
+    size: number;
+    error?: string;
+  }>;
+  importProjectFromFile: (filePath: string) => Promise<{
+    success: boolean;
+    data?: AnalysisResult;
+    validation?: {
+      valid: boolean;
+      version: string;
+      projectName: string;
+      nodeCount: number;
+      edgeCount: number;
+      warnings: string[];
+      errors: string[];
+    };
+    error?: string;
+  }>;
+  validateImportFile: (filePath: string) => Promise<{
+    valid: boolean;
+    version: string;
+    projectName: string;
+    nodeCount: number;
+    edgeCount: number;
+    warnings: string[];
+    errors: string[];
+  }>;
+
+  // Phase 6: Git Branch Operations
+  gitIsRepo: () => Promise<boolean>;
+  gitGetBranches: () => Promise<GitBranch[]>;
+  gitGetCurrentBranch: () => Promise<string | null>;
+  gitAnalyzeBranch: (branchName: string) => Promise<AnalysisResult>;
+  gitCompareBranches: (branchA: string, branchB: string) => Promise<{
+    branchA: string;
+    branchB: string;
+    filesOnlyInA: string[];
+    filesOnlyInB: string[];
+    filesModified: string[];
+  } | null>;
 
   // Native menu events
   onMenuAction: (callback: (action: string) => void) => void;
@@ -361,4 +407,17 @@ export interface CircularDependencyPath {
   cycleId: string;
   edges: GraphEdgeType[];
   nodeOrder: string[];
+}
+
+// ============= GIT BRANCH =============
+export interface GitBranch {
+  name: string;
+  isCurrent: boolean;
+  isRemote: boolean;
+  commit: {
+    hash: string;
+    author: string;
+    message: string;
+    timestamp: Date;
+  };
 }

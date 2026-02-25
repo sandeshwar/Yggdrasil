@@ -3,6 +3,8 @@ import type { Api } from '../shared/types.js';
 
 const api: Api = {
   pickFolder: () => ipcRenderer.invoke('pick-folder'),
+  showSaveDialog: (options?) => ipcRenderer.invoke('show-save-dialog', options),
+  showOpenDialog: (options?) => ipcRenderer.invoke('show-open-dialog', options),
   analyzeProject: (projectPath) => ipcRenderer.invoke('analyze-project', projectPath),
   loadDemoProject: () => ipcRenderer.invoke('load-demo-project'),
   getRecentProjects: () => ipcRenderer.invoke('get-recent-projects'),
@@ -25,6 +27,18 @@ const api: Api = {
   // Phase 3: Call Graph
   getCallGraph: (filePath) => ipcRenderer.invoke('get-call-graph', filePath),
   findCallChains: (functionName) => ipcRenderer.invoke('find-call-chains', functionName),
+
+  // Phase 6: Project Export/Import
+  exportProjectToFile: (outputPath, options?) => ipcRenderer.invoke('export-project-to-file', outputPath, options),
+  importProjectFromFile: (filePath) => ipcRenderer.invoke('import-project-from-file', filePath),
+  validateImportFile: (filePath) => ipcRenderer.invoke('validate-import-file', filePath),
+
+  // Phase 6: Git Branch Operations
+  gitIsRepo: () => ipcRenderer.invoke('git-is-repo'),
+  gitGetBranches: () => ipcRenderer.invoke('git-get-branches'),
+  gitGetCurrentBranch: () => ipcRenderer.invoke('git-get-current-branch'),
+  gitAnalyzeBranch: (branchName: string) => ipcRenderer.invoke('git-analyze-branch', branchName),
+  gitCompareBranches: (branchA: string, branchB: string) => ipcRenderer.invoke('git-compare-branches', branchA, branchB),
 
   // Native menu events
   onMenuAction: (callback) => {

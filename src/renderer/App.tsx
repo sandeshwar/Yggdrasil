@@ -19,7 +19,7 @@ export function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
-
+  const [currentGitBranch, setCurrentGitBranch] = useState<string | null>(null);
 
   // ReactFlow instance for external controls
   const [rfInstance, setRfInstance] = useState<ReactFlowInstance | null>(null);
@@ -84,6 +84,94 @@ export function App() {
     }
   }, []);
 
+  // Phase 6: Project Export/Import handlers
+  const handleExportProject = useCallback(async () => {
+    try {
+      if (!projectName || !nodes.length) {
+        alert('No project loaded to export.');
+        return;
+      }
+
+      // Use IPC dialog to pick save location
+      const filePath = await window.yggdrasil.showSaveDialog({
+        defaultName: `${projectName}.ygg`,
+        filters: [
+          { name: 'Yggdrasil Project Export', extensions: ['ygg'] },
+          { name: 'All Files', extensions: ['*'] }
+        ]
+      });
+
+      if (!filePath) {
+        return;
+      }
+
+      const exportResult = await window.yggdrasil.exportProjectToFile(
+        filePath,
+        { compressed: true, includeViewState: false }
+      );
+
+      if (exportResult.success) {
+        alert(`Project exported successfully!\nFile: ${exportResult.path}\nSize: ${(exportResult.size / 1024).toFixed(2)} KB`);
+      } else {
+        alert(`Export failed: ${exportResult.error}`);
+      }
+    } catch (err) {
+      console.error('Project export failed:', err);
+      alert(`Export failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [projectName, nodes.length]);
+
+  const handleImportProject = useCallback(async () => {
+    try {
+      // Use IPC dialog to pick file
+      const filePath = await window.yggdrasil.showOpenDialog({
+        filters: [
+          { name: 'Yggdrasil Project Export', extensions: ['ygg'] },
+          { name: 'All Files', extensions: ['*'] }
+        ]
+      });
+
+      if (!filePath) {
+        return;
+      }
+
+      const importResult = await window.yggdrasil.importProjectFromFile(filePath);
+
+      if (importResult.success && importResult.data) {
+        // Validate and warn user
+        const validation = importResult.validation;
+        if (validation) {
+          if (validation.warnings.length > 0) {
+            const warningMsg = `Importing project: ${validation.projectName}\n\nWarnings:\n${validation.warnings.join('\n')}\n\nContinue?`;
+            if (!confirm(warningMsg)) {
+              return;
+            }
+          }
+        }
+
+        // Load the imported data
+        clearFilters();
+        setGraphData(
+          importResult.data.nodes,
+          importResult.data.edges,
+          importResult.data.projectPath
+        );
+        setSelectedIds([importResult.data.nodes[0]?.id ?? '']);
+
+        // Detect circular dependencies
+        const cycles = detectCircularDependencies(importResult.data.nodes, importResult.data.edges);
+        setCircularDependencies(cycles);
+
+        alert(`Project "${importResult.data.projectName}" imported successfully!\nNodes: ${importResult.data.nodes.length}`);
+      } else {
+        alert(`Import failed: ${importResult.error}`);
+      }
+    } catch (err) {
+      console.error('Project import failed:', err);
+      alert(`Import failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [clearFilters, setGraphData, setSelectedIds, setCircularDependencies]);
+
   // Phase 3: Symbol selection handler
   const handleSymbolSelect = useCallback((symbol: CodeSymbol) => {
     // Find and select the node containing this symbol
@@ -92,6 +180,56 @@ export function App() {
       setSelectedIds([node.id]);
     }
   }, [nodes, setSelectedIds]);
+
+  // Phase 6: Git Branch handlers
+  const handleBranchChange = useCallback(async (branchName: string) => {
+    try {
+      setLoading(true);
+      setError(null);
+
+      // Confirm with user if they want to analyze the selected branch
+      const confirmed = confirm(`Analyze project at branch "${branchName}"?\n\nThis will analyze files as they exist in that branch without checking out.`);
+      if (!confirmed) {
+        setLoading(false);
+        return;
+      }
+
+      // Analyze the selected branch
+      const result = await window.yggdrasil.gitAnalyzeBranch(branchName);
+
+      clearFilters();
+      setGraphData(result.nodes, result.edges, result.projectPath);
+      setSelectedIds([result.nodes[0]?.id ?? '']);
+      setCurrentGitBranch(branchName);
+
+      // Detect circular dependencies
+      const cycles = detectCircularDependencies(result.nodes, result.edges);
+      setCircularDependencies(cycles);
+
+    } catch (err) {
+      console.error('Branch analysis failed:', err);
+      setError(err instanceof Error ? err.message : 'Failed to analyze branch');
+    } finally {
+      setLoading(false);
+    }
+  }, [clearFilters, setGraphData, setSelectedIds, setCircularDependencies]);
+
+  // Update current git branch when project loads
+  useEffect(() => {
+    const updateCurrentBranch = async () => {
+      if (projectPath) {
+        try {
+          const branch = await window.yggdrasil.gitGetCurrentBranch();
+          setCurrentGitBranch(branch);
+        } catch {
+          setCurrentGitBranch(null);
+        }
+      } else {
+        setCurrentGitBranch(null);
+      }
+    };
+    void updateCurrentBranch();
+  }, [projectPath]);
 
 
   // Filtered nodes based on filters
@@ -253,12 +391,14 @@ export function App() {
     const handleMenuAction = (action: string) => {
       if (action === 'import-local') void openFolder();
       if (action === 'import-demo') void loadDemo();
+      if (action === 'import-export-file') void handleImportProject();
+      if (action === 'export-project') void handleExportProject();
     };
     window.yggdrasil.onMenuAction(handleMenuAction);
     return () => {
       window.yggdrasil.offMenuAction(handleMenuAction);
     };
-  }, [openFolder, loadDemo]);
+  }, [openFolder, loadDemo, handleImportProject, handleExportProject]);
 
 
 
@@ -373,6 +513,9 @@ export function App() {
                 }}
                 onExportMermaid={handleExportMermaid}
                 onExportPlantUML={handleExportPlantUML}
+                onExportProject={handleExportProject}
+                onBranchChange={handleBranchChange}
+                currentGitBranch={currentGitBranch}
               />
 
 

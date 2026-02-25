@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useGraphStore } from '../store/useGraphStore';
+import { BranchSelector } from './BranchSelector';
 import type { LayoutAlgorithm, VisualizationType } from '../../shared/types';
 
 // ============= LAYOUT OPTIONS =============
@@ -128,6 +129,9 @@ interface ControlsBarProps {
   onCenterView?: () => void;
   onExportMermaid?: () => void;
   onExportPlantUML?: () => void;
+  onExportProject?: () => void;
+  onBranchChange?: (branchName: string) => void;
+  currentGitBranch?: string | null;
 }
 
 export function ControlsBar({
@@ -136,7 +140,10 @@ export function ControlsBar({
   onFitView,
   onCenterView,
   onExportMermaid,
-  onExportPlantUML
+  onExportPlantUML,
+  onExportProject,
+  onBranchChange,
+  currentGitBranch
 }: ControlsBarProps) {
   const {
     layoutAlgorithm,
@@ -185,6 +192,15 @@ export function ControlsBar({
             <span>Flow</span>
           </button>
         </div>
+
+        {/* Separator */}
+        <div className="w-px h-6 bg-[#1e293b]" />
+
+        {/* Git Branch Selector */}
+        <BranchSelector
+          currentBranch={currentGitBranch}
+          onBranchSelect={onBranchChange}
+        />
 
         {/* Separator */}
         <div className="w-px h-6 bg-[#1e293b]" />
@@ -274,7 +290,7 @@ export function ControlsBar({
                 className="fixed inset-0 z-10"
                 onClick={() => setShowExportMenu(false)}
               />
-              <div className="absolute top-full right-0 mt-1 z-20 min-w-[150px] rounded-lg bg-[#1e293b] border border-[#475569] shadow-xl overflow-hidden">
+              <div className="absolute top-full right-0 mt-1 z-20 min-w-[200px] rounded-lg bg-[#1e293b] border border-[#475569] shadow-xl overflow-hidden">
                 <button
                   onClick={() => {
                     onExportMermaid?.();
@@ -294,6 +310,17 @@ export function ControlsBar({
                 >
                   <FileText size={14} />
                   <span>PlantUML (.puml)</span>
+                </button>
+                <div className="h-px bg-[#334155] my-1" />
+                <button
+                  onClick={() => {
+                    onExportProject?.();
+                    setShowExportMenu(false);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-left hover:bg-[#334155] text-[#60a5fa]"
+                >
+                  <Download size={14} />
+                  <span>Export Project (.ygg)</span>
                 </button>
               </div>
             </>
