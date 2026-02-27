@@ -2,10 +2,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
 import { parse as babelParse } from '@babel/parser';
+import { analyzeGoProject } from './go-parser.js';
 import type { AnalysisResult, GraphEdgeType, GraphNodeType, NodeType } from '../shared/types.js';
 
-const EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.css', '.scss', '.sass', '.less']);
-const IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', '.next', 'build', 'coverage', 'out']);
+const EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.css', '.scss', '.sass', '.less', '.go']);
+const IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', '.next', 'build', 'coverage', 'out', 'vendor']);
 
 // ============= NODE TYPE DETECTION (BACKEND) =============
 function detectNodeTypeFromPath(filePath: string): NodeType {
@@ -180,10 +181,28 @@ export async function analyzeProject(projectPath: string): Promise<AnalysisResul
   const files = (await walk(projectPath)).sort();
   const filesSet = new Set(files.map((f) => f.replaceAll('\\', '/')));
 
+  // Separate Go and non-Go files
+  const goFiles: string[] = [];
+  const otherFiles: string[] = [];
+  for (const file of filesSet) {
+    if (file.endsWith('.go')) {
+      goFiles.push(file);
+    } else {
+      otherFiles.push(file);
+    }
+  }
+
+  // Process Go files with Go parser
+  let goResult: Awaited<ReturnType<typeof analyzeGoProject>> = { files: [], nodes: [], edges: [], errors: [] };
+  if (goFiles.length > 0) {
+    goResult = await analyzeGoProject(projectPath);
+  }
+
   const nodes: GraphNodeType[] = [];
   const edges: GraphEdgeType[] = [];
 
-  for (const file of filesSet) {
+  // Process non-Go files with existing parsers
+  for (const file of otherFiles) {
     const fullPath = path.join(projectPath, file);
     const content = await fs.readFile(fullPath, 'utf8');
     const ext = path.extname(file);
@@ -232,6 +251,29 @@ export async function analyzeProject(projectPath: string): Promise<AnalysisResul
     }
   }
 
+  // Add Go parser results
+  for (const goNode of goResult.nodes) {
+    nodes.push({
+      id: goNode.path,
+      label: goNode.label,
+      path: goNode.path,
+      imports: goNode.imports,
+      importedBy: [],
+      lines: 0, // Go parser doesn't track lines yet
+      preview: '',
+      type: goNode.type
+    });
+  }
+
+  for (const goEdge of goResult.edges) {
+    edges.push({
+      id: goEdge.id,
+      source: goEdge.source,
+      target: goEdge.target,
+      type: 'IMPORTS'
+    });
+  }
+
   // Deduplicate edges by source->target
   const edgeSet = new Set<string>();
   const uniqueEdges = edges.filter((edge) => {
@@ -252,7 +294,10 @@ export async function analyzeProject(projectPath: string): Promise<AnalysisResul
   const languageStats: Record<string, number> = {};
   for (const file of filesSet) {
     const ext = path.extname(file);
-    const lang = ext === '.tsx' || ext === '.jsx' ? 'JSX' : ext === '.ts' || ext === '.js' ? 'JavaScript' : ext === '.css' || ext === '.scss' || ext === '.sass' ? 'CSS' : 'Other';
+    const lang = ext === '.go' ? 'Go' :
+                 ext === '.tsx' || ext === '.jsx' ? 'JSX' :
+                 ext === '.ts' || ext === '.js' ? 'JavaScript' :
+                 ext === '.css' || ext === '.scss' || ext === '.sass' ? 'CSS' : 'Other';
     languageStats[lang] = (languageStats[lang] ?? 0) + 1;
   }
 
