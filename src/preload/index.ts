@@ -28,6 +28,10 @@ const api: Api = {
   getCallGraph: (filePath) => ipcRenderer.invoke('get-call-graph', filePath),
   findCallChains: (functionName) => ipcRenderer.invoke('find-call-chains', functionName),
 
+  // Data Flow Analysis
+  getDataFlow: (identifier, targetFile?, variable?) => ipcRenderer.invoke('get-data-flow', identifier, targetFile, variable),
+  rankFunctionsByImpact: () => ipcRenderer.invoke('rank-functions-by-impact'),
+
   // Phase 6: Project Export/Import
   exportProjectToFile: (outputPath, options?) => ipcRenderer.invoke('export-project-to-file', outputPath, options),
   importProjectFromFile: (filePath) => ipcRenderer.invoke('import-project-from-file', filePath),

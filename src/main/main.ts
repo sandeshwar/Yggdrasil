@@ -21,6 +21,7 @@ import { createSymbolIndex, findSymbolUsages } from './analysis/symbolSearch.js'
 import { exportToMermaid, exportToPlantUML } from './analysis/diagramExport.js';
 import { buildCallGraph, findCallChains } from './analysis/callGraph.js';
 import { exportProjectToFile, importProjectFromFile, importToAnalysisResult, validateImport } from './analysis/projectExport.js';
+import { analyzeDataFlow, rankFunctionsByImpact } from './data-flow.js';
 
 import type { GraphNodeType, GraphEdgeType, CircularDependency } from '../shared/types.js';
 
@@ -169,6 +170,33 @@ ipcMain.handle('find-call-chains', async (_event, functionName: string) => {
   if (!node) return [];
   const graph = buildCallGraph(node.preview || '', node.path);
   return findCallChains(graph, functionName);
+});
+
+// Data Flow Analysis
+ipcMain.handle('get-data-flow', async (_event, identifier: string, targetFile?: string, variable?: string) => {
+  const analysisResult = {
+    nodes: currentNodes,
+    edges: currentEdges,
+    projectPath: currentProjectPath,
+    files: currentNodes.map(n => n.path),
+    projectName: currentProjectPath.split(/[/\\]/).pop() || 'project',
+    languageStats: {} as Record<string, number>,
+  };
+
+  return analyzeDataFlow(analysisResult, identifier, targetFile, variable);
+});
+
+ipcMain.handle('rank-functions-by-impact', async () => {
+  const analysisResult = {
+    nodes: currentNodes,
+    edges: currentEdges,
+    projectPath: currentProjectPath,
+    files: currentNodes.map(n => n.path),
+    projectName: currentProjectPath.split(/[/\\]/).pop() || 'project',
+    languageStats: {} as Record<string, number>,
+  };
+
+  return rankFunctionsByImpact(analysisResult);
 });
 
 // Phase 6: Project Export/Import

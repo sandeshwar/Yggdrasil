@@ -172,6 +172,10 @@ export type Api = {
   getCallGraph: (filePath: string) => Promise<CallGraph>;
   findCallChains: (functionName: string) => Promise<CallChain[]>;
 
+  // Data Flow Analysis
+  getDataFlow: (identifier: string, targetFile?: string, variable?: string) => Promise<DataFlowResult>;
+  rankFunctionsByImpact: () => Promise<{ rankedFunctions: Array<{ name: string; file: string; impactScore: number }> }>;
+
   // Phase 6: Project Export/Import
   exportProjectToFile: (outputPath: string, options?: { compressed?: boolean; includeViewState?: boolean }) => Promise<{
     success: boolean;
@@ -420,4 +424,58 @@ export interface GitBranch {
     message: string;
     timestamp: Date;
   };
+}
+
+// ============= DATA FLOW =============
+export interface DataFlowSource {
+  file: string;
+  type: 'FUNCTION_DEFINITION' | 'TYPE_DEFINITION' | 'VARIABLE_DEFINITION';
+  line?: number;
+}
+
+export interface DataFlowConsumer {
+  file: string;
+  type: 'FUNCTION_CALL' | 'TYPE_REFERENCE' | 'VARIABLE_READ';
+  line?: number;
+}
+
+export interface DataFlowStep {
+  file: string;
+  type: 'SOURCE' | 'CONSUMER' | 'TRANSFORMATION';
+}
+
+export interface DataFlowTransformation {
+  file: string;
+  from: string;
+  to: string;
+  description: string;
+}
+
+export interface DataFlowImpact {
+  score: number;
+  affectedFiles: string[];
+  affectedFunctions: string[];
+}
+
+export interface VariableUsage {
+  definition: { line: number; type: string };
+  reads: Array<{ line: number; context: string }>;
+  writes: Array<{ line: number; context: string }>;
+}
+
+export interface CrossFileFlow {
+  sourceFile: string;
+  sourceName: string;
+  targetFiles: Array<{ file: string; usage: string }>;
+}
+
+export interface DataFlowResult {
+  source: DataFlowSource | null;
+  consumers: DataFlowConsumer[];
+  flowChain: DataFlowStep[];
+  transformations: DataFlowTransformation[];
+  impact: DataFlowImpact;
+  variableUsage?: VariableUsage;
+  crossFileFlow?: CrossFileFlow[];
+  rankedFunctions?: Array<{ name: string; file: string; impactScore: number }>;
 }
