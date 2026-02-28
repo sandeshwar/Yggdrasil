@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Activity, GitBranch, Flame, Network, Code2, FileCode, ArrowRight, Search } from 'lucide-react';
+import { AlertTriangle, Activity, GitBranch, Flame, Network, Code2, FileCode } from 'lucide-react';
 import type { CodeMetricsResult, FileChurn, CallGraph } from '../../shared/types';
-import { DataFlowPanel } from './DataFlowPanel';
 import { useGraphStore } from '../store/useGraphStore';
 
 interface MetricBarProps {
@@ -206,8 +205,6 @@ export function EnhancedInspector({ nodeId }: EnhancedInspectorProps) {
   const [callGraph, setCallGraph] = useState<CallGraph | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'metrics' | 'dataflow'>('metrics');
-  const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
 
   const node = useGraphStore((s) => s.nodes.find(n => n.id === nodeId));
 
@@ -281,24 +278,6 @@ export function EnhancedInspector({ nodeId }: EnhancedInspectorProps) {
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="inspector-tabs">
-        <button
-          className={`inspector-tab ${activeTab === 'metrics' ? 'active' : ''}`}
-          onClick={() => setActiveTab('metrics')}
-        >
-          <Activity size={14} />
-          <span>Metrics</span>
-        </button>
-        <button
-          className={`inspector-tab ${activeTab === 'dataflow' ? 'active' : ''}`}
-          onClick={() => setActiveTab('dataflow')}
-        >
-          <ArrowRight size={14} />
-          <span>Data Flow</span>
-        </button>
-      </div>
-
       {/* Loading State */}
       {loading && (
         <div className="inspector-loading">
@@ -315,73 +294,8 @@ export function EnhancedInspector({ nodeId }: EnhancedInspectorProps) {
         </div>
       )}
 
-      {/* Tab Content */}
-      {!loading && activeTab === 'metrics' && (
-        <MetricsPanel metrics={metrics} churn={churn} callGraph={callGraph} />
-      )}
-
-      {!loading && activeTab === 'dataflow' && (
-        <div className="data-flow-tab-content">
-          {selectedSymbol ? (
-            <>
-              <div className="data-flow-symbol-header">
-                <span className="data-flow-symbol-name">{selectedSymbol}</span>
-                <button
-                  className="data-flow-back-btn"
-                  onClick={() => setSelectedSymbol(null)}
-                >
-                  Back to file
-                </button>
-              </div>
-              <DataFlowPanel
-                filePath={node.path}
-                identifier={selectedSymbol}
-                onSymbolSelect={(id) => setSelectedSymbol(id)}
-              />
-            </>
-          ) : (
-            <div className="data-flow-symbol-select">
-              <Search size={16} className="text-[#64748b]" />
-              <span className="text-sm text-[#64748b]">Enter a function, type, or variable name to trace data flow</span>
-              <div className="data-flow-input-group">
-                <input
-                  type="text"
-                  className="data-flow-input"
-                  placeholder="e.g., formatDate, User, useState"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && e.currentTarget.value.trim()) {
-                      setSelectedSymbol(e.currentTarget.value.trim());
-                    }
-                  }}
-                />
-                <button
-                  className="data-flow-analyze-btn"
-                  onClick={() => {
-                    const input = document.querySelector('.data-flow-input') as HTMLInputElement;
-                    if (input?.value.trim()) {
-                      setSelectedSymbol(input.value.trim());
-                    }
-                  }}
-                >
-                  Analyze
-                </button>
-              </div>
-              <div className="data-flow-suggestions">
-                <span className="text-xs text-[#64748b]">Common exports from this file:</span>
-                {callGraph?.nodes.slice(0, 5).map((n) => (
-                  <button
-                    key={n.id}
-                    className="data-flow-suggestion"
-                    onClick={() => setSelectedSymbol(n.name)}
-                  >
-                    {n.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+      {/* Metrics Panel */}
+      {!loading && <MetricsPanel metrics={metrics} churn={churn} callGraph={callGraph} />}
 
       {/* Code Preview */}
       <div className="inspector-preview">
