@@ -96,7 +96,7 @@ export function SymbolSearchDropdown({ query, onClose, onSelect }: SymbolSearchD
         boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.5)',
         maxHeight: '20rem',
         overflow: 'hidden',
-        zIndex: 100,
+        zIndex: 1000,
       }}
     >
       {loading ? (

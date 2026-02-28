@@ -122,6 +122,8 @@ code, pre, .font-mono {
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border-subtle);
   backdrop-filter: blur(12px);
+  position: relative;
+  z-index: 50;
 }
 
 .topbar h1 {
