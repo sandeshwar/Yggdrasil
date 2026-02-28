@@ -21,7 +21,6 @@ import { createSymbolIndex, findSymbolUsages } from './analysis/symbolSearch.js'
 import { exportToMermaid, exportToPlantUML } from './analysis/diagramExport.js';
 import { buildCallGraph, findCallChains } from './analysis/callGraph.js';
 import { exportProjectToFile, importProjectFromFile, importToAnalysisResult, validateImport } from './analysis/projectExport.js';
-import { analyzeDataFlow, rankFunctionsByImpact } from './data-flow.js';
 
 import type { GraphNodeType, GraphEdgeType, CircularDependency } from '../shared/types.js';
 
@@ -35,6 +34,18 @@ let currentNodes: GraphNodeType[] = [];
 let currentEdges: GraphEdgeType[] = [];
 let currentProjectPath = '';
 
+async function isDevServerRunning(): Promise<boolean> {
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 1000);
+    await fetch('http://localhost:5173', { signal: controller.signal });
+    clearTimeout(timeout);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function createWindow(): Promise<void> {
   const win = new BrowserWindow({
     width: 1400,
@@ -46,16 +57,17 @@ async function createWindow(): Promise<void> {
     }
   });
 
-  if (isDev) {
-    try {
-      await win.loadURL('http://localhost:5173');
-      win.webContents.openDevTools({ mode: 'detach' });
-    } catch {
-      await win.loadFile(path.join(__dirname, '../../../dist/index.html'));
-      win.webContents.openDevTools({ mode: 'detach' });
-    }
+  // Check if dev server is actually running
+  const useDevServer = isDev && await isDevServerRunning();
+
+  if (useDevServer) {
+    await win.loadURL('http://localhost:5173');
+    win.webContents.openDevTools({ mode: 'detach' });
   } else {
     await win.loadFile(path.join(__dirname, '../../../dist/index.html'));
+    if (isDev) {
+      win.webContents.openDevTools({ mode: 'detach' });
+    }
   }
 }
 
@@ -170,33 +182,6 @@ ipcMain.handle('find-call-chains', async (_event, functionName: string) => {
   if (!node) return [];
   const graph = buildCallGraph(node.preview || '', node.path);
   return findCallChains(graph, functionName);
-});
-
-// Data Flow Analysis
-ipcMain.handle('get-data-flow', async (_event, identifier: string, targetFile?: string, variable?: string) => {
-  const analysisResult = {
-    nodes: currentNodes,
-    edges: currentEdges,
-    projectPath: currentProjectPath,
-    files: currentNodes.map(n => n.path),
-    projectName: currentProjectPath.split(/[/\\]/).pop() || 'project',
-    languageStats: {} as Record<string, number>,
-  };
-
-  return analyzeDataFlow(analysisResult, identifier, targetFile, variable);
-});
-
-ipcMain.handle('rank-functions-by-impact', async () => {
-  const analysisResult = {
-    nodes: currentNodes,
-    edges: currentEdges,
-    projectPath: currentProjectPath,
-    files: currentNodes.map(n => n.path),
-    projectName: currentProjectPath.split(/[/\\]/).pop() || 'project',
-    languageStats: {} as Record<string, number>,
-  };
-
-  return rankFunctionsByImpact(analysisResult);
 });
 
 // Phase 6: Project Export/Import
