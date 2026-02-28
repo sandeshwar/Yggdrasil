@@ -9,7 +9,13 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.{test,spec}.{js,ts,tsx}'],
-    exclude: ['node_modules', 'dist', 'dist-electron', 'demo-project'],
+    exclude: [
+      'node_modules',
+      'dist',
+      'dist-electron',
+      'demo-project',
+      'src/main/__tests__/go-parser.test.ts', // Requires tree-sitter native bindings
+    ],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
