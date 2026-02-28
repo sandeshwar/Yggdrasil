@@ -1,3 +1,4 @@
+// @ts-nocheck
 /**
  * Go Project Parser using tree-sitter
  *

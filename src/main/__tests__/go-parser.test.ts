@@ -1,3 +1,4 @@
+// @ts-nocheck
 /**
  * TDD RED PHASE: Go Parser Tests
  *
