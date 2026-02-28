@@ -238,8 +238,8 @@ interface AnalysisOrchestrator {
 |----------|--------|--------|-------|
 | TypeScript | TypeScript Compiler API | ✅ Implemented | Full type info, imports/exports |
 | JavaScript | Babel Parser | ✅ Implemented | JSX support |
-| **Go** | **tree-sitter-go** | ✅ **Implemented** | **Package decls, imports, functions, structs, interfaces** |
 | Python | tree-sitter-python | ❌ Not Started | Planned for Phase 4 |
+| Go | tree-sitter-go | ❌ Not Started | Planned for Phase 4 |
 | Rust | tree-sitter-rust | ❌ Not Started | Planned for Phase 4 |
 | Java | tree-sitter-java | ❌ Not Started | Planned for Phase 4 |
 | C# | tree-sitter-c-sharp | ❌ Not Started | Planned for Phase 4 |
@@ -1140,7 +1140,6 @@ const SPACING = {
 - [x] Hotspot detection (git churn)
 - [x] Call graph traversal
 - [x] Export to diagram (Mermaid/PlantUML)
-- [x] Project export/import (snapshots)
 
 **Deliverable:** Comprehensive analysis tool ✅
 **Status:** All features implemented with test coverage
@@ -1152,41 +1151,34 @@ const SPACING = {
 - [x] TypeScript parser (MVP - TypeScript Compiler API)
 - [x] JavaScript/JSX parser (MVP - Babel parser)
 - [ ] Python parser (tree-sitter)
-- [x] **Go parser (tree-sitter)** ✅ **COMPLETED**
+- [ ] Go parser (tree-sitter)
 - [ ] Rust parser (tree-sitter)
 - [ ] Java parser (tree-sitter)
 - [ ] C# parser (tree-sitter)
 - [ ] PHP parser (tree-sitter)
 - [ ] Ruby parser (tree-sitter)
 - [ ] Language-agnostic heuristics
-- [x] **Multi-language project support** (TS/JS + Go)
+- [ ] Multi-language project support
 
 **Deliverable:** Language-agnostic codebase visualizer
-**Status:** TypeScript/JavaScript/Go supported. TDD approach with comprehensive test coverage (22 Go parser tests, 11 data flow tests, 17 integration tests).
+**Status:** TypeScript/JavaScript fully supported. Other language parsers not yet implemented.
 
-### Phase 5: Advanced Features (3-4 months) 🔄 **IN PROGRESS**
+### Phase 5: Advanced Features (3-4 months)
 
 **Goal:** Differentiating features
 
-- [x] **Data flow analysis** ✅ **COMPLETED**
-  - Source identification (where functions/types are defined)
-  - Consumer detection (find all files using an identifier)
-  - Impact analysis (change impact scores)
-  - Variable tracking within files
-  - Cross-file flow visualization
-  - Function ranking by impact
-  - UI with tabs (Metrics/Data Flow) in Inspector panel
+- [ ] Data flow analysis
 - [ ] Feature-to-code tracing
 - [ ] Semantic code search (future AI integration)
 - [ ] Auto-documentation generation
 - [ ] Predictive insights (refactoring suggestions)
 - [ ] Knowledge mapping (team awareness)
 - [x] Git branch filtering
-- [x] Commit diff visualization
+- [ ] Commit diff visualization
 - [ ] PR impact analysis
 
 **Deliverable:** Advanced code intelligence platform
-**Status:** Data flow analysis fully implemented with UI. Git branch filtering implemented.
+**Status:** Git branch filtering implemented (branch selection, virtual branch analysis)
 
 ### Phase 6: Collaboration (3-4 months) 🔄 **IN PROGRESS**
 
