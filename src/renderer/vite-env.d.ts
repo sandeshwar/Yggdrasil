@@ -1,8 +1,7 @@
 /// <reference types="vite/client" />
-import type { Api } from '../shared/types';
-
+import type { Platform } from '../shared/platform';
 declare global {
   interface Window {
-    yggdrasil: Api;
+    yggdrasil?: Platform;
   }
 }

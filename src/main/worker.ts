@@ -1,0 +1,67 @@
+import { workerData, parentPort } from 'node:worker_threads';
+import { WorkspaceIndex } from './core/index.js';
+import {
+  PAGE_SIZE,
+  GRAPH_LIMIT,
+  RESULT_LIMIT,
+  type Query,
+  type Results,
+  type Progress,
+} from '../shared/platform.js';
+import { impact, tracedPath } from '../shared/traversal.js';
+import { compare } from './analysis/compare.js';
+import { history, revisionText } from './analysis/gitAnalysis.js';
+
+const port = parentPort!;
+const { root, dbPath, signal } = workerData;
+const index = new WorkspaceIndex(root, dbPath);
+const cancelled = () => Atomics.load(signal as Int32Array, 0) !== 0;
+let last = 0;
+function report(progress: Progress) {
+  if (Date.now() - last >= 60 || progress.done === progress.total) {
+    last = Date.now();
+    port.postMessage({ progress });
+  }
+}
+
+function execute(q: Query): Results[keyof Results] {
+  switch (q.type) {
+    case 'architecture':
+      return index.architecture(q.dir, GRAPH_LIMIT);
+    case 'list':
+      return index.list(q.dir, q.offset, PAGE_SIZE);
+    case 'detail':
+      return index.detail(q.path);
+    case 'search':
+      return index.search(q.mode, q.query, RESULT_LIMIT);
+    case 'source':
+      return index.source(q.path, q.start, q.count);
+    case 'graph':
+      return index.graph(q.path, q.depth, GRAPH_LIMIT);
+    case 'impact':
+      index.language(q.path);
+      return impact(index, q.path);
+    case 'trace':
+      return tracedPath(index, q.path, q.target);
+    case 'compare': {
+      const text = index.readSource(q.path);
+      return compare(revisionText(root, q.path, q.revision), text);
+    }
+    case 'history':
+      index.language(q.path);
+      return history(root, q.path);
+  }
+}
+
+port.on('message', ({ id, query }: { id: number; query: Query | null }) => {
+  try {
+    if (query) port.postMessage({ id, result: execute(query) });
+    else {
+      const summary = index.refresh(report, cancelled);
+      const entry = index.hubs(1)[0] ?? index.firstPaths(1)[0] ?? null;
+      port.postMessage({ id, result: { summary, entry } });
+    }
+  } catch (e) {
+    port.postMessage({ id, error: e instanceof Error ? e.message : 'Index operation failed.' });
+  }
+});

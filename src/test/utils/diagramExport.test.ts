@@ -16,6 +16,7 @@ describe('Diagram Export', () => {
       path: 'src/App.tsx',
       imports: ['header', 'sidebar', 'content'],
       importedBy: [],
+      preview: "",
       lines: 50
     },
     {
@@ -24,6 +25,7 @@ describe('Diagram Export', () => {
       path: 'src/components/Header.tsx',
       imports: ['logo', 'nav'],
       importedBy: ['app'],
+      preview: "",
       lines: 30
     },
     {
@@ -32,6 +34,7 @@ describe('Diagram Export', () => {
       path: 'src/components/Sidebar.tsx',
       imports: [],
       importedBy: ['app'],
+      preview: "",
       lines: 40
     },
     {
@@ -40,6 +43,7 @@ describe('Diagram Export', () => {
       path: 'src/components/Content.tsx',
       imports: ['article'],
       importedBy: ['app'],
+      preview: "",
       lines: 25
     },
     {
@@ -48,6 +52,7 @@ describe('Diagram Export', () => {
       path: 'src/components/Article.tsx',
       imports: [],
       importedBy: ['content'],
+      preview: "",
       lines: 60
     },
     {
@@ -56,6 +61,7 @@ describe('Diagram Export', () => {
       path: 'src/components/Logo.tsx',
       imports: [],
       importedBy: ['header'],
+      preview: "",
       lines: 15
     },
     {
@@ -64,6 +70,7 @@ describe('Diagram Export', () => {
       path: 'src/components/Nav.tsx',
       imports: [],
       importedBy: ['header'],
+      preview: "",
       lines: 35
     }
   ];

@@ -1,0 +1,231 @@
+import { useEffect, useRef, useState } from 'react';
+import { File, CodeXml, Search, Terminal, TextSearch, ArrowDownLeft } from 'lucide-react';
+import type { Hit, SearchMode } from '../shared/platform';
+import { RESULT_LIMIT } from '../shared/platform';
+import { api, message, Modal, base, Pending, useQuery, FileMark } from './ui';
+
+export function parseFrames(text: string) {
+  const frames: { file: string; line: number }[] = [];
+  for (const row of text.split(/\r?\n/)) {
+    const python = row.match(/File "([^"]+)", line (\d+)/);
+    const native = row.match(/(?:^|[\s(@])([^()\s@]+\.[a-zA-Z0-9]+):(\d+)(?::\d+)?(?:\)|\s|$)/);
+    const match = python || native;
+    if (!match) continue;
+    const file = match[1].replace(/\\/g, '/').replace(/^(?:file:\/\/|webpack:\/\/|\.\/)/, '');
+    const line = Number(match[2]);
+    if (line > 0 && Number.isSafeInteger(line)) frames.push({ file, line });
+    if (frames.length === 25) break;
+  }
+  return frames;
+}
+export async function resolveLocation(file: string, line: number): Promise<Hit | undefined> {
+  let path = file.replace(/\\/g, '/').replace(/[?#].*$/, '');
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    /* Preserve literal % in filenames. */
+  }
+  const pieces = path.split('/').filter(Boolean).slice(-8);
+  if (!pieces.length || !Number.isSafeInteger(line) || line < 1) return;
+  // Refine a crowded basename search using the trailing path components.
+  for (let n = 1; n <= pieces.length; n++) {
+    const query = pieces.slice(-n).join('/');
+    if (query.length > 256) return;
+    const hits = await api().query({ type: 'search', mode: 'files', query });
+    const candidates = hits.filter((h) => h.path === query || h.path.endsWith('/' + query));
+    if (candidates.length === 1 && hits.length < RESULT_LIMIT) {
+      const match = candidates[0];
+      return { ...match, line, label: match.path };
+    }
+    if (!candidates.length && hits.length < RESULT_LIMIT) return;
+  }
+}
+async function resolveFrames(text: string, active: () => boolean) {
+  const frames = parseFrames(text);
+  const result: Hit[] = [];
+  for (const { file, line } of frames) {
+    if (!active()) break;
+    const resolved = await resolveLocation(file, line);
+    if (resolved) result.push(resolved);
+  }
+  return { result, missing: frames.length - result.length };
+}
+
+const modes = { files: File, symbols: CodeXml, text: TextSearch, stack: Terminal };
+type Mode = keyof typeof modes;
+export type SearchState = { mode: Mode; query?: string; target?: boolean };
+export function Finder({
+  initial,
+  choose,
+  close,
+  stackText,
+  saveStack,
+}: {
+  stackText: string;
+  saveStack: (text: string) => void;
+  initial: SearchState;
+  choose: (hit: Hit, mode: Mode) => void;
+  close: () => void;
+}) {
+  const [mode, change] = useState(initial.mode);
+  const [input, set] = useState(initial.mode === 'stack' ? stackText : initial.query || '');
+  const [index, pick] = useState(0);
+  const active = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const [frames, update] = useState<{ result: Hit[]; missing: number; error?: string }>();
+  const stack = mode === 'stack';
+  const suffix = mode === 'files' ? input.match(/:(\d+)$/) : null;
+  const query = suffix ? input.slice(0, -suffix[0].length) : input;
+  const { data, error } = useQuery(stack ? null : { type: 'search', mode: mode as SearchMode, query }, 110);
+  const hits = stack ? frames?.result : data;
+  useEffect(() => {
+    if (!stack) return;
+    let live = true;
+    const timer = setTimeout(
+      () =>
+        resolveFrames(input, () => live).then(
+          (r) => {
+            if (live) update(r);
+          },
+          (e) => {
+            if (live) update({ result: [], missing: 0, error: message(e) });
+          },
+        ),
+      260,
+    );
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [input, stack]);
+  useEffect(() => {
+    active.current?.scrollIntoView({ block: 'nearest' });
+  }, [index, hits]);
+  useEffect(() => {
+    field.current?.focus();
+  }, [mode]);
+  function open(hit: Hit) {
+    choose(suffix ? { ...hit, line: Math.min(2000000, Math.max(1, Number(suffix[1]))) } : hit, mode);
+  }
+  return (
+    <Modal title={initial.target ? 'Trace dependency to…' : 'Search workspace'} close={close}>
+      <div
+        className="finder"
+        onKeyDown={(e) => {
+          if (!hits?.length) return;
+          if (e.key === 'Enter' && !stack && e.target === field.current) {
+            e.preventDefault();
+            open(hits[index]);
+          }
+          if (!stack && ['ArrowDown', 'ArrowUp'].includes(e.key)) {
+            e.preventDefault();
+            pick((index + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length);
+          }
+        }}
+      >
+        {!initial.target && (
+          <div className="finder-modes">
+            {(Object.keys(modes) as Mode[]).map((m) => {
+              const Icon = modes[m];
+              return (
+                <button
+                  key={m}
+                  aria-pressed={m === mode}
+                  onClick={() => {
+                    change(m);
+                    pick(0);
+                    if (m === 'stack' || stack) {
+                      set(m === 'stack' ? stackText : '');
+                      update(undefined);
+                    }
+                  }}
+                >
+                  <Icon size={15} />
+                  {m === 'stack' ? 'Stack trace' : m[0].toUpperCase() + m.slice(1)}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {stack ? (
+          <textarea
+            autoFocus
+            rows={5}
+            maxLength={24000}
+            value={input}
+            placeholder={
+              'Paste a stack trace to locate frames in this workspace.\n    at App (src/App.tsx:14:5)'
+            }
+            onChange={(e) => {
+              saveStack(e.target.value);
+              set(e.target.value);
+              update(undefined);
+              pick(0);
+            }}
+          />
+        ) : (
+          <label className="search-input">
+            <Search size={17} />
+            <input
+              ref={field}
+              maxLength={256}
+              placeholder={
+                mode === 'files'
+                  ? 'Find a file or path:line…'
+                  : mode === 'text'
+                    ? 'Search for text (3+ characters)…'
+                    : 'Find a definition…'
+              }
+              value={input}
+              onChange={(e) => {
+                set(e.target.value);
+                pick(0);
+              }}
+            />
+          </label>
+        )}
+        <div className="hits scroll">
+          {!hits ? (
+            <Pending error={error} />
+          ) : hits.length === 0 ? (
+            <div className="empty">
+              {(stack && frames?.error) ||
+                (stack
+                  ? 'No matching frames yet'
+                  : mode === 'text' && query.length < 3
+                    ? 'Enter at least three characters'
+                    : 'No matches')}
+            </div>
+          ) : (
+            hits.map((h, i) => (
+              <button
+                ref={i === index ? active : null}
+                key={i}
+                className={i === index ? 'current' : ''}
+                onClick={() => open(h)}
+              >
+                {mode === 'files' || stack ? <FileMark lang={h.kind} /> : <CodeXml size={16} />}
+                <span className="clip">
+                  <b>{mode === 'files' || stack ? base(h.path) : h.label}</b>
+                  <small>
+                    {h.path}
+                    {mode !== 'files' && ' · L' + h.line}
+                  </small>
+                </span>
+                <span className="muted">{h.kind}</span>
+                {i === index && <ArrowDownLeft size={14} />}
+              </button>
+            ))
+          )}
+        </div>
+        <footer>
+          {hits?.length ?? 0}
+          {hits?.length === RESULT_LIMIT ? '+' : ''} results{' '}
+          {stack
+            ? ' · ' + (frames?.missing || 0) + ' unmatched or ambiguous · First 25 frames'
+            : ' · ↑ ↓ navigate · Enter to open'}
+        </footer>
+      </div>
+    </Modal>
+  );
+}

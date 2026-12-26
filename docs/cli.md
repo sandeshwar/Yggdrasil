@@ -1,0 +1,46 @@
+# Headless workspace queries
+
+Build the Node entry point once with `npm run build:main` after installation. Run it again after changes to the main or shared TypeScript sources. Use Node 24.12 or newer with SQLite FTS5.
+
+```sh
+npm run build:main
+npm run --silent cli -- demo-project summary
+npm run --silent cli -- demo-project architecture
+npm run --silent cli -- demo-project trace src/App.tsx components/Button.tsx
+```
+
+For automation, invoke `node scripts/yggdrasil.mjs <workspace> <command> [arguments]` directly. Each invocation refreshes the local index and prints a single JSON value to stdout. Diagnostics go to stderr. A nonzero exit means the command failed. Missing search hits and disconnected paths are valid results.
+
+Use a directory for the workspace and exact workspace-relative paths with forward slashes for filenames. Quote paths and search strings containing spaces. Use `--` before positional arguments starting with a dash. Run `node scripts/yggdrasil.mjs --help` for syntax.
+
+| Command | JSON result |
+| --- | --- |
+| `summary` | Indexed files, framework evidence, language counts, symbol and resolved import counts, skipped entries, reuse, warnings, update time in epoch milliseconds |
+| `list [directory] [offset]` | One directory page, folders first. Offset starts at zero. |
+| `detail <file>` | File metadata, definitions, imports, direct dependents, truncation flag |
+| `source <file> [line]` | An array of source lines, starting at line 1 by default |
+| `search files <query>` | File paths containing a literal string |
+| `search symbols <query>` | Matching symbol definitions and their source lines |
+| `search text <query>` | Matching lines with short excerpts. Supply at least three characters. |
+| `architecture [directory]` | Immediate child groups, file counts and weighted links across groups |
+| `graph [file]` | Overview of active files or the selected file's incoming and outgoing neighborhood |
+| `report <file>` | Review findings from trusted report extensions with file and line evidence |
+| `impact <file>` | Transitive dependents with distance in edges and a cycle through the selected file if found |
+| `trace <from> <to>` | Shortest directed import route, including both endpoints, or an empty path |
+
+Use `--limit 40` to change the maximum entries, lines, search results or graph nodes from 80 to 40. Valid limits are 1 through 500. Use `--depth 3` for a three-hop file graph. Depth ranges from 1 through 4 and defaults to 2. The architecture command groups one level at a time.
+
+Inspect `truncated` on graphs, details, impact and trace before treating a result as complete. A truncated trace with an empty path means the search budget ran out before it found a route. Reachability uses resolved static imports. A negative result cannot rule out dynamic references. See the [index design](index.md) and [language support](languages.md).
+
+## Local state and verification
+
+The CLI creates a private `yggdrasil-cli` directory under `YGGDRASIL_CACHE_DIR`, `XDG_CACHE_HOME` or `~/.cache`, in that order. Use an absolute location outside the scanned repository. Each database is keyed by the canonical workspace path and contains sensitive derived data. The desktop app uses a separate cache.
+
+Use `--no-cache` for an in-memory index on ephemeral CI hosts, when scanning the home directory or when a private cache is unavailable. Every such run parses the repository again. Source and search commands can print sensitive content. Keep their output out of public logs.
+
+```sh
+node scripts/yggdrasil.mjs . trace src/main/worker.ts src/main/languages/index.ts --no-cache
+npm run test:cli
+```
+
+The integration tests run separate CLI processes, verify persistent reuse, edit an imported file, check graph, impact and route results, and confirm that an attempted source escape or in-repository cache is rejected.

@@ -1,0 +1,30 @@
+const palette: Record<string, string> = {
+  TypeScript: '#64acff',
+  TSX: '#56d5f9',
+  JavaScript: '#ecd26e',
+  JSX: '#61dafb',
+  CSS: '#be91ff',
+  SCSS: '#fd92c9',
+  Python: '#f5c766',
+  Rust: '#f0986f',
+  Go: '#42d6e4',
+  Java: '#ff9978',
+  Kotlin: '#bb87fc',
+  Ruby: '#fa7d92',
+  HTML: '#fd8a68',
+  JSON: '#c2d775',
+  Markdown: '#8da8c7',
+  C: '#91b1fa',
+  'C++': '#899aff',
+  'C#': '#c796fc',
+  PHP: '#989ce9',
+  Swift: '#ff9565',
+  Vue: '#5ee3b0',
+  Shell: '#83d992',
+  YAML: '#f28d97',
+  SQL: '#6ab1ed',
+  Text: '#98a5ba',
+};
+export function languageColor(language: string) {
+  return palette[language] ?? '#97adcb';
+}

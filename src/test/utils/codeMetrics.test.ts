@@ -94,7 +94,7 @@ describe('Code Metrics Analysis', () => {
     });
 
     it('should calculate afferent coupling (incoming dependencies)', () => {
-      const imports = [];
+      const imports: string[] = [];
       const allExports = new Set(['myFunction']);
 
       // File is imported by 3 other files
@@ -126,7 +126,7 @@ describe('Code Metrics Analysis', () => {
     });
 
     it('should return zero instability for abstract modules (no outgoing deps)', () => {
-      const imports = [];
+      const imports: string[] = [];
       const allExports = new Set(['interface']);
       const fileImportedBy = new Set(['a.ts', 'b.ts']);
 
@@ -143,8 +143,8 @@ describe('Code Metrics Analysis', () => {
 
     it('should return high instability for concrete modules (no incoming deps)', () => {
       const imports = ['react', './utils', './types'];
-      const allExports = new Set();
-      const fileImportedBy = new Set();
+      const allExports = new Set<string>();
+      const fileImportedBy = new Set<string>();
 
       const result = calculateCouplingMetrics(
         'component.tsx',

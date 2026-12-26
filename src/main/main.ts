@@ -1,251 +1,204 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { analyzeProject } from './analysis.js';
-import { addRecentProject, getRecentProjects } from './recent-projects.js';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  session,
+  type IpcMainInvokeEvent,
+  type IpcMainEvent,
+} from 'electron';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile, rename, realpath, lstat } from 'node:fs/promises';
+import { basename, join, relative, isAbsolute, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Session } from './session.js';
+import type { Project } from '../shared/platform.js';
 
-// Phase 3 imports
-import { analyzeCodeHealth } from './analysis/codeMetrics.js';
-import { getGitHistoryForFile, getFileChurn } from './analysis/gitAnalysis.js';
-
-import { createSymbolIndex, findSymbolUsages } from './analysis/symbolSearch.js';
-import { exportToMermaid, exportToPlantUML } from './analysis/diagramExport.js';
-import { buildCallGraph, findCallChains } from './analysis/callGraph.js';
-
-import type { GraphNodeType } from '../shared/types.js';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-const isDev = !app.isPackaged;
-
-// Store current project data for Phase 3 analysis
-let currentNodes: GraphNodeType[] = [];
-let currentProjectPath = '';
-
-async function createWindow(): Promise<void> {
-  const win = new BrowserWindow({
-    width: 1400,
-    height: 900,
-    webPreferences: {
-      preload: path.join(__dirname, '../../preload/preload/index.js'),
-      contextIsolation: true,
-      nodeIntegration: false
-    }
-  });
-
-  if (isDev) {
-    try {
-      await win.loadURL('http://localhost:5173');
-      win.webContents.openDevTools({ mode: 'detach' });
-    } catch {
-      await win.loadFile(path.join(__dirname, '../../../dist/index.html'));
-      win.webContents.openDevTools({ mode: 'detach' });
-    }
-  } else {
-    await win.loadFile(path.join(__dirname, '../../../dist/index.html'));
-  }
-}
-
-ipcMain.handle('pick-folder', async () => {
-  const result = await dialog.showOpenDialog({
-    properties: ['openDirectory']
-  });
-  if (result.canceled || result.filePaths.length === 0) {
-    return null;
-  }
-  return result.filePaths[0] ?? null;
+const here = fileURLToPath(new URL('.', import.meta.url));
+const demo = join(app.getAppPath(), 'demo-project');
+const entry = join(app.getAppPath(), 'dist', 'index.html');
+const dev = !app.isPackaged && process.argv.includes('--dev');
+const origin = dev ? 'http://127.0.0.1:5173/' : pathToFileURL(entry).href;
+let win: BrowserWindow | undefined;
+let active: Session | undefined;
+type OpenRequest = { owner: BrowserWindow; pending?: Session; cancelled: boolean };
+let operation: OpenRequest | undefined;
+let recent: Project[] = [];
+const data = app.getPath('userData');
+const recentPath = join(data, 'workspaces.json');
+const project = (location: string): Project => ({
+  id: createHash('sha256').update(location).digest('hex'),
+  name: basename(location) || location,
+  location,
 });
-
-ipcMain.handle('analyze-project', async (_event, projectPath: string) => {
-  currentProjectPath = projectPath;
-  const analyzed = await analyzeProject(projectPath);
-  currentNodes = analyzed.nodes;
-  await addRecentProject(projectPath);
-  return analyzed;
-});
-
-ipcMain.handle('load-demo-project', async () => {
-  const demoPath = path.resolve(__dirname, '../../../demo-project');
-  currentProjectPath = demoPath;
-  const analyzed = await analyzeProject(demoPath);
-  currentNodes = analyzed.nodes;
-  return analyzed;
-});
-
-ipcMain.handle('get-recent-projects', async () => getRecentProjects());
-
-// Phase 3: Code Metrics
-ipcMain.handle('get-code-metrics', async (_event, filePath: string) => {
-  const node = currentNodes.find(n => n.path === filePath);
-  if (!node) return null;
-  return analyzeCodeHealth(filePath, node.preview || '', node.imports, new Set(node.importedBy));
-});
-
-// Phase 3: Git Analysis
-ipcMain.handle('get-git-history', async (_event, filePath: string) => {
-  // filePath is already relative to project root (from node.path)
-  return getGitHistoryForFile(currentProjectPath, filePath);
-});
-
-ipcMain.handle('get-file-churn', async (_event, filePath: string) => {
-  // filePath is already relative to project root (from node.path)
-  return getFileChurn(currentProjectPath, filePath);
-});
-
-
-// Phase 3: Symbol Search
-ipcMain.handle('search-symbols', async (_event, query: string, options = {}) => {
-  const index = createSymbolIndex();
-  index.indexNodes(currentNodes);
-  return index.search(query, options);
-});
-
-ipcMain.handle('find-symbol-usages', async (_event, symbolName: string) => {
-  return findSymbolUsages(currentNodes, symbolName);
-});
-
-// Phase 3: Diagram Export
-ipcMain.handle('export-to-mermaid', async (_event, options = {}) => {
-  return exportToMermaid(currentNodes, options);
-});
-
-ipcMain.handle('export-to-plantuml', async (_event, options = {}) => {
-  return exportToPlantUML(currentNodes, options);
-});
-
-// Phase 3: Call Graph
-ipcMain.handle('get-call-graph', async (_event, filePath: string) => {
-  const node = currentNodes.find(n => n.path === filePath);
-  if (!node) return { nodes: [], edges: [] };
-  return buildCallGraph(node.preview || '', filePath);
-});
-
-ipcMain.handle('find-call-chains', async (_event, functionName: string) => {
-  // Find the node containing this function
-  const node = currentNodes.find(n =>
-    n.preview && n.preview.includes(functionName)
+function trusted(event: IpcMainInvokeEvent | IpcMainEvent) {
+  const frame = event.senderFrame;
+  return (
+    !!win && !win.isDestroyed() && !!frame && frame === win.webContents.mainFrame && frame.url === origin
   );
-  if (!node) return [];
-  const graph = buildCallGraph(node.preview || '', node.path);
-  return findCallChains(graph, functionName);
-});
-
-
-
-function buildMenu(): void {
-  const isMac = process.platform === 'darwin';
-
-  const template: Electron.MenuItemConstructorOptions[] = [
-    // Mac-only app menu (Electron / app name)
-    ...(isMac ? [{
-      label: app.name,
-      submenu: [
-        { role: 'about' as const },
-        { type: 'separator' as const },
-        { role: 'services' as const },
-        { type: 'separator' as const },
-        { role: 'hide' as const },
-        { role: 'hideOthers' as const },
-        { role: 'unhide' as const },
-        { type: 'separator' as const },
-        { role: 'quit' as const }
-      ]
-    }] : []),
-
-    // File menu
-    {
-      label: 'File',
-      submenu: [
-        {
-          label: 'Import',
-          submenu: [
-            {
-              label: 'Local Project…',
-              accelerator: 'CmdOrCtrl+O',
-              click(_item, focusedWindow) {
-                (focusedWindow as BrowserWindow | null)?.webContents.send('menu-action', 'import-local');
-              }
-            },
-            {
-              label: 'Default Project',
-              click(_item, focusedWindow) {
-                (focusedWindow as BrowserWindow | null)?.webContents.send('menu-action', 'import-demo');
-              }
-            }
-          ]
-        },
-        { type: 'separator' as const },
-        isMac ? { role: 'close' as const } : { role: 'quit' as const }
-      ]
-    },
-
-    // Edit menu
-    {
-      label: 'Edit',
-      submenu: [
-        { role: 'undo' as const },
-        { role: 'redo' as const },
-        { type: 'separator' as const },
-        { role: 'cut' as const },
-        { role: 'copy' as const },
-        { role: 'paste' as const },
-        ...(isMac ? [
-          { role: 'pasteAndMatchStyle' as const },
-          { role: 'delete' as const },
-          { role: 'selectAll' as const },
-        ] : [
-          { role: 'delete' as const },
-          { type: 'separator' as const },
-          { role: 'selectAll' as const }
-        ])
-      ]
-    },
-
-    // View menu
-    {
-      label: 'View',
-      submenu: [
-        { role: 'reload' as const },
-        { role: 'forceReload' as const },
-        { role: 'toggleDevTools' as const },
-        { type: 'separator' as const },
-        { role: 'resetZoom' as const },
-        { role: 'zoomIn' as const },
-        { role: 'zoomOut' as const },
-        { type: 'separator' as const },
-        { role: 'togglefullscreen' as const }
-      ]
-    },
-
-    // Window menu
-    {
-      label: 'Window',
-      submenu: [
-        { role: 'minimize' as const },
-        { role: 'zoom' as const },
-        ...(isMac ? [
-          { type: 'separator' as const },
-          { role: 'front' as const },
-        ] : [
-          { role: 'close' as const }
-        ])
-      ]
-    },
-
-    // Help menu
-    { role: 'help' as const }
-  ];
-
-  const menu = Menu.buildFromTemplate(template);
-  Menu.setApplicationMenu(menu);
+}
+function check(event: IpcMainInvokeEvent) {
+  if (!trusted(event)) throw new Error('Unknown renderer.');
+}
+function cancel() {
+  if (!operation) return;
+  operation.cancelled = true;
+  operation.pending?.cancel();
 }
 
-app.whenReady().then(() => {
-  buildMenu();
-  return createWindow();
-});
+async function cacheFile(location: string) {
+  const profile = await realpath(data);
+  const nested = relative(location, profile);
+  if (!isAbsolute(nested) && nested !== '..' && !nested.startsWith('..' + sep)) {
+    throw new Error('Choose a project folder that does not contain your application profile.');
+  }
+  const cache = join(profile, 'indexes');
+  await mkdir(cache, { recursive: true, mode: 0o700 });
+  const info = await lstat(cache);
+  if (!info.isDirectory() || (process.getuid && (info.uid !== process.getuid() || (info.mode & 0o077) !== 0)))
+    throw new Error('A private workspace index directory is required.');
+  const file = join(cache, project(location).id + '.sqlite');
+  for (const suffix of ['', '-wal', '-shm']) {
+    const existing = await lstat(file + suffix).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (existing && (!existing.isFile() || existing.nlink !== 1)) throw new Error('Invalid cache file.');
+  }
+  return file;
+}
 
+async function open(id: unknown) {
+  if (typeof id !== 'string' || !win || operation) throw new Error('Cannot open workspace now.');
+  const owner = win;
+  const request: OpenRequest = { owner, cancelled: false };
+  operation = request;
+  const current = () =>
+    !request.cancelled && win === owner && !owner.isDestroyed() && !owner.webContents.isDestroyed();
+  try {
+    let root: string | undefined;
+    if (id === 'pick') {
+      const { canceled, filePaths } = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
+      if (canceled) return null;
+      root = filePaths[0];
+    } else if (id === 'demo' || (id === 'refresh' && active?.project.id === 'demo')) root = demo;
+    else if (id === 'refresh') root = active?.project.location;
+    else root = recent.find((item) => item.id === id)?.location;
+    if (!root) throw new Error('Unknown workspace. Select the folder again.');
+    const location = await realpath(root);
+    const info =
+      root === demo ? { id: 'demo', name: 'demo-project', location: 'Built-in example' } : project(location);
+    if (!['pick', 'demo'].includes(id) && info.id !== (id === 'refresh' ? active?.project.id : id))
+      throw new Error('Workspace moved. Select the folder again.');
+    const database = await cacheFile(location);
+    if (!current()) return null;
+    const candidate = new Session(info, location, database, (p) => {
+      if (current()) owner.webContents.send('project:progress', p);
+    });
+    request.pending = candidate;
+    const workspace = await candidate.load();
+    if (!current()) return null;
+    active?.close();
+    active = candidate;
+    request.pending = undefined;
+    if (info.id !== 'demo') {
+      recent = [info, ...recent.filter((row) => row.id !== info.id)].slice(0, 10);
+      try {
+        await writeFile(recentPath + '.tmp', JSON.stringify(recent.map((row) => row.location)), {
+          mode: 0o600,
+        });
+        await rename(recentPath + '.tmp', recentPath);
+      } catch {
+        console.warn('Unable to persist workspace list.');
+      }
+    }
+    return workspace;
+  } finally {
+    request.pending?.close();
+    operation = undefined;
+  }
+}
+
+function show() {
+  const window = new BrowserWindow({
+    width: 1510,
+    height: 950,
+    minWidth: 880,
+    minHeight: 600,
+    backgroundColor: '#0c1017',
+    show: false,
+    webPreferences: {
+      preload: join(here, '../../preload/preload/index.js'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true,
+    },
+  });
+  win = window;
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', (event) => event.preventDefault());
+  window.once('ready-to-show', () => window.show());
+  window.on('closed', () => {
+    cancel();
+    active?.close();
+    active = undefined;
+    win = undefined;
+  });
+  const ready = dev ? window.loadURL(origin) : window.loadFile(entry);
+  ready.catch(() => {
+    if (window.isDestroyed()) return;
+    dialog.showErrorBox(
+      'Yggdrasil failed to load',
+      dev ? 'Restart the Vite server on port 5173.' : 'Rebuild or reinstall the desktop application.',
+    );
+    window.close();
+  });
+}
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else
+  app.whenReady().then(async () => {
+    try {
+      const paths: unknown = JSON.parse(await readFile(recentPath, 'utf8'));
+      if (Array.isArray(paths))
+        recent = paths
+          .filter((p) => typeof p === 'string')
+          .slice(0, 10)
+          .map(project);
+    } catch {
+      /* No recent workspaces yet. */
+    }
+    app.on('second-instance', () => {
+      if (win?.isMinimized()) win.restore();
+      win?.focus();
+    });
+    if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+    session.defaultSession.setPermissionRequestHandler((_web, _permission, cb) => cb(false));
+    session.defaultSession.setPermissionCheckHandler(() => false);
+    ipcMain.handle('project:open', async (e, id) => {
+      check(e);
+      const result = await open(id);
+      if (id === 'refresh' && !result) throw new Error('Refresh cancelled.');
+      return result;
+    });
+    ipcMain.handle('project:recent', (e) => {
+      check(e);
+      return recent;
+    });
+    ipcMain.handle('project:query', (e, q) => {
+      check(e);
+      if (!active) throw new Error('Open a workspace first.');
+      return active.query(q);
+    });
+    ipcMain.on('project:cancel', (e) => {
+      if (trusted(e)) cancel();
+    });
+    show();
+    app.on('activate', () => {
+      if (!win) show();
+    });
+  });
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });

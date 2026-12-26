@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { preview } from 'vite';
+import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const fixture = await mkdtemp(path.join(tmpdir(), 'ygg-browser-'));
+const previewServer = await preview({ preview: { host: '127.0.0.1', port: 0, strictPort: false } });
+let browser;
+try {
+  const endpoint = previewServer.resolvedUrls.local[0];
+  browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium',
+    chromiumSandbox: true,
+  });
+  const page = await browser.newPage({ viewport: { width: 1366, height: 800 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('request', (request) => {
+    const { protocol, origin } = new URL(request.url());
+    if (!['blob:', 'data:'].includes(protocol) && origin !== new URL(endpoint).origin)
+      errors.push('Unexpected external request');
+  });
+  page.setDefaultTimeout(10000);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const clickTab = (name) => page.locator('.tabs').getByText(name).click();
+  await page.goto(endpoint);
+  await page.locator('.ym-card[aria-label="src/App.tsx"]').waitFor();
+  await button('3D').click();
+  await page.locator('.ym-orb').first().waitFor();
+  const [exported] = await Promise.all([page.waitForEvent('download'), button('Export map as SVG').click()]);
+  assert.match(exported.suggestedFilename(), /\.svg$/);
+  assert.equal(await exported.failure(), null);
+  await button('2D').click();
+  await page.locator('select[aria-label="Map scope"]').selectOption('2');
+  await page.locator('.ym-card[aria-label="src/utils.ts"]').waitFor();
+  await page.keyboard.press('Control+k');
+  await page.getByText('Symbols', { exact: true }).first().click();
+  await page.locator('.search-input input').fill('Counter');
+  await page.locator('.hits .current b').getByText('Counter', { exact: true }).first().waitFor();
+  await page.keyboard.press('Enter');
+  await page.locator('.cm-activeLine').waitFor();
+  assert.match(await page.locator('.cm-activeLine').innerText(), /Counter/);
+  await page.keyboard.press('Control+f');
+  await page.locator('.cm-search').waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByTitle('Stack trace', { exact: true }).click();
+  assert.ok(await page.locator('textarea').evaluate((node) => node === document.activeElement));
+  await page.keyboard.press('Escape');
+  await clickTab('Profile');
+  const recording = {
+    nodes: [
+      { id: 1, children: [2], callFrame: { functionName: '(root)', url: '', lineNumber: -1 } },
+      { id: 2, callFrame: { functionName: 'App', url: 'file:///local/project/src/App.tsx', lineNumber: 9 } },
+    ],
+    samples: [2, 2, 2, 2],
+    timeDeltas: [500, 1200, 500, 1000],
+  };
+  await page.locator('input[aria-label="Select CPU profile"]').setInputFiles({
+    name: 'sample.cpuprofile',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(recording)),
+  });
+  await button('Open source').click();
+  await page.locator('.cm-activeLine').waitFor();
+  assert.match(await page.locator('.cm-activeLine').innerText(), /App/);
+  await clickTab('Profile');
+  await page.getByText('Hotspots', { exact: true }).waitFor();
+  await page.setViewportSize({ width: 415, height: 780 });
+  await clickTab('Map');
+  await page.locator('.ym-card').first().waitFor();
+  assert.equal(await page.locator('aside:visible').count(), 0);
+  await page.setViewportSize({ width: 1260, height: 780 });
+  await page.locator('.explorer').waitFor();
+  await mkdir(path.join(fixture, 'lib'));
+  await writeFile(path.join(fixture, 'lib/orders.py'), 'def orders():\n    return 12\n');
+  await writeFile(path.join(fixture, 'main.py'), 'from lib.orders import orders\norders()\n');
+  await writeFile(path.join(fixture, 'app.ts'), 'export function test(){}\n');
+  await writeFile(path.join(fixture, '.env'), 'SECRET=should_be_excluded\n');
+  await writeFile(path.join(fixture, '.gitignore'), 'private.txt\n');
+  await writeFile(path.join(fixture, 'private.txt'), 'should_be_excluded\n');
+  await page.locator('.workspace').click();
+  const [input] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.locator('.choice').first().click(),
+  ]);
+  await input.setFiles(fixture);
+  await page.locator('.ym-card[aria-label="lib/orders.py"]').click();
+  await clickTab('Impact');
+  await page.locator('.insights .file-link').getByText('main.py', { exact: true }).waitFor();
+  const results = await page.evaluate(() =>
+    window.yggdrasil.query({ type: 'search', mode: 'text', query: 'should_be_excluded' }),
+  );
+  assert.deepEqual(results, []);
+  assert.deepEqual(errors, []);
+  console.log(
+    'Browser check passed for demo, 3D, export, CPU profile, keyboard, responsive navigation, folder, exclusions and Python impact.',
+  );
+} finally {
+  await browser?.close();
+  await previewServer.close();
+  await rm(fixture, { recursive: true, force: true });
+}

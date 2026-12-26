@@ -71,6 +71,7 @@ describe('Call Graph', () => {
   describe('findCallChains', () => {
     it('should find call chains between functions', () => {
       const graph: CallGraph = {
+        edges: [],
         nodes: [
           { id: '1', name: 'entry', calls: ['process', 'cleanup'] },
           { id: '2', name: 'process', calls: ['validate', 'transform'] },
@@ -91,6 +92,7 @@ describe('Call Graph', () => {
   describe('detectRecursiveCalls', () => {
     it('should detect direct recursion', () => {
       const graph: CallGraph = {
+        edges: [],
         nodes: [
           { id: '1', name: 'factorial', calls: ['factorial'] },
           { id: '2', name: 'other', calls: [] }
@@ -106,6 +108,7 @@ describe('Call Graph', () => {
 
     it('should detect indirect recursion (mutual recursion)', () => {
       const graph: CallGraph = {
+        edges: [],
         nodes: [
           { id: '1', name: 'isEven', calls: ['isOdd'] },
           { id: '2', name: 'isOdd', calls: ['isEven'] }
@@ -122,6 +125,7 @@ describe('Call Graph', () => {
   describe('findOrphanedFunctions', () => {
     it('should find functions that are never called', () => {
       const graph: CallGraph = {
+        edges: [],
         nodes: [
           { id: '1', name: 'main', calls: ['helper'] },
           { id: '2', name: 'helper', calls: [] },

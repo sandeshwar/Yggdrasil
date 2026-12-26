@@ -1,35 +1,70 @@
-# Yggdrasil MVP (Phase 1)
+# Yggdrasil
 
-Desktop Electron app for JS/TS codebase visualization.
+Yggdrasil is a local code explorer for investigating unfamiliar repositories and reviewing the effects of a change. Start at a directory, follow an import to a definition, find the tests that depend on a file, or work backwards from a stack frame or CPU hotspot.
 
-## MVP scope delivered
+The desktop app keeps a persistent SQLite index. The browser keeps a smaller workspace in memory. Both expose the same file maps, impact analysis and source navigation. The CLI provides JSON for scripts and coding agents.
 
-- Electron + React + TypeScript scaffolding
-- Basic AST parsing for JS/TS imports
-- Dependency graph construction
-- 2D dependency visualization via React Flow
-- File tree sidebar
-- Node inspector panel
-- Local folder import
-- Demo project loading
-- Recent projects list (persisted locally)
-- Basic filename search
+## Start here
 
-## Run (development)
+Use Node 24.12 or newer with SQLite FTS5, npm, Git and a desktop supported by Electron 45. Node 24 is the tested release line.
 
-```bash
-npm install
+```sh
+npm ci
+npm run electron:install
 npm run dev
 ```
 
-`npm run dev` starts:
-- Vite renderer server
-- TypeScript watchers for Electron main + preload
-- Electron app launch once compiled artifacts and renderer are ready
+The development launcher compiles the desktop code and starts Vite on `127.0.0.1:5173` before launching Electron. Renderer changes update in place. Restart the app after changing the desktop process or preload bridge. If an HTTPS proxy is required, use Electron's `ELECTRON_GET_USE_PROXY=1` with the system proxy and CA settings when installing the runtime and packaging.
 
-## Build
+For [browser mode](docs/browser.md), use `npm run dev:renderer` after `npm ci`. Choose a folder in a recent browser with directory input support. No server receives the selected files. The browser workspace has a 10,000-file, 32 MiB limit. Git and persistent indexing require desktop.
 
-```bash
-npm run build
-npm run start
+## Try a real investigation
+
+1. The app opens a bundled React example. Start with `src/App.tsx` and switch the map between **2D** and **3D**. Drag to pan or orbit, scroll to zoom, and double-click a node to explore its neighborhood.
+2. Choose **Impact → Choose destination**, search for `src/utils.ts`, then **Show path on map**. The arrows show how the app reaches that utility through an imported component.
+3. Select `utils.ts` and open **Impact** again. Trace a dependent back to the utility, or open its source. For a test-selection example, inspect `src/format.ts`.
+4. Press **Ctrl K** or **⌘ K**. Search for a file, an exact `path:line`, a symbol, or source text. Paste `at App (src/App.tsx:14:5)` into **Stack trace** to jump to that frame. Ctrl-click or ⌘-click an import line to follow its target, or a word to look up definitions.
+5. Use **Open folder** to inspect a local project. Choose **Architecture** in the scope menu to drill through folders. Click **Indexed** for language counts, detected frameworks and the manifest paths behind each match.
+6. In a Git repository, select **History → Compare** to compare a recent committed file with its indexed working copy. Click a changed line to open the current source. Refresh after editing files on disk.
+7. Import an existing V8 CPU profile or sampled Speedscope recording under **Profile**. Follow a hotspot through its call path and open the corresponding source. [Profile guide](docs/profiles.md)
+
+### Automation
+
+```sh
+npm run build:main
+npm run --silent cli -- demo-project summary
+npm run --silent cli -- demo-project trace src/App.tsx src/utils.ts
+npm run --silent cli -- demo-project impact src/utils.ts
+npm run --silent cli -- demo-project report src/format.ts
 ```
+
+Read [CLI commands and cache controls](docs/cli.md) for more options. Pass `--no-cache` for an in-memory index.
+
+## Verify and package
+
+| Command | Purpose |
+| --- | --- |
+| `npm run check` | Type-check the renderer, main process and preload, run Vitest, rebuild all targets and exercise real CLI and worker processes |
+| `npm start` | Run the built application without Vite |
+| `npm run test:desktop` | Build and run Playwright against Electron with an isolated user profile and the checkout as a Git fixture |
+| `npm run test:browser` | Build and test in Chromium. Set `CHROMIUM_PATH` if the executable is outside `/usr/bin/chromium` |
+| `npm run package` | Build an unsigned application directory for the current platform under `release/` |
+| `npm run benchmark` | Measure the local index on generated TypeScript files |
+| `npm run benchmark:polyglot` | Exercise five languages, high fan-out, and an 800-file change |
+| `npm run test:scale` | Build and exercise 100,000 generated modules through the Electron UI |
+
+Run build-dependent checks sequentially. The build cleans `dist` and `dist-electron`. Electron checks require a real or virtual display and a functioning Chromium sandbox. Tests never need a developer's active Electron profile.
+
+## Architecture and evidence
+
+- [Core, extension boundaries and operational limits](docs/architecture.md)
+- [Language coverage and adding an analyzer](docs/languages.md)
+- [Framework discovery](docs/frameworks.md) and [report extensions](docs/reports.md)
+- [Map controls, grouping and exports](docs/maps.md)
+- [Index behavior, measured performance and reproduction steps](docs/index.md)
+
+## Scope of this release
+
+Use this build for local evaluation. It reads UTF-8 source files up to 1 MiB, skips common generated directories and symbolic links, and supports nested ignore rules. Language support varies. Most non-JavaScript analyzers use syntax heuristics. Validate inferred dependencies against source and test results. Stack and CPU diagnostics operate on recordings. There is no live process debugger.
+
+Indexes and exported reports can contain sensitive data. Use a trusted machine and protect the application profile like the repository. An organizational rollout still needs representative repository tests, platform-specific release qualification, signing, update controls and security review. The product has no hosted team service or remote repository synchronization.

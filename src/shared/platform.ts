@@ -1,0 +1,110 @@
+// Only plain structured-cloneable values cross the renderer boundary.
+// Paths in the protocol are relative to the active workspace, with POSIX separators.
+export interface Progress {
+  phase: string;
+  done: number;
+  total: number;
+}
+export interface Summary {
+  frameworks?: Framework[];
+  files: number;
+  symbols: number;
+  edges: number;
+  skipped: number;
+  languages: { name: string; count: number }[];
+  updated: number;
+  reused?: number;
+  warnings?: string[];
+}
+export interface Entry {
+  path: string;
+  directory: boolean;
+  language: string;
+}
+export interface Hit {
+  path: string;
+  line: number;
+  label: string;
+  kind: string;
+}
+export interface Detail {
+  path: string;
+  language: string;
+  lines: number;
+  bytes: number;
+  symbols: { name: string; kind: string; line: number }[];
+  imports: { specifier: string; line: number; target?: string }[];
+  dependents: { path: string; line: number }[];
+  truncated?: boolean;
+}
+export interface Graph {
+  nodes: { path: string; language: string; count?: number }[];
+  edges: { from: string; to: string; weight?: number }[];
+  truncated: boolean;
+}
+export type SearchMode = 'files' | 'symbols' | 'text';
+export interface Project {
+  id: string;
+  name: string;
+  location: string;
+}
+export interface Workspace extends Project {
+  summary: Summary;
+  entry: string | null;
+}
+export interface Change {
+  hash: string;
+  author: string;
+  date: string;
+  subject: string;
+}
+export interface Impact {
+  affected: { path: string; depth: number }[];
+  cycle: string[];
+  truncated: boolean;
+}
+export type Query =
+  | { type: 'list'; dir: string; offset: number }
+  | { type: 'search'; mode: SearchMode; query: string }
+  | { type: 'detail'; path: string }
+  | { type: 'source'; path: string; start: number; count: number }
+  | { type: 'architecture'; dir: string }
+  | { type: 'graph'; path: string | null; depth: number }
+  | { type: 'compare'; path: string; revision: string }
+  | { type: 'history'; path: string }
+  | { type: 'impact'; path: string }
+  | { type: 'trace'; path: string; target: string };
+export interface Results {
+  list: Entry[];
+  search: Hit[];
+  detail: Detail;
+  source: string[];
+  architecture: Graph;
+  graph: Graph;
+  compare: Comparison;
+  history: Change[];
+  impact: Impact;
+  trace: { path: string[]; truncated: boolean; graph: Graph };
+}
+export interface Platform {
+  recent(): Promise<Project[]>;
+  open(id: string): Promise<Workspace | null>;
+  refresh(): Promise<Workspace>;
+  cancel(): void;
+  onProgress(fn: (progress: Progress) => void): () => void;
+  query<Q extends Query>(request: Q): Promise<Results[Q['type']]>;
+}
+export const PAGE_SIZE = 100;
+export const GRAPH_LIMIT = 80;
+export const RESULT_LIMIT = 80;
+export interface Framework {
+  name: string;
+  evidence: string[];
+  detail: string;
+}
+export interface Comparison {
+  rows: { type: 'gap' | 'add' | 'remove' | 'context'; text: string; before?: number; after?: number }[];
+  additions: number;
+  deletions: number;
+  truncated: boolean;
+}

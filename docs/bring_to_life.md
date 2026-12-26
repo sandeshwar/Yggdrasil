@@ -1,3 +1,5 @@
+> Historical prototype plan. For current behavior, see the [workbench guide](../README.md) and [implementation architecture](architecture.md).
+
 # bring_to_life.md
 
 > **Project Working Name**: Yggdrasil (World Tree) - Codebase Visualization Platform

@@ -1,0 +1,193 @@
+import { buildGraph } from '../../shared/graph.js';
+import fs from 'node:fs';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import type { Detail, Entry, Graph, Hit, Progress, SearchMode, Summary } from '../../shared/platform.js';
+import { readText } from './files.js';
+import { initialize } from './schema.js';
+import { architecture } from './architecture.js';
+import { scan } from './scan.js';
+import { search } from './search.js';
+
+function bounded(n: number, max: number) {
+  return Number.isSafeInteger(n) ? Math.max(0, Math.min(n, max)) : 0;
+}
+
+/** One instance per workspace worker. No synchronous IO on the UI thread. */
+export class WorkspaceIndex {
+  private readonly root: string;
+  private readonly db: DatabaseSync;
+  private readonly incoming: StatementSync;
+  private readonly outgoing: StatementSync;
+  private readonly info: StatementSync;
+
+  constructor(root: string, dbPath: string) {
+    this.root = fs.realpathSync.native(root);
+    if (!fs.statSync(this.root).isDirectory()) throw new Error('Select a workspace directory.');
+    this.db = new DatabaseSync(dbPath);
+    try {
+      initialize(this.db, this.root);
+      this.info = this.db.prepare('SELECT path, language, lines, bytes, stamp FROM files WHERE path=?');
+      this.incoming = this.db.prepare(
+        'SELECT DISTINCT src AS path FROM dependencies WHERE target=? ORDER BY src LIMIT ?',
+      );
+      this.outgoing = this.db.prepare(
+        'SELECT DISTINCT target AS path FROM dependencies WHERE src=? AND target IS NOT NULL ORDER BY target LIMIT ?',
+      );
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+  }
+
+  close() {
+    this.db.close();
+  }
+
+  refresh(progress: (p: Progress) => void = () => {}, cancelled: () => boolean = () => false): Summary {
+    return scan(this.db, this.root, progress, cancelled);
+  }
+
+  summary(): Summary {
+    const data = this.db.prepare('SELECT summary FROM metadata').get()?.summary;
+    if (typeof data === 'string') return JSON.parse(data);
+    return { files: 0, symbols: 0, edges: 0, skipped: 0, languages: [], updated: 0 };
+  }
+
+  list(dir: string, offset: number, limit: number): Entry[] {
+    const start = bounded(offset, Number.MAX_SAFE_INTEGER);
+    const count = bounded(limit, 500);
+    const folders = this.db
+      .prepare('SELECT path FROM folders WHERE parent=? ORDER BY path LIMIT ? OFFSET ?')
+      .all(dir, count, start);
+    const result: Entry[] = folders.map((row) => ({ path: String(row.path), language: '', directory: true }));
+    if (folders.length === count) return result;
+    const skipped =
+      start && !folders.length
+        ? start - Number(this.db.prepare('SELECT count(*) AS n FROM folders WHERE parent=?').get(dir)?.n)
+        : 0;
+    for (const row of this.db
+      .prepare('SELECT path,language FROM files WHERE parent=? ORDER BY path LIMIT ? OFFSET ?')
+      .iterate(dir, count - result.length, skipped)) {
+      result.push({ path: String(row.path), directory: false, language: String(row.language) });
+    }
+    return result;
+  }
+
+  search(mode: SearchMode, query: string, limit: number): Hit[] {
+    return search(this.db, this.root, mode, query, bounded(limit, 500));
+  }
+
+  private file(path: string) {
+    const file = this.info.get(path);
+    if (!file) throw new Error('File is not in the active workspace index.');
+    return file;
+  }
+
+  /** Validated full text for worker-local analyses such as change comparison. */
+  readSource(path: string): string {
+    const file = this.file(path);
+    try {
+      return readText(this.root, path, String(file.stamp));
+    } catch {
+      throw new Error('File has changed or is no longer readable. Refresh the workspace.');
+    }
+  }
+
+  source(path: string, start: number, count: number): string[] {
+    const source = this.readSource(path);
+    const offset = Math.max(0, bounded(start, Number.MAX_SAFE_INTEGER) - 1);
+    const limit = bounded(count, 1000);
+    if (offset > source.length || !limit) return [];
+    return source.split(/\r\n|[\r\n]/, offset + limit).slice(offset);
+  }
+
+  detail(path: string): Detail {
+    const { language, lines, bytes } = this.file(path);
+    const max = 500;
+    const symbols = this.db
+      .prepare('SELECT name,kind,line FROM symbols WHERE path=? ORDER BY line LIMIT ?')
+      .all(path, max + 1);
+    const imports = this.db
+      .prepare('SELECT specifier,line,target FROM dependencies WHERE src=? ORDER BY line LIMIT ?')
+      .all(path, max + 1);
+    const dependents = this.db
+      .prepare(
+        'SELECT src,min(line) AS line FROM dependencies WHERE target=? GROUP BY src ORDER BY src LIMIT ?',
+      )
+      .all(path, max + 1);
+    return {
+      path,
+      language: String(language),
+      lines: Number(lines),
+      bytes: Number(bytes),
+      symbols: symbols
+        .slice(0, max)
+        .map((row) => ({ name: String(row.name), kind: String(row.kind), line: Number(row.line) })),
+      imports: imports.slice(0, max).map((row) => ({
+        specifier: String(row.specifier),
+        line: Number(row.line),
+        ...(row.target === null ? {} : { target: String(row.target) }),
+      })),
+      dependents: dependents.slice(0, max).map((row) => ({ path: String(row.src), line: Number(row.line) })),
+      truncated: [symbols, imports, dependents].some((rows) => rows.length > max),
+    };
+  }
+
+  neighbors(path: string, direction: 'in' | 'out', limit: number): string[] {
+    return (direction === 'in' ? this.incoming : this.outgoing)
+      .all(path, bounded(limit, 10001))
+      .map((row) => String(row.path));
+  }
+
+  architecture(dir: string, limit: number): Graph {
+    return architecture(this.db, dir, limit);
+  }
+
+  graph(path: string | null, depth: number, limit: number): Graph {
+    return buildGraph(this, path, depth, limit);
+  }
+
+  language(path: string): string {
+    return String(this.file(path).language);
+  }
+
+  edgesAmong(paths: string[], limit: number): Graph['edges'] {
+    const selected = JSON.stringify(paths);
+    return this.db
+      .prepare(
+        `
+      SELECT DISTINCT src, target FROM dependencies
+      WHERE src IN (SELECT value FROM json_each(?))
+        AND target IN (SELECT value FROM json_each(?))
+      ORDER BY src,target LIMIT ?
+    `,
+      )
+      .all(selected, selected, bounded(limit, 2001))
+      .map((row) => ({
+        from: String(row.src),
+        to: String(row.target),
+      }));
+  }
+
+  firstPaths(limit: number): string[] {
+    return this.db
+      .prepare('SELECT path FROM files ORDER BY path LIMIT ?')
+      .all(bounded(limit, 500))
+      .map((row) => String(row.path));
+  }
+
+  hubs(limit: number): string[] {
+    return this.db
+      .prepare(
+        `
+      SELECT file FROM (
+        SELECT src AS file FROM dependencies WHERE target IS NOT NULL
+        UNION ALL
+        SELECT target AS file FROM dependencies WHERE target IS NOT NULL
+      ) GROUP BY file ORDER BY count(*) DESC, file LIMIT ?
+    `,
+      )
+      .all(bounded(limit, 500))
+      .map((row) => String(row.file));
+  }
+}

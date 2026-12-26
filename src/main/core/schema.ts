@@ -1,0 +1,75 @@
+import { DatabaseSync } from 'node:sqlite';
+import { LANGUAGE_VERSION } from '../languages/index.js';
+
+// Any change to the extraction rules or database layout needs a new generation.
+// Reject unrelated databases instead of overwriting them on schema changes.
+const VERSION = 2;
+
+export function initialize(db: DatabaseSync, root: string): void {
+  db.exec('PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA cache_size=-32768;');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const existing = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' LIMIT 1").get();
+    if (existing) {
+      const ours = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='metadata'").get();
+      if (!ours || db.prepare('SELECT root FROM metadata').get()?.root !== root) {
+        throw new Error('This index belongs to another workspace.');
+      }
+    }
+    if (!existing || db.prepare('PRAGMA user_version').get()?.user_version !== VERSION) {
+      db.exec(`
+        DROP TABLE IF EXISTS file_index;
+        DROP TABLE IF EXISTS symbol_index;
+        DROP TABLE IF EXISTS files;
+        DROP TABLE IF EXISTS symbols;
+        DROP TABLE IF EXISTS dependencies;
+        DROP TABLE IF EXISTS folders;
+        DROP TABLE IF EXISTS metadata;
+        CREATE TABLE metadata (root TEXT, version TEXT, summary TEXT);
+        CREATE TABLE files (
+          id INTEGER PRIMARY KEY,
+          path TEXT NOT NULL UNIQUE,
+          parent TEXT NOT NULL,
+          stamp TEXT NOT NULL,
+          language TEXT NOT NULL,
+          lines INTEGER NOT NULL,
+          bytes INTEGER NOT NULL,
+          complete INTEGER NOT NULL
+        );
+        CREATE INDEX by_folder ON files(parent, path);
+        CREATE TABLE folders(path TEXT PRIMARY KEY, parent TEXT NOT NULL) WITHOUT ROWID;
+        CREATE INDEX children ON folders(parent, path);
+        CREATE TABLE symbols (
+          id INTEGER PRIMARY KEY,
+          path TEXT NOT NULL,
+          name TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          line INTEGER NOT NULL
+        );
+        CREATE INDEX symbols_by_file ON symbols(path,line);
+        CREATE TABLE dependencies (
+          src TEXT NOT NULL,
+          specifier TEXT NOT NULL,
+          line INTEGER NOT NULL,
+          target TEXT
+        );
+        CREATE INDEX outgoing ON dependencies(src,target);
+        CREATE INDEX incoming ON dependencies(target,src) WHERE target IS NOT NULL;
+
+        -- FTS rowids refer to files and symbols. The original source text stays on disk.
+        CREATE VIRTUAL TABLE file_index USING fts5(
+          path, body, tokenize='trigram', content='', contentless_delete=1
+        );
+        CREATE VIRTUAL TABLE symbol_index USING fts5(
+          name, tokenize='trigram', content='', contentless_delete=1
+        );
+        PRAGMA user_version=${VERSION};
+      `);
+      db.prepare('INSERT INTO metadata(root,version) VALUES(?,?)').run(root, LANGUAGE_VERSION);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}

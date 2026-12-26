@@ -1,0 +1,72 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type { Hit, SearchMode } from '../../shared/platform.js';
+import { readText } from './files.js';
+
+function phrase(value: string) {
+  return '"' + value.replaceAll('"', '""') + '"';
+}
+
+/** Literal case-insensitive substring search. Never forward user query syntax to FTS. */
+export function search(
+  db: DatabaseSync,
+  root: string,
+  mode: SearchMode,
+  query: string,
+  limit: number,
+): Hit[] {
+  if (query.length > 256 || /[\r\n\0]/.test(query)) throw new Error('Search one line up to 256 characters.');
+  const trigram = [...query].length >= 3;
+  if (!limit) return [];
+  if (mode === 'text') {
+    if (!trigram) return [];
+    const hits: Hit[] = [];
+    const matches = db.prepare(`
+      SELECT f.path, f.stamp FROM file_index AS hits
+      JOIN files AS f ON f.id=hits.rowid
+      WHERE hits.body MATCH ? ORDER BY hits.rowid
+    `);
+    // Contentless FTS retains tokens. Verify lines against the same file version
+    // and avoid loading every candidate or storing a second raw repository copy.
+    const needle = query.toLowerCase();
+    for (const row of matches.iterate(phrase(query))) {
+      const file = String(row.path);
+      let source: string;
+      try {
+        source = readText(root, file, String(row.stamp));
+      } catch {
+        continue;
+      }
+      let line = 0;
+      for (const match of source.matchAll(/[^\r\n]*(?:\r\n|[\n\r]|$)/g)) {
+        line++;
+        const text = match[0];
+        const offset = text.toLowerCase().indexOf(needle);
+        if (offset === -1) continue;
+        const left = Math.max(offset - 80, 0);
+        const label = text.slice(left, offset + query.length + 100).trim();
+        hits.push({ path: file, line, label, kind: 'text' });
+        if (hits.length === limit) return hits;
+      }
+    }
+    return hits;
+  }
+  const files = mode === 'files';
+  const field = files ? 'path' : 'name';
+  const table = files ? 'files' : 'symbols';
+  const fts = files ? 'file_index' : 'symbol_index';
+  const projection = files
+    ? 'path, 1 AS line, path AS label, language AS kind'
+    : 'path, line, name AS label, kind';
+  const sql = query
+    ? `SELECT ${projection} FROM ${table}
+      WHERE ${trigram ? `id IN (SELECT rowid FROM ${fts} WHERE ${field} MATCH ?)` : `instr(lower(${field}),lower(?)) > 0`}
+      ORDER BY ${field} = ? COLLATE NOCASE DESC, length(${field}), ${field}, path, line LIMIT ?`
+    : `SELECT ${projection} FROM ${table} LIMIT ?`;
+  const rows = db.prepare(sql).all(...(query ? [trigram ? phrase(query) : query, query, limit] : [limit]));
+  return rows.map((row) => ({
+    path: String(row.path),
+    line: Number(row.line),
+    label: String(row.label),
+    kind: String(row.kind),
+  }));
+}

@@ -1,0 +1,58 @@
+import type { Query } from '../shared/platform.js';
+
+function validPath(path: unknown): path is string {
+  return (
+    typeof path === 'string' &&
+    path.length <= 4096 &&
+    !/[\x00-\x1f\\:]/.test(path) &&
+    path.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
+  );
+}
+function integer(value: number, min: number, max: number) {
+  return Number.isSafeInteger(value) && value >= min && value <= max;
+}
+export function validate(value: unknown): asserts value is Query {
+  if (value && typeof value === 'object') {
+    const q = value as Query;
+    switch (q.type) {
+      case 'architecture':
+        if (q.dir === '' || validPath(q.dir)) return;
+        break;
+      case 'list':
+        if ((q.dir === '' || validPath(q.dir)) && integer(q.offset, 0, 100000000)) return;
+        break;
+      case 'compare':
+        if (
+          validPath(q.path) &&
+          typeof q.revision === 'string' &&
+          /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(q.revision)
+        )
+          return;
+        break;
+      case 'detail':
+      case 'history':
+      case 'impact':
+        if (validPath(q.path)) return;
+        break;
+      case 'source':
+        if (validPath(q.path) && integer(q.start, 1, 2000000) && integer(q.count, 1, 500)) return;
+        break;
+      case 'search':
+        if (
+          ['files', 'symbols', 'text'].includes(q.mode) &&
+          typeof q.query === 'string' &&
+          q.query.length <= 256 &&
+          !q.query.includes('\0')
+        )
+          return;
+        break;
+      case 'trace':
+        if (validPath(q.path) && validPath(q.target)) return;
+        break;
+      case 'graph':
+        if ((q.path === null || validPath(q.path)) && integer(q.depth, 1, 4)) return;
+        break;
+    }
+  }
+  throw new Error('Invalid workspace request.');
+}

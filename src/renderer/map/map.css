@@ -1,0 +1,350 @@
+.ym-map {
+  container-type: inline-size;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  isolation: isolate;
+  background: #0c1017;
+  color: #e5ebf5;
+  user-select: none;
+}
+.ym-map button {
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  margin: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.ym-map :focus-visible {
+  outline: 2px solid #5ee3b0;
+  outline-offset: 2px;
+}
+.ym-map .ym-scene:focus-visible {
+  outline-offset: -2px;
+}
+.ym-scene {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  cursor: grab;
+  z-index: 0;
+  touch-action: none;
+  background-image: radial-gradient(circle, #25303e 1px, transparent 1.15px);
+}
+.ym-scene canvas {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ym-map .ym-orb,
+.ym-map .ym-card {
+  left: 0;
+  top: 0;
+  position: absolute;
+}
+.ym-map .ym-card {
+  justify-content: flex-start;
+  width: 174px;
+  height: 56px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid #344153;
+  border-radius: 9px;
+  padding: 0 12px;
+  background: linear-gradient(130deg, #1b2431, #161e2a);
+  box-shadow:
+    0 3px 6px #0002,
+    inset 0 1px #ffffff04;
+  transition:
+    border-color 130ms,
+    opacity 130ms,
+    box-shadow 130ms;
+}
+.ym-map .ym-muted {
+  opacity: 0.62;
+}
+.ym-map .ym-card:hover,
+.ym-map .ym-card:focus-visible {
+  border-color: #93a4ba;
+  background: #212c3b;
+  box-shadow: 0 5px 15px #0003;
+  opacity: 1;
+}
+.ym-map .ym-card[aria-pressed='true'] {
+  border-color: #5ee3b0;
+  background: linear-gradient(120deg, #15352f, #15292b);
+  box-shadow:
+    0 0 0 3px #5ee3b017,
+    0 0 36px #5ee3b017;
+}
+.ym-icon {
+  flex: none;
+  width: 27px;
+  height: 27px;
+  display: grid;
+  place-items: center;
+  font:
+    750 12px/1 ui-monospace,
+    monospace;
+  letter-spacing: -0.55px;
+  border-radius: 5px;
+}
+.ym-path {
+  min-width: 0;
+  text-align: left;
+}
+.ym-path strong,
+.ym-path small,
+.ym-tag {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ym-path strong {
+  font-size: 13px;
+  line-height: 19px;
+  font-weight: 600;
+}
+.ym-path small {
+  color: #98a7bb;
+  font-size: 11px;
+  line-height: 16px;
+  direction: rtl;
+  unicode-bidi: plaintext;
+}
+.ym-map .ym-orb {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 33% 24%,
+    #fffffff5,
+    var(--tint) 20%,
+    color-mix(in srgb, var(--tint) 80%, #0a121b) 46%,
+    #151f2c 93%
+  );
+  box-shadow:
+    0 0 24px color-mix(in srgb, var(--tint) 29%, transparent),
+    inset 0 0 3px var(--tint);
+}
+.ym-map .ym-orb:hover,
+.ym-map .ym-orb:focus-visible {
+  outline: 1px solid #fff;
+  outline-offset: 4px;
+  opacity: 1;
+}
+.ym-map .ym-orb[aria-pressed='true'] {
+  outline: 2px solid #5ee3b0;
+  outline-offset: 5px;
+  box-shadow:
+    0 0 32px #5ee3b063,
+    inset 0 0 4px var(--tint);
+}
+.ym-tag {
+  line-height: 14px;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 130px;
+  background: #0c1017ed;
+  font-size: 12px;
+  padding: 3px 5px;
+  border-radius: 5px;
+}
+.ym-orb[aria-pressed='true'] .ym-tag {
+  color: #5ee3b0;
+  font-weight: 600;
+  background: #112825;
+}
+.ym-scene.ym-moving,
+.ym-map .ym-moving button {
+  cursor: grabbing;
+}
+.ym-panel {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 3px;
+  color: #a8b6ca;
+  background: #141a24;
+  border: 1px solid #2b3645;
+  border-radius: 9px;
+  box-shadow: 0 2px 8px #0003;
+}
+.ym-panel button {
+  height: 27px;
+  min-width: 27px;
+  padding: 0 6px;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ym-panel svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.75;
+}
+.ym-panel button:hover:not(:disabled) {
+  color: #e5ebf5;
+  background: #26313e;
+}
+.ym-panel button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ym-panel button[aria-pressed='true'] {
+  color: #5ee3b0;
+  background: #1b3634;
+}
+.ym-panel i {
+  height: 14px;
+  width: 1px;
+  margin: 0 3px;
+  background: #303948;
+}
+.ym-modes {
+  top: 16px;
+  left: 16px;
+}
+.ym-modes button {
+  width: 52px;
+}
+.ym-layout {
+  top: 16px;
+  left: 138px;
+}
+.ym-layout button {
+  width: 76px;
+}
+.ym-controls {
+  right: 16px;
+  bottom: 16px;
+}
+.ym-controls button:nth-child(2) {
+  width: 44px;
+}
+.ym-legend,
+.ym-tip,
+.ym-empty {
+  position: absolute;
+  display: flex;
+  gap: 15px;
+  align-items: center;
+  pointer-events: none;
+  color: #92a0b5;
+  background: #0c1017cc;
+  font-size: 11px;
+  line-height: 16px;
+}
+.ym-legend {
+  top: 25px;
+  right: 19px;
+}
+.ym-legend span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ym-legend span::before {
+  content: '';
+  background: currentColor;
+  width: 18px;
+  height: 7px;
+  clip-path: polygon(0 40%, 68% 40%, 68% 0, 100% 50%, 68% 100%, 68% 60%, 0 60%);
+}
+.ym-tip {
+  gap: 6px;
+  bottom: 25px;
+  left: 19px;
+}
+.ym-tip svg {
+  width: 14px;
+  height: 14px;
+}
+.ym-empty {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 13px;
+  gap: 8px;
+}
+@container (max-width: 510px) {
+  .ym-legend,
+  .ym-tip {
+    display: none;
+  }
+}
+.ym-folder {
+  color: #ffc769;
+  background: #ffc76917;
+}
+.ym-hover {
+  position: absolute;
+  max-width: 220px;
+  width: max-content;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  z-index: 202;
+  padding: 6px 9px;
+  font-size: 12px;
+  color: #e5ebf5;
+  background: #182434;
+  border: 1px solid #39495e;
+  box-shadow: 0 3px 8px #0004;
+  border-radius: 5px;
+  pointer-events: none;
+}
+@container (max-width: 300px) {
+  .ym-controls {
+    right: 4px;
+    bottom: 4px;
+    transform: scale(0.85);
+    transform-origin: bottom right;
+  }
+  .ym-layout {
+    left: 124px;
+    top: 4px;
+  }
+  .ym-modes {
+    left: 4px;
+    top: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ym-map button {
+    transition: none;
+  }
+}
+.ym-compact .ym-card {
+  padding: 0 8px;
+  gap: 7px;
+}
+.ym-compact .ym-path strong {
+  font-size: 16px;
+  line-height: 20px;
+}
+.ym-compact .ym-path small {
+  display: none;
+}
+.ym-compact .ym-icon {
+  font-size: 14px;
+}

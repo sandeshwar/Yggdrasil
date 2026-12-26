@@ -1,0 +1,41 @@
+name: Workspace checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - name: Verify browser navigation
+        if: runner.os == 'macOS'
+        env:
+          CHROMIUM_PATH: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+        run: node scripts/browser-smoke.mjs
+      - name: Install pinned Electron runtime
+        if: runner.os == 'macOS'
+        run: npm run electron:install
+      - name: Verify Electron navigation
+        if: runner.os == 'macOS'
+        run: node scripts/desktop-smoke.mjs
+      - name: Package for host OS
+        run: node scripts/package.mjs

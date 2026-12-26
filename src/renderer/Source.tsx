@@ -1,0 +1,215 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  EditorView,
+  keymap,
+  lineNumbers,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  drawSelection,
+} from '@codemirror/view';
+import { LanguageDescription, bracketMatching } from '@codemirror/language';
+import { languages } from '@codemirror/language-data';
+import { Compartment, EditorState } from '@codemirror/state';
+import { oneDark } from '@codemirror/theme-one-dark';
+import { searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
+import { ChevronLeft, ChevronRight, Search, WholeWord, WrapText } from 'lucide-react';
+import type { Detail } from '../shared/platform';
+import { number, Pending, useQuery, type Go } from './ui';
+
+const block = 500;
+function Code({
+  lines,
+  start,
+  focus,
+  detail,
+  lookup,
+  go,
+}: {
+  lines: string[];
+  start: number;
+  focus: number;
+  detail: Detail;
+  lookup: (word: string) => void;
+  go: Go;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const editor = useRef<EditorView>();
+  const [wrap, toggle] = useState(false);
+  const [word, pick] = useState('');
+  const wrapConfig = useRef(new Compartment()).current;
+  const actions = useRef({ lookup, go });
+  actions.current = { lookup, go };
+  useEffect(() => {
+    const language = new Compartment();
+    const state = EditorState.create({
+      doc: lines.join('\n'),
+      extensions: [
+        EditorState.readOnly.of(true),
+        EditorView.editable.of(false),
+        EditorView.contentAttributes.of({ 'aria-label': 'Source code', tabindex: '0' }),
+        oneDark,
+        lineNumbers({ formatNumber: (n) => String(n + start - 1) }),
+        language.of([]),
+        wrapConfig.of(wrap ? EditorView.lineWrapping : []),
+        keymap.of(searchKeymap),
+        highlightActiveLine(),
+        highlightActiveLineGutter(),
+        bracketMatching(),
+        drawSelection(),
+        highlightSelectionMatches(),
+        EditorView.updateListener.of((update) => {
+          if (!update.selectionSet) return;
+          const selected = update.state.selection.main;
+          const text = update.state.sliceDoc(selected.from, selected.to).trim();
+          pick(text.length < 128 && !text.includes('\n') ? text : '');
+        }),
+        EditorView.domEventHandlers({
+          mousedown(event, view) {
+            if (!event.ctrlKey && !event.metaKey) return;
+            const pos = view.posAtCoords(event);
+            if (pos === null) return;
+            const line = view.state.doc.lineAt(pos).number + start - 1;
+            const target = detail.imports.find((i) => i.line === line && i.target)?.target;
+            if (target) {
+              actions.current.go(target, 'Source');
+              return true;
+            }
+            const range = view.state.wordAt(pos);
+            if (range) {
+              actions.current.lookup(view.state.sliceDoc(range.from, range.to));
+              return true;
+            }
+          },
+        }),
+      ],
+    });
+    const view = new EditorView({ parent: host.current!, state });
+    editor.current = view;
+    const desc = LanguageDescription.matchFilename(languages, detail.path);
+    desc
+      ?.load()
+      .then((support) => {
+        if (editor.current === view) view.dispatch({ effects: language.reconfigure(support) });
+      })
+      .catch(() => {
+        /* Plain text remains usable. */
+      });
+    function find(e: KeyboardEvent) {
+      if (
+        !e.defaultPrevented &&
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === 'f' &&
+        !document.querySelector('dialog[open]')
+      ) {
+        e.preventDefault();
+        openSearchPanel(view);
+      }
+    }
+    window.addEventListener('keydown', find);
+    return () => {
+      window.removeEventListener('keydown', find);
+      editor.current = undefined;
+      view.destroy();
+    };
+  }, [lines, detail, start]);
+  useEffect(() => {
+    editor.current?.dispatch({ effects: wrapConfig.reconfigure(wrap ? EditorView.lineWrapping : []) });
+  }, [wrap]);
+  useEffect(() => {
+    const view = editor.current;
+    if (!view) return;
+    const anchor = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, focus - start + 1))).from;
+    view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) });
+  }, [focus, lines]);
+  return (
+    <>
+      <div className="source-actions">
+        {word ? (
+          <button className="small" onClick={() => lookup(word)}>
+            <WholeWord size={14} />
+            Find definition
+          </button>
+        ) : (
+          <span>Ctrl / ⌘ + click an import or symbol</span>
+        )}
+        <button title="Wrap lines" aria-pressed={wrap} className="icon" onClick={() => toggle(!wrap)}>
+          <WrapText size={16} />
+        </button>
+        <button
+          title="Find in page"
+          className="icon"
+          onClick={() => editor.current && openSearchPanel(editor.current)}
+        >
+          <Search size={15} />
+        </button>
+      </div>
+      <div className="source" ref={host} />
+    </>
+  );
+}
+
+export default function Source({
+  detail,
+  line,
+  go,
+  lookup,
+}: {
+  detail: Detail;
+  line: number;
+  go: Go;
+  lookup: (word: string) => void;
+}) {
+  const max = Math.max(detail.lines, 1);
+  const focus = Math.max(1, Math.min(max, line));
+  const start = Math.floor((focus - 1) / block) * block + 1;
+  const { data, error } = useQuery({ type: 'source', path: detail.path, start, count: block });
+  return (
+    <div className="source-pane">
+      {data ? (
+        <Code detail={detail} start={start} focus={focus} lines={data} lookup={lookup} go={go} />
+      ) : (
+        <Pending error={error} />
+      )}
+      <div className="pager">
+        <form
+          key={focus}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const value = Number(new FormData(e.currentTarget).get('line'));
+            if (value >= 1 && value <= max) go(detail.path, 'Source', value);
+          }}
+        >
+          Go to line{' '}
+          <input
+            name="line"
+            aria-label="Go to line"
+            type="number"
+            min="1"
+            max={max}
+            required
+            defaultValue={focus}
+          />
+        </form>
+        {line > max && <span className="warning">Line outside file</span>}
+        <button
+          title="Previous lines"
+          disabled={start === 1}
+          onClick={() => go(detail.path, 'Source', start - block)}
+          className="icon"
+        >
+          <ChevronLeft size={16} />
+        </button>
+        {number(start)}–{number(Math.min(start + block - 1, max))} of {number(max)}
+        <button
+          title="Next lines"
+          disabled={start + block > max}
+          onClick={() => go(detail.path, 'Source', start + block)}
+          className="icon"
+        >
+          <ChevronRight size={16} />
+        </button>
+      </div>
+    </div>
+  );
+}
