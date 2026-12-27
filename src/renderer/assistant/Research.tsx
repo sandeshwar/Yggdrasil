@@ -289,34 +289,6 @@ export function Research({ selection, search, go, model, locked, attachments, up
           </>
         )}
       </details>
-      {!!attachments.length && (
-        <div className="research-attached">
-          <div className="spread">
-            <b>
-              Read-only excerpts · {attachments.length}/{maxAttachments}
-            </b>
-            <button disabled={locked} onClick={() => update([])}>
-              Clear all
-            </button>
-          </div>
-          {attachments.map((a, i) => (
-            <div className="research-lead" key={i}>
-              <button className="research-jump" onClick={() => go(a.path, 'Source', a.start)}>
-                {a.path} · L{a.start}–{a.start + a.text.split('\n').length - 1}
-              </button>
-              <button
-                className="icon"
-                aria-label={'Remove excerpt ' + (i + 1)}
-                disabled={locked}
-                onClick={() => update(attachments.filter((_, j) => i !== j))}
-              >
-                <X size={14} />
-              </button>
-            </div>
-          ))}
-          <p>Included on send. Review these lines in Preview request.</p>
-        </div>
-      )}
     </div>
   );
 }

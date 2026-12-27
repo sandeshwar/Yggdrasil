@@ -180,8 +180,8 @@ try {
   await capture('vue-flow');
   await page.locator('.flow-root').getByText('Ask Auri').click();
   await page.locator('.auri-pin').getByText(ref, { exact: true }).waitFor();
-  await page.locator('.auri-metric').filter({ hasText: '9 direct · 439 total dependents' }).waitFor();
   await page.locator('.auri-checks').click();
+  await page.locator('.auri-metric').filter({ hasText: '9 direct · 439 total dependents' }).waitFor();
   await capture('vue-auri');
   await page.locator('.auri-research summary').click();
   await page.getByLabel('Feature or question').fill('Where does createRef work?');

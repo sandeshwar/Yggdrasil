@@ -1,0 +1,92 @@
+.auri-markdown {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+.auri-markdown p,
+.auri-markdown blockquote,
+.auri-markdown ol,
+.auri-markdown ul,
+.auri-markdown .auri-snippet,
+.auri-markdown .auri-table {
+  margin: 0 0 0.7em;
+  font: inherit;
+  color: inherit;
+}
+.auri-markdown h4 {
+  margin: 1em 0 0.35em;
+  font-size: 1.08em;
+  color: var(--ink);
+}
+.auri-markdown h4:first-child {
+  margin-top: 0;
+}
+.auri-markdown :is(ol, ul) {
+  padding-inline-start: 1.5em;
+}
+.auri-markdown li > p {
+  margin: 0.15em 0;
+}
+.auri-markdown blockquote {
+  border-inline-start: 3px solid var(--rule);
+  padding-inline-start: 12px;
+  color: var(--dim);
+}
+.auri-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.auri-markdown :is(th, td) {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+  text-align: start;
+}
+.auri-markdown table {
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.auri-markdown th {
+  background: var(--raised);
+}
+.auri-markdown :not(pre) > code {
+  font: 0.86em var(--mono);
+  background: var(--raised);
+  color: var(--ink);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+.auri-snippet {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.auri-snippet > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 8px 3px 12px;
+  font: 12px var(--mono);
+  background: var(--raised);
+}
+.auri-markdown .auri-snippet pre {
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  border-radius: 0;
+  white-space: pre;
+  tab-size: 2;
+  overflow-wrap: normal;
+}
+.auri-markdown pre code {
+  font: inherit;
+}
+.auri-copy {
+  flex: none;
+  color: var(--dim);
+  font:
+    550 12px 'Hanken Grotesk Variable',
+    sans-serif;
+  padding: 6px;
+  white-space: nowrap;
+}

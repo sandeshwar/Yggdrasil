@@ -58,7 +58,9 @@ try {
   await page.locator('.auri-connect input[type=password]').fill(key);
   await input('Model').fill(model);
   await button('Done').click();
+  await button('Context').click();
   await input('Source excerpt').check();
+  await button('Context').click();
   await app.evaluate(({ dialog }, root) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [root] });
   }, repo);
@@ -87,6 +89,7 @@ try {
   await button('Fetch models').click();
   await button('Refresh models').waitFor();
   await button('Done').click();
+  await button('Explain').click();
   await button('Send to model').click();
   await page.getByText('Connection restored.', { exact: true }).waitFor();
   assert.deepEqual(

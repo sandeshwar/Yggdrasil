@@ -275,8 +275,10 @@ try {
   await page.locator('[data-annotation]').first().waitFor();
   await button('Review patch with Auri').click();
   await page.locator('.auri-pin').filter({ hasText: 'pricing.ts' }).waitFor();
+  await button('Context').click();
   await page.getByLabel('Git diff', { exact: true }).waitFor();
   assert.equal(await page.getByLabel('Git diff', { exact: true }).isChecked(), false);
+  await button('Context').click();
   assert.equal(requests.length, 2);
   assert.equal(git('status', '--porcelain'), '');
   assert.deepEqual(errors, []);

@@ -51,8 +51,7 @@
   margin-top: 10px;
   flex-wrap: wrap;
 }
-.research-preview,
-.research-attached {
+.research-preview {
   padding: 10px;
   background: var(--raised);
   margin: 10px 0;
@@ -63,12 +62,6 @@
 }
 .research-preview pre {
   max-height: 200px;
-}
-.research-attached .spread {
-  margin-bottom: 6px;
-}
-.auri-research .research-attached p {
-  margin: 2px 0;
 }
 .auri-research + .auri-connect {
   border-top: none;

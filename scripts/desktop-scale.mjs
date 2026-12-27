@@ -202,6 +202,7 @@ try {
   });
   await measure('auriLocalChecks', async () => {
     await page.getByTitle('Ask Auri at cursor').click();
+    await page.locator('.auri-checks').click();
     await page.locator('.auri').getByText('Repeated blocks', { exact: true }).waitFor();
     assert.match(await page.locator('.auri-pin').innerText(), /L2/);
     await painted();

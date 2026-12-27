@@ -27,20 +27,11 @@
 .auri-history .wrap {
   white-space: pre-wrap;
 }
-.auri-history .small {
-  margin-block: 10px;
-}
 .auri-layout section:focus {
   outline: 0;
 }
-.auri-checks + .auri-mode {
-  margin-block: 5px;
-}
 .auri section:focus h3:first-child {
   color: var(--accent);
-}
-.auri-history details {
-  border-bottom: 0;
 }
 .auri h3 {
   margin: 24px 0 8px;
@@ -283,4 +274,258 @@
 .auri pre,
 .auri .auri-answer {
   unicode-bidi: plaintext;
+}
+
+.auri-chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.auri-thread {
+  flex: 1;
+}
+.auri-thread > section,
+.auri-compose > div {
+  max-width: 760px;
+  margin: auto;
+  padding: 16px;
+}
+.auri-chat .auri-research {
+  margin-bottom: 0;
+}
+.auri-chat .auri-evidence-panel {
+  border-top: 0;
+  margin-bottom: 12px;
+}
+.auri-welcome {
+  padding: 12px 0 22px;
+  text-align: center;
+  color: var(--accent);
+}
+.auri-welcome h3 {
+  margin: 6px 0;
+  font-size: 19px;
+  letter-spacing: -0.4px;
+}
+.auri-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+}
+.auri-prompts button {
+  display: block;
+  max-width: 100%;
+  border: 1px solid var(--rule);
+  border-radius: 20px;
+  padding: 5px 12px;
+  color: var(--ink);
+  background: var(--panel);
+  font-size: 13px;
+}
+.auri-question {
+  width: fit-content;
+  max-width: 88%;
+  margin: 22px 0 16px auto;
+  border-radius: 16px 16px 4px 16px;
+  padding: 10px 14px;
+  background: var(--wash);
+  color: var(--ink);
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+}
+.auri-speaker {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--accent);
+  margin: 6px 0;
+}
+.auri-chat .auri-answer > .spread {
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.auri-answer .auri-speaker {
+  margin-right: auto;
+}
+.auri-thread .auri-answer,
+.auri-thread .auri-history {
+  font-size: 15px;
+  line-height: 1.6;
+}
+.auri-compose {
+  flex: none;
+  border-top: 1px solid var(--line);
+}
+.auri-compose > div {
+  padding-block: 10px;
+}
+.auri-compose p {
+  margin: 0;
+  font-size: 12px;
+}
+.auri-input {
+  display: flex;
+  align-items: end;
+  padding: 7px;
+  border-radius: 16px;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+}
+.auri-input:focus-within {
+  border-color: var(--accent);
+}
+.auri-input textarea {
+  field-sizing: content;
+  min-height: 48px;
+  max-height: 120px;
+  resize: none;
+  padding: 4px 7px;
+  font-size: 15px;
+  border: 0;
+  outline: none;
+}
+.auri-input button.primary {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  padding: 0;
+}
+.auri-hint {
+  text-align: center;
+  color: var(--dim);
+  font-size: 12px;
+  margin-top: 5px;
+}
+
+.auri-thread .auri-answer {
+  scroll-margin-top: 64px;
+}
+.auri-toolbar {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.auri-toolbar > button {
+  padding: 5px 6px;
+  font-size: 13px;
+  gap: 4px;
+  color: var(--dim);
+}
+.auri-toolbar .auri-new {
+  margin-left: auto;
+  color: var(--ink);
+}
+.auri-toolbar > button[aria-expanded='true'],
+.auri-answer .small[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--wash);
+}
+.auri-popover {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 6px);
+  inset-inline: 0;
+  max-height: min(38dvh, 360px);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: 14px;
+  background: var(--panel);
+}
+.auri-popover legend {
+  font-weight: 650;
+  color: var(--ink);
+  padding: 0 0 8px;
+}
+.auri-popover .auri-options {
+  gap: 8px 14px;
+}
+.auri-popover .auri-lines {
+  flex-wrap: wrap;
+}
+.auri-popover p {
+  margin-block: 6px;
+}
+.auri-compose .auri-preview pre {
+  max-height: 24dvh;
+  margin-bottom: 0;
+}
+.auri-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 6px;
+  max-height: 18dvh;
+}
+.auri-chips .auri-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  background: var(--wash);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 550;
+  border-radius: 8px;
+  gap: 4px;
+  white-space: nowrap;
+}
+.auri-chips button {
+  min-width: 0;
+  min-height: 26px;
+  gap: 4px;
+  padding-inline: 7px;
+}
+.auri-chips svg {
+  flex: none;
+}
+.auri-chips button + button {
+  flex: none;
+  padding-left: 2px;
+}
+.auri-compose .auri-destination {
+  margin: 5px 0 8px;
+  max-height: 8dvh;
+  overflow: auto;
+}
+.auri-compose .warning {
+  max-height: 8dvh;
+  overflow: auto;
+}
+@media (max-height: 640px) {
+  .auri-compose .auri-hint {
+    display: none;
+  }
+  .auri-input textarea {
+    max-height: 64px;
+  }
+  .auri-chips {
+    max-height: 60px;
+  }
+}
+.auri-toolbar .auri-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--accent);
+}
+.auri-chips .auri-following {
+  order: -2;
+}
+.auri-chips > span {
+  order: -1;
+}
+.auri-chips .auri-chip button {
+  color: inherit;
+  font: inherit;
+}
+@container (max-width: 400px) {
+  .auri-toolbar > button {
+    font-size: 12px;
+    padding-inline: 3px;
+  }
 }

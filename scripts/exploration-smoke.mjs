@@ -115,13 +115,15 @@ try {
     await page.getByLabel('Ask Auri', { exact: true }).inputValue(),
     'How is this entry point used?',
   );
-  await page.getByLabel('Source excerpt').check();
+  await button('Context').click();
+  await page.getByLabel('Source excerpt', { exact: true }).check();
+  await button('Context').click();
   await page.getByLabel('Go to line').fill('10');
   await page.getByLabel('Go to line').press('Enter');
   await page.locator('.cm-activeLine').filter({ hasText: 'function App' }).waitFor();
   await button('Use selection').click();
   await page.locator('.auri-pin').filter({ hasText: 'L10' }).waitFor();
-  assert.equal(await page.getByLabel('Source excerpt').isChecked(), false);
+  assert.equal(await page.getByLabel('Source excerpt', { exact: true }).isChecked(), false);
   await page.getByTitle('Hide Auri').click();
   await tab('Flow');
   await page.locator('.flow-tree').getByText('titleCase', { exact: true }).waitFor();
@@ -198,12 +200,14 @@ try {
   await button('Ask Auri').click();
   await page.locator('.auri-pin').getByText('price.ts').waitFor();
   await page.locator('.auri-connect summary').click();
-  await page.getByLabel('Source excerpt').check();
-  await page.getByLabel('Git diff').check();
+  await button('Context').click();
+  await page.getByLabel('Source excerpt', { exact: true }).check();
+  await page.getByLabel('Git diff', { exact: true }).check();
+  await button('Context').click();
   await page.locator('input[type=password]').fill('discard-on-endpoint-change');
   await page.getByLabel('Chat Completions endpoint').fill(endpoint);
-  assert.equal(await page.getByLabel('Source excerpt').isChecked(), false);
-  assert.equal(await page.getByLabel('Git diff').isChecked(), false);
+  assert.equal(await page.getByLabel('Source excerpt', { exact: true }).isChecked(), false);
+  assert.equal(await page.getByLabel('Git diff', { exact: true }).isChecked(), false);
   assert.equal(await page.locator('input[type=password]').inputValue(), '');
   await page.locator('input[type=password]').fill('fixture-only');
   await button('Fetch models').click();
@@ -215,8 +219,10 @@ try {
   assert.deepEqual(lookups, Array(2).fill({ data: '', auth: 'Bearer fixture-only' }));
   assert.equal(received.length, 0);
   await capture('auri-models');
-  await page.getByLabel('Git diff').check();
-  await page.getByLabel('Source excerpt').check();
+  await button('Context').click();
+  await page.getByLabel('Git diff', { exact: true }).check();
+  await page.getByLabel('Source excerpt', { exact: true }).check();
+  await button('Context').click();
   await page.locator('.auri-connect summary').click();
   await page.locator('.auri-research summary').click();
   await page.getByLabel('Feature or question').fill('How does cart work?');
@@ -226,9 +232,9 @@ try {
   await capture('research');
   await button('Attach to request').click();
   await page.locator('.auri-research summary').click();
-  await page.locator('.auri-preview summary').click();
+  await button('Preview request').click();
   await page.locator('.auri-preview pre').filter({ hasText: 'changedLines' }).waitFor();
-  await page.locator('.auri-preview summary').click();
+  await button('Preview request').click();
   assert.equal(received.length, 0);
   await page
     .locator('.auri p')
@@ -266,16 +272,16 @@ try {
   await page.getByTitle('Hide Auri').click();
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+j' : 'Control+j');
   await button('Apply edit…').waitFor();
-  assert.equal(await page.getByLabel('Git diff').isChecked(), true);
+  assert.equal(await page.getByLabel('Git diff', { exact: true }).isChecked(), true);
   await capture('edit');
   await page.getByRole('combobox', { name: 'Theme' }).selectOption('dark');
   await capture('edit-dark');
   await page.getByRole('combobox', { name: 'Theme' }).selectOption('light');
   await button('Follow up').click();
-  assert.equal(await page.getByLabel('Previous answer').isChecked(), true);
-  await page.locator('.auri-preview summary').click();
+  assert.equal(await page.getByLabel('Previous answer', { exact: true }).isChecked(), true);
+  await button('Preview request').click();
   await page.locator('.auri-preview pre').filter({ hasText: 'Check the price multiplier.' }).waitFor();
-  await page.locator('.auri-preview summary').click();
+  await button('Preview request').click();
   assert.equal(await readFile(file, 'utf8'), working);
   await app.evaluate(({ dialog }) => {
     let asks = 0;
