@@ -1,3 +1,4 @@
+import { displayFlags } from './display.mjs';
 // A disposable Git worktree with a partially staged contract change.
 // No remote, model provider or user project is involved.
 import { _electron } from 'playwright-core';
@@ -62,7 +63,7 @@ try {
   const executablePath = process.env.YGGDRASIL_EXECUTABLE;
   app = await _electron.launch({
     executablePath,
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + join(temp, 'profile')],
+    args: [...(executablePath ? [] : ['.']), ...displayFlags, '--user-data-dir=' + join(temp, 'profile')],
     chromiumSandbox: true,
     timeout: 40000,
   });
@@ -83,7 +84,7 @@ try {
   await button('Staged').click();
   const priority = page.getByLabel('Review priorities');
   await priority.getByText(/File removed/).waitFor();
-  await priority.getByText(/direct importers/).waitFor();
+  await priority.getByRole('button', { name: /src\/orders\.ts 4 direct importers/ }).waitFor();
   await shot('staged-priorities');
   await file('orders.ts').click();
   await page.getByText('Required parameters 1 → 2').waitFor();

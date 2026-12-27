@@ -19,6 +19,21 @@ The comparison starts at the common ancestor of the two tips and ends at Head. T
 - **Workspace impact** and likely direct tests come from the current index, which can differ from either revision. Refresh after switching branches. Suggested tests are based on naming, and reviewing changes runs no tests.
 - **Mark reviewed** records progress in memory for this comparison. **Next unreviewed** follows the current filter. Refreshing or closing the workspace clears progress. **Export JSON** downloads a summary with IDs, paths, counts and reviewed paths. Source text is omitted. Treat file names and derived data as sensitive.
 
+## Compare committed architecture
+
+In the change overview, choose **Compare architecture**. For a large repository, set **Scope** to a workspace-relative folder such as `packages/runtime-core` first. Yggdrasil reads the two pinned Git trees, resolves imports using each tree’s own paths and manifests and compares directed links. A repeated import counts once per source, target and type-only status. Moving a line leaves the count unchanged. A rename can appear as removals and additions.
+
+- Open **Local link changes** for the new or removed edge, source path and line. **Patch** opens the corresponding change when either endpoint is in the review list. A changed manifest can redirect imports of unchanged source.
+- **Unchanged files that depend on changed paths** follows incoming imports from files whose contents or presence changed. Each side shows a shortest route in that revision. For an indirect route, the first hop and final changed path are shown. Choose a linked path to review its patch. **Likely tests only** uses filename conventions.
+- A folder scope excludes outside callers, external manifests and destinations. Counts can differ from a whole-repository comparison. Unresolved imports include third-party packages. Dynamic behavior and unsupported syntax can hide connections.
+- Each inventory must fit the 1 MiB Git output cap. The analysis prioritizes manifests and changed source, then other eligible source. It reads up to 512 paths, 256 KiB per version of a file, 4 MiB of paired source and 16,000 import occurrences. A skipped source is omitted on both sides. Display limits are 100 additions, 100 removals and 100 dependents, with likely tests first. **Partial comparison** indicates missing evidence or a clipped list.
+
+## Review coverage gaps
+
+Choose **Check test coverage** and import [Cobertura XML](evolution.md#import-a-coverage-report) from a trusted job on the exact head commit. Include the full Git object ID in the root element’s optional `commit` attribute, or enter the full ID from the CI job in **CI commit** before selecting the file. Mismatched, shortened or conflicting IDs prevent import. Matching metadata identifies the declared commit. It does not authenticate the report or prove how the job ran.
+
+The overview ranks changed text files by missed lines across the whole file. A missing report is shown separately. Open a patch to count hits, zero hits and unreported lines among its displayed additions. The first 30 missed additions have shortcuts to the corresponding rows even when no workspace copy matches. Context and removed lines do not count. The report stays in this comparison’s memory and clears on recompare. No report or PR description is attached to Auri automatically.
+
 ## Timeline
 
 Pick a local Head and a window of up to 100 commits, then choose **Load history**. Bars show added and removed lines from oldest to newest. Use the slider, previous or next buttons, or select a bar. The selected change shows paths and line counts. The cumulative view ranks the ten most frequently changed paths and ten most frequent recorded author names through the selection. Counts group by exact names and paths, so renames and aliases can split the results. Commit counts do not measure an individual's productivity.
@@ -33,6 +48,7 @@ After building the main process, run these from the application checkout with a 
 node scripts/yggdrasil.mjs /path/to/project review
 node scripts/yggdrasil.mjs /path/to/project review origin/main HEAD
 node scripts/yggdrasil.mjs /path/to/project review origin/main HEAD src/app.ts
+node scripts/yggdrasil.mjs /path/to/project review-architecture origin/main HEAD src
 node scripts/yggdrasil.mjs /path/to/project timeline HEAD 20
 ```
 

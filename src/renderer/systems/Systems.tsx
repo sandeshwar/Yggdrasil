@@ -1,6 +1,8 @@
+import { Catalog } from './Catalog';
 import { useContext, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Archive,
   Download,
   Boxes,
   FolderPlus,
@@ -20,7 +22,7 @@ import { Diagram, SymbolIcon, caption, roles, group, location } from './Diagram'
 import { Connections } from './Connections';
 import './systems.css';
 
-type Section = 'contracts' | 'repositories' | 'requests';
+type Section = 'catalog' | 'contracts' | 'repositories' | 'requests';
 const pages = new WeakMap<object, Section>();
 type Site = { id: number; line: number };
 const perPage = 32;
@@ -100,6 +102,11 @@ export function Systems(props: Props) {
             {fleet && (
               <button aria-pressed={page === 'repositories'} onClick={() => choose('repositories')}>
                 <Search size={15} /> Repositories
+              </button>
+            )}
+            {fleet && api().catalog && (
+              <button aria-pressed={page === 'catalog'} onClick={() => choose('catalog')}>
+                <Archive size={15} /> Catalog
               </button>
             )}
             <button aria-pressed={page === 'requests'} onClick={() => choose('requests')}>
@@ -196,7 +203,9 @@ export function Systems(props: Props) {
         <IndexRevision.Provider
           value={page === 'contracts' && !linked ? revision : revision + '/' + linkedRevision}
         >
-          {page === 'repositories' && fleet ? (
+          {page === 'catalog' ? (
+            <Catalog {...props} />
+          ) : page === 'repositories' && fleet ? (
             <Repositories {...props} key={id + '/' + epoch} bridge={fleet} repos={repos} />
           ) : page === 'requests' ? (
             <Requests {...props} key={id + '/' + epoch} repos={repos} />

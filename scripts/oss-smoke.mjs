@@ -1,3 +1,4 @@
+import { displayFlags } from './display.mjs';
 // Run after npm run build. See docs/field-test.md for the pinned checkouts.
 import { _electron } from 'playwright-core';
 import assert from 'node:assert/strict';
@@ -50,7 +51,7 @@ try {
   const executablePath = process.env.YGGDRASIL_EXECUTABLE;
   app = await _electron.launch({
     executablePath,
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + profile],
+    args: [...(executablePath ? [] : ['.']), ...displayFlags, '--user-data-dir=' + profile],
     chromiumSandbox: true,
     timeout: 30000,
   });

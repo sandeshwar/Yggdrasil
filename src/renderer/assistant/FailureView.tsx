@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Route } from 'lucide-react';
+import { Route, FileSearch } from 'lucide-react';
 import { incidentLimit } from '../../shared/incident';
 import type { Reference } from '../../shared/assistant';
 import type { FailureReport, Incident } from './failure';
@@ -20,7 +20,7 @@ export function FailureInput({
   reset: () => void;
   run: (log: string, history: boolean) => void;
 }) {
-  const [input, write] = useState('');
+  const [input, write] = useState(incident.debuggerStack?.slice(0, incidentLimit) ?? '');
   const [history, compare] = useState(desktop);
   const change = (text: string) => {
     reset();
@@ -28,8 +28,31 @@ export function FailureInput({
   };
   return (
     <>
-      <h3>Trace a failure</h3>
-      {incident.ci ? (
+      <h3>{incident.runtime ? 'Investigate a span' : 'Trace a failure'}</h3>
+      {incident.runtime ? (
+        <>
+          <strong className="wrap">
+            {pin.path} · L{pin.line}
+          </strong>
+          <p role="status">
+            Recorded span · {incident.runtime.status} · {incident.runtime.elapsed} elapsed ·{' '}
+            {incident.runtime.self} estimated self time
+            {incident.runtime.longest ? ' · longest in selection' : ''}
+          </p>
+          {incident.runtime.uncertain && (
+            <p className="warning">Missing links or inconsistent child timing may affect this estimate.</p>
+          )}
+          <p>
+            Check that the local revision matches the deployment. Timing and status stay local. Span names,
+            identifiers and attributes are excluded.
+          </p>
+        </>
+      ) : incident.debuggerStack ? (
+        <p>
+          Stack locations from the local debugger. Confirm this checkout matches the paused process before
+          tracing.
+        </p>
+      ) : incident.ci ? (
         <p className="wrap">
           Starting from a CI annotation at{' '}
           <b>
@@ -45,7 +68,7 @@ export function FailureInput({
       )}
       <fieldset disabled={busy} className="failure-input">
         <label>
-          Stack trace or build output{incident.ci ? ' · optional' : ''}
+          Stack trace or build output{incident.ci || incident.runtime ? ' · optional' : ''}
           <textarea
             placeholder={
               'TypeError: Cannot read properties of undefined\n    at charge (src/billing.ts:42:12)'
@@ -92,7 +115,7 @@ export function FailureInput({
         )}
         <button
           className="primary"
-          disabled={!incident.ci && !input.trim()}
+          disabled={!incident.ci && !incident.runtime && !input.trim()}
           onClick={() => run(input, history)}
         >
           <Route size={15} />
@@ -107,13 +130,15 @@ export function FailureFindings({
   report,
   summary,
   source,
+  inspect,
 }: {
   report: FailureReport['incident'];
   summary: string;
   source: (point: Reference) => ReactNode;
+  inspect: (path: string) => void;
 }) {
   const { label, locations, ci, recent, checks } = report;
-  const count = locations.frames.length + Number(!!ci);
+  const count = locations.frames.length + Number(!!ci) + Number(!!report.runtime);
   const total = count + locations.missing.length;
   function step(item: Trail, i: number) {
     return (
@@ -127,11 +152,58 @@ export function FailureFindings({
     <>
       <h3>{label} · local lead</h3>
       <div className="wrap">{summary}</div>
+      {report.resumed && (
+        <p>
+          Using previously saved locations against the current index. The original input and approvals are
+          excluded.
+        </p>
+      )}
+      {report.hypotheses.length > 0 && (
+        <>
+          <h3>Ranked hypotheses</h3>
+          <p>
+            Reported locations take priority. Nearby edits, source patterns and static calls help order the
+            leads. A search hit can point to the right file and still miss the failing line. Confirm each with
+            a test.
+          </p>
+          {report.hypotheses.map((lead, index) => (
+            <article key={lead.path} className="failure-lead">
+              <strong>
+                {index + 1}. {lead.claim}
+              </strong>
+              <div className="spread">
+                {source(lead)}
+                <button
+                  className="small"
+                  aria-label={'Inspect excerpt for ' + lead.path}
+                  onClick={() => inspect(lead.path)}
+                >
+                  <FileSearch size={14} /> Inspect excerpt
+                </button>
+              </div>
+              <div className="wrap">{lead.support.join(' · ')}</div>
+              {lead.related && (
+                <div className="wrap">
+                  {source(lead.related)}
+                  {lead.related.text}
+                </div>
+              )}
+              <p>{lead.challenge}</p>
+            </article>
+          ))}
+        </>
+      )}
       {total > 0 && (
         <details open>
           <summary>
             Reported locations · {count} of {total} matched
           </summary>
+          {report.runtime && (
+            <div className="spread">
+              <small>Recorded span</small>
+              {source(report.runtime)}
+            </div>
+          )}
           {ci && (
             <div className="spread">
               <small>CI annotation</small>
@@ -151,6 +223,16 @@ export function FailureFindings({
               Input line {item.row} · {item.reason}
             </p>
           ))}
+        </details>
+      )}
+      {!!report.values.length && (
+        <details>
+          <summary>Local value flow · {report.values.length} locations</summary>
+          <p>
+            Possible inputs and uses around the leading location. Multiple callers can appear here. Check the
+            runtime values for the failing request.
+          </p>
+          {report.values.map(step)}
         </details>
       )}
       {recent.length > 0 && (

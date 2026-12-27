@@ -1,8 +1,8 @@
-# Debug a local Node process
+# Debug a local process
 
-In the desktop app, open the checkout that your Node application uses. Open an indexed JavaScript file and select **Flow → Live debugger**. The debugger is unavailable in the built-in demo and browser workspace.
+In the desktop app, open the checkout that your Node application uses. Open an indexed source file and select **Flow → Live debugger**. Choose a runtime. The selected file suggests an initial runtime. See [Local debug adapters](#local-debug-adapters) for Python, Go, Java and Rust. The debugger is unavailable in the built-in demo and browser workspace.
 
-## Attach and step through a request
+## Attach to Node.js and step through a request
 
 1. In a terminal, start a trusted development process with a loopback inspector. Replace `app.js` with your entry point.
 
@@ -26,13 +26,45 @@ As you step or select frames, the panel maps that script’s line and column to 
 
 Only one map per connection is retained. **Remove map** and disconnect release it. A local worker reads up to 4 MiB, 4,096 source names, 2 MiB of encoded mappings and 150,000 segments and line boundaries. Indexed section maps are unsupported. The app never fetches URLs or shows embedded `sourcesContent`. A complete index search must yield one whole-path suffix match and an existing line. A conflicting path, truncated result set or unverified generated script prevents navigation.
 
-## Scope and data handling
+## Node.js scope and data handling
 
 - Only use an inspector you control. Anyone with access to an inspector can control the process. The client accepts the literal IPv4 loopback address `127.0.0.1` with a port from 1024 to 65535 and a Node inspector UUID. It makes no discovery requests, follows no redirects, refuses remote hosts and exposes no general protocol or evaluation API. A loopback address does not authenticate the process.
 - Breakpoint commands send the selected file's absolute URL and line number to the local inspector. Source navigation requires an indexed workspace path and matching script content hash. Generated bundles, edited files, transpiled TypeScript, tagged source URLs and external modules may be hidden. Automatic source map URLs are ignored. For built software, open the generated JavaScript checkout that actually runs.
 - **Inspect locals** shows primitive previews and type labels for objects. It requests own property descriptors on selected local scopes. It does not evaluate expressions, invoke getters, inspect globals or expand objects. Names matching common credential patterns are masked, but arbitrary strings can contain sensitive data. Keep your screen private. Debugger values stay in memory. There is no forwarding to Auri or an external provider.
 - The client limits each message to 2 MiB and each command to six seconds. If a request exceeds limits, reconnect to a trusted process. Each connection tracks up to 16,000 candidate scripts, 32 breakpoints and 40 stops. At a stop, the debugger examines up to 64 frames and eight scripts, shows up to 24 matching frames, and previews up to 64 entries across four local scopes. Strings are clipped after 120 characters.
 
+## Local debug adapters
+
+Use an external, trusted Debug Adapter Protocol (DAP) server on the same computer. Configure each listener to bind exclusively to `127.0.0.1`. Anyone who can reach a debug server may be able to control the target process. Avoid shared hosts, public interfaces and tunnels. Leave existing clients disconnected while using Yggdrasil.
+
+| Runtime | Adapter port | Other port |
+| --- | --- | --- |
+| Python | The debugpy listener started by your application or the example below | None |
+| Go | A headless Delve server with a process already started, using the remote attach profile | None |
+| Java | The DAP socket provided by a local Java debug adapter, such as Java Debug Server | A separate JDWP listener on the running JVM |
+| Rust | The TCP DAP socket of a local lldb-dap server supporting `gdb-remote-port` and `gdb-remote-hostname` | A separate local GDB remote listener for that Rust process |
+
+For Python with debugpy installed in your development environment, run the following in the checkout. Replace `app.py` with your entry point.
+
+```sh
+python -m debugpy --listen 127.0.0.1:5678 --wait-for-client app.py
+```
+
+1. Choose **Python** and enter **5678** in **Adapter port**. You can choose to set a breakpoint at the selected line before continuing. Click **Attach debugger**. This releases a waiting debugpy application once configuration completes. Use a safe development process.
+2. For Go, a typical headless session starts with `dlv exec ./app --headless --listen=127.0.0.1:2345 --api-version=2`. Choose **Go** and enter **2345**. For Java or Rust, enter both ports from the table. The adapter must already support the listed attach mode, resolve local source paths and supply any necessary symbol or workspace configuration. Yggdrasil does not launch tools, accept command strings, supply binary paths or fetch dependencies.
+3. Select a line in the source to change breakpoints. DAP replaces the entire breakpoint set for that file. Breakpoints disclose absolute file paths to the adapter. An unverified breakpoint may never fire. Choose **Pause** to request a stop on the first available thread. When the adapter reports that all threads stopped, choose **Thread** to inspect another stack. Stepping and **Resume** use the selected thread.
+4. Select a frame to inspect the local source. Only absolute paths to indexed files for that runtime and valid source lines are eligible. Virtual sources, ambiguous path mappings and mismatched supplied SHA-256 checksums are hidden. Most adapters do not provide checksums. Verify that the running code and checkout agree. The adapter can display thread and function names. Variable previews and source maps remain specific to Node.js.
+5. **Disconnect** requests detachment without terminating the process and closes the socket. The adapter controls whether the program resumes. Changing workspaces or leaving the debugger also disconnects.
+
+Each adapter connection accepts ports 1024 through 65535, caps messages at 2 MiB, limits traffic to 1,024 packets and 8 MiB per second and gives requests six seconds. The client refuses reverse requests, ignores output events and never evaluates expressions. The first 64 threads and 64 stack frames are considered. A reported stopped thread can replace one thread in the list. At most 24 mapped frames across eight files, 32 breakpoints and 40 stops are shown.
+
+## Investigate a stop with Auri
+
+For any supported runtime, select an indexed frame and choose **Disconnect and investigate with Auri**. This disconnects the debugger, pins the frame and opens [Trace a failure](incident.md) with up to eight relative paths and line numbers. Thread names, process IDs, function names, runtime values and connection details stay out of the handoff. Check the locations and add symptoms before tracing. Auri runs the trace locally and asks before sharing evidence with a configured model.
+
 ## Verification
 
-Run `npm run test:run -- src/test/debugger.test.ts src/test/debugger-ui.test.tsx src/test/source-map.test.tsx` for the local inspector integration and UI tests. After a build, run `node scripts/debugger-smoke.mjs` in a graphical session to check the Electron workflow against a disposable Node process. Use a [test-driver package](release.md) for Playwright. The release build disables the main-process inspector used by Playwright.
+Run `npm run test:run -- src/test/debugger.test.ts src/test/debugger-ui.test.tsx src/test/source-map.test.tsx src/test/adapter.test.ts src/test/adapter-ui.test.tsx` for the local inspector integration and UI tests. After a build, run `node scripts/debugger-smoke.mjs` in a graphical session to check the Electron workflow against a disposable Node process. Use a [test-driver package](release.md) for Playwright. The release build disables the main-process inspector used by Playwright.
+
+
+The standard tests exercise a local Node inspector and loopback DAP fixtures for all four adapter profiles. To include an actual Python process, install debugpy in a trusted development environment and run `YGGDRASIL_TEST_PYTHON="$(command -v python)" npm run test:run -- src/test/adapter.test.ts`. The integration case uses a disposable project and checks a breakpoint, step, removal, resume and output. Check each other adapter against the versions deployed by your team.

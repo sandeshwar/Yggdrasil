@@ -120,6 +120,10 @@ describe('local failure evidence', () => {
       ['cart.ts', 2],
     ]);
     expect(report.incident.recent[0]).toMatchObject({ path: 'tax.ts', line: 2 });
+    expect(
+      report.incident.values.some((item) => item.path === 'cart.ts' && item.text.includes('Possible input')),
+    ).toBe(true);
+    expect(report.incident.hypotheses[0].path).toBe('tax.ts');
     expect(report.incident.checks.some((check) => check.path === 'tests/cart.test.ts')).toBe(true);
     expect(report.trail.some((item) => item.text.includes('charge calls tax'))).toBe(true);
     expect(JSON.stringify(report)).not.toContain('8276-PRIVATE');

@@ -98,6 +98,7 @@
 }
 
 .lab .lab-repair {
+  scroll-margin-top: 68px;
   margin-block: 16px;
   border-block: 1px solid var(--line);
 }

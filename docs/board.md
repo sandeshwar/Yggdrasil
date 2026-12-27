@@ -2,6 +2,8 @@
 
 Open a desktop checkout. In **Overview**, select a file and choose **Assign review**, or open **Review board** and search for any indexed filename. Connect a folder outside your source checkouts and application profile. Choose a dedicated trusted folder for each project.
 
+For role enforcement, identity verification and line annotations, see [Verified team reviews](teams.md). The instructions below describe standard folder reviews.
+
 ## Working with teammates
 
 1. Each teammate opens their own checkout and connects the same folder. Use a shared filesystem that supports hard links, immediate consistency and appropriate permissions. A local folder works for personal tracking. Offline file synchronization tools can lose concurrent updates.

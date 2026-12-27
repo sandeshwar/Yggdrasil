@@ -1,3 +1,4 @@
+import { displayFlags } from './display.mjs';
 // Exercise built Electron UI with an isolated user profile and generated checkout.
 // Build first. On Linux use a display that supports Chromium's normal sandbox.
 import { _electron } from 'playwright-core';
@@ -109,7 +110,7 @@ try {
     const executablePath = process.env.YGGDRASIL_EXECUTABLE;
     app = await _electron.launch({
       executablePath,
-      args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + profile],
+      args: [...(executablePath ? [] : ['.']), ...displayFlags, '--user-data-dir=' + profile],
       timeout: 30000,
       chromiumSandbox: true,
     });

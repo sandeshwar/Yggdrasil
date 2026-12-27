@@ -850,6 +850,7 @@ export function DiagnosisPanel({
                 Ask for diagnosis
               </button>
               <RepairForm
+                reproduce={initial?.reproduce}
                 files={files}
                 report={report}
                 probe={repairProbe}

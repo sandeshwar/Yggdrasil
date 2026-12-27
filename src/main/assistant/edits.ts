@@ -1,3 +1,4 @@
+import type { EditJournal } from './journal.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -249,9 +250,10 @@ function restore({ recovery, reverse }: Target) {
 
 // Every file is staged beside its destination. Each rename is atomic within
 // one filesystem. A batch spanning directories or devices cannot be crash-atomic.
-export function commitBatch(changes: Change[]): Change[] {
+export function commitBatch(changes: Change[], journal?: EditJournal): Change[] {
   verifyChanges(changes);
   const targets: Target[] = [];
+  let pending = false;
   try {
     for (const change of changes) targets.push(stageTarget(change));
     // A late failure during staging must never modify even the first file.
@@ -259,6 +261,10 @@ export function commitBatch(changes: Change[]): Change[] {
     for (const { proposed, recovery } of targets) {
       checkCopy(proposed);
       checkCopy(recovery);
+    }
+    if (journal && changes.length > 1) {
+      journal.begin(targets);
+      pending = true;
     }
     const undo: Change[] = [];
     for (const target of targets) {
@@ -280,6 +286,10 @@ export function commitBatch(changes: Change[]): Change[] {
       undo.push(target.reverse);
     }
     verifyChanges(undo);
+    if (pending) {
+      journal!.finish();
+      pending = false;
+    }
     return undo;
   } catch (error) {
     const failed: string[] = [];
@@ -297,6 +307,7 @@ export function commitBatch(changes: Change[]): Change[] {
       throw new Error(
         'Rollback incomplete. Review the affected files before continuing. ' + failed.join(', '),
       );
+    if (pending && fs.existsSync(journal!.file)) journal!.finish();
     if (targets.some((t) => t.proposed.consumed))
       throw new Error('Batch failed. Prior replacements were restored. Refresh the workspace.');
     throw error;

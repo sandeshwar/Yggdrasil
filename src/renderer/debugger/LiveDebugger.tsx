@@ -8,10 +8,11 @@ import {
   Pause,
   Play,
   Unplug,
+  MessageSquareText,
   X,
 } from 'lucide-react';
 import {
-  localInspector,
+  adapterFile,
   type DebugBridge,
   type DebugAction,
   type DebugState,
@@ -19,10 +20,17 @@ import {
   type SourcePoint,
 } from '../../shared/debugger';
 import { base, message, Pending, type Go, useQuery } from '../ui';
+import { Attach, runtimeNames } from './Attach';
 import { SourceMapPanel } from './SourceMapPanel';
 import './debugger.css';
 
-type Props = { workspace: string; bridge: DebugBridge; initial: SourcePoint; go: Go };
+type Props = {
+  workspace: string;
+  bridge: DebugBridge;
+  initial: SourcePoint;
+  go: Go;
+  ask?: (path: string, line: number, incident: { stackText: string }) => void;
+};
 type Run = (action: DebugAction) => void;
 const actions = [
   ['resume', Play, 'Resume'],
@@ -30,26 +38,25 @@ const actions = [
   ['stepInto', ArrowDown, 'Step into'],
   ['stepOut', ArrowUp, 'Step out'],
 ] as const;
-const validFile = (path: string) => /\.[cm]?[jt]s$/i.test(path);
 
-export function LiveDebugger({ workspace, bridge, initial, go }: Props) {
+export function LiveDebugger({ workspace, bridge, initial, go, ask }: Props) {
   const [state, setState] = useState<DebugState>();
-  const [url, edit] = useState('');
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
   const [selected, select] = useState(0);
   const [focus, show] = useState<SourcePoint>(initial);
   const connection = useRef('');
-  const stop = useRef<number>();
+  const stop = useRef<string>();
   const sequence = useRef(0);
   useEffect(() => {
     const dispose = bridge.onChange((next) => {
       if (next.workspace !== workspace || next.connection !== connection.current) return;
-      if (next.pause && next.pause.id !== stop.current) {
+      const id = next.pause ? [next.pause.id, next.pause.threads?.selected].join('/') : undefined;
+      if (next.pause && id !== stop.current) {
         select(0);
         if (next.pause.frames.length) show(next.pause.frames[0]);
       }
-      stop.current = next.pause?.id;
+      stop.current = id;
       if (next.status === 'disconnected') {
         connection.current = '';
         show(initial);
@@ -65,20 +72,20 @@ export function LiveDebugger({ workspace, bridge, initial, go }: Props) {
       if (id) void bridge.request({ workspace, connection: id, kind: 'detach' }).catch(() => {});
     };
   }, [workspace, bridge]);
-  const run: Run = async (action) => {
+  const run = async (action: DebugAction) => {
     if (busy && action.kind !== 'detach') return;
     const seq = ++sequence.current;
     fail('');
     setBusy(true);
-    if (action.kind === 'attach') {
+    if (action.kind === 'attach' || action.kind === 'adapter') {
       connection.current = crypto.randomUUID();
-      edit('');
     }
     try {
       await bridge.request({ ...action, workspace, connection: connection.current });
+      return seq === sequence.current;
     } catch (e) {
       if (seq === sequence.current) {
-        if (action.kind === 'attach') {
+        if (action.kind === 'attach' || action.kind === 'adapter') {
           // A failed attach can race the final disconnect notification.
           setState(undefined);
           stop.current = undefined;
@@ -92,8 +99,18 @@ export function LiveDebugger({ workspace, bridge, initial, go }: Props) {
   };
   const pause = state?.pause;
   const attached = state && state.status !== 'disconnected';
+  const thread = pause?.threads;
+  async function investigate() {
+    const frame = pause?.frames[selected];
+    if (!ask || !pause || !frame) return;
+    const stackText = pause.frames
+      .slice(0, 8)
+      .map(({ path, line }) => 'at (' + path + ':' + line + ')')
+      .join('\n');
+    if (await run({ kind: 'detach' })) ask(frame.path, frame.line, { stackText });
+  }
   return (
-    <section className="live-debug" aria-label="Node debugger">
+    <section className="live-debug" aria-label="Live debugger">
       {error && (
         <p role="alert" className="flow-note warning">
           {error}
@@ -106,51 +123,7 @@ export function LiveDebugger({ workspace, bridge, initial, go }: Props) {
               {state.notice}
             </p>
           )}
-          <h3>Attach to Node.js</h3>
-          <p className="flow-note">
-            Start a trusted local process with the inspector enabled. For example, replace <code>app.js</code>{' '}
-            with your entry file.
-          </p>
-          <pre className="debug-command">node --inspect-brk=127.0.0.1:0 app.js</pre>
-          <p className="flow-note">
-            Paste the WebSocket URL printed after “Debugger listening on”. Keep it private. The inspector can
-            control execution and reveal local values.
-          </p>
-          <form
-            className="flow-controls"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (localInspector(url)) run({ kind: 'attach', url });
-            }}
-          >
-            <label className="flow-entry">
-              Node inspector URL
-              <input
-                value={url}
-                onChange={(event) => edit(event.target.value.trim())}
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                disabled={busy}
-                placeholder="ws://127.0.0.1:9229/…"
-                type="password"
-                maxLength={256}
-              />
-            </label>
-            <button disabled={busy || !localInspector(url)} className="primary">
-              Attach debugger
-            </button>
-          </form>
-          {url && !localInspector(url) && (
-            <p role="alert" className="flow-note warning">
-              Use the full ws://127.0.0.1 URL including a port above 1023 and the inspector UUID.
-            </p>
-          )}
-          <p className="flow-note">
-            For an existing process, use its loopback inspector URL. Yggdrasil never launches it. Breakpoints
-            share the selected file’s absolute path with that process. Leaving this view disconnects and can
-            resume execution.
-          </p>
+          <Attach initial={initial} busy={busy} run={run} />
         </>
       ) : (
         <>
@@ -158,6 +131,7 @@ export function LiveDebugger({ workspace, bridge, initial, go }: Props) {
             <strong role="status" className={pause ? 'debug-paused' : 'debug-connected'}>
               {pause ? 'Paused' : state.status === 'connecting' ? 'Connecting…' : 'Attached'}
             </strong>
+            {state.adapter && <span>{runtimeNames[state.adapter]}</span>}
             {pause ? (
               <span className="clip">
                 #{pause.id} · {pause.reason}
@@ -170,6 +144,11 @@ export function LiveDebugger({ workspace, bridge, initial, go }: Props) {
           </div>
           {state.status !== 'connecting' && (
             <>
+              {state.notice && (
+                <p role="status" className="flow-note warning">
+                  {state.notice}
+                </p>
+              )}
               <div className="debug-row">
                 {!state.started && (
                   <button disabled={busy} className="primary" onClick={() => run({ kind: 'start' })}>
@@ -199,6 +178,11 @@ export function LiveDebugger({ workspace, bridge, initial, go }: Props) {
                 {!state.started && 'Use Start waiting target for --inspect-brk. '}Leaving this view
                 disconnects and can resume execution.
               </p>
+              {state.adapter && (
+                <p className="flow-note">
+                  Frames match indexed paths and lines. Check the running revision before relying on them.
+                </p>
+              )}
               {state.limited && (
                 <p className="flow-note warning">
                   The inspector script limit was reached. Some frames may be missing.
@@ -227,7 +211,45 @@ export function LiveDebugger({ workspace, bridge, initial, go }: Props) {
                   </ol>
                 </section>
               )}
-              <SourceMapPanel key={state.connection} frame={pause?.frames[selected]} go={go} />
+              {!state.adapter && (
+                <SourceMapPanel key={state.connection} frame={pause?.frames[selected]} go={go} />
+              )}
+              {pause && (thread || (ask && pause.frames[selected])) && (
+                <div className="flow-controls">
+                  {thread && (
+                    <label className="flow-entry">
+                      Thread
+                      <select
+                        value={thread.selected}
+                        disabled={busy || !thread.allStopped || thread.names.length < 2}
+                        onChange={(e) =>
+                          run({ kind: 'thread', stop: pause.id, index: Number(e.target.value) })
+                        }
+                      >
+                        {thread.names.map((name, i) => (
+                          <option value={i} key={i}>
+                            {i + 1} · {name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {ask && pause.frames[selected] && (
+                    <button className="small" disabled={busy} onClick={investigate}>
+                      <MessageSquareText size={14} /> Disconnect and investigate with Auri
+                    </button>
+                  )}
+                </div>
+              )}
+              {thread && !thread.allStopped && thread.names.length > 1 && (
+                <p className="flow-note">Only the stopped thread can be inspected.</p>
+              )}
+              {ask && pause?.frames[selected] && (
+                <p className="flow-note">
+                  Auri receives up to eight indexed paths and line numbers locally. You choose what to send to
+                  a model.
+                </p>
+              )}
               <div className="debug-panes">
                 <div>
                   <DebugSource state={state} focus={focus} show={show} busy={busy} run={run} go={go} />
@@ -256,7 +278,13 @@ export function LiveDebugger({ workspace, bridge, initial, go }: Props) {
                           <span className="clip">
                             {bp.path} · L{bp.line}
                           </span>
-                          <small>{bp.bound ? 'Bound at line ' + bp.bound : 'Pending script load'}</small>
+                          <small>
+                            {bp.bound
+                              ? 'Bound at line ' + bp.bound
+                              : state.adapter
+                                ? 'Unverified by adapter'
+                                : 'Pending script load'}
+                          </small>
                         </button>
                         <button
                           disabled={busy}
@@ -325,7 +353,7 @@ function Stack({
           ))}
         </ol>
       </div>
-      {pause.frames[selected] && (
+      {!pause.threads && pause.frames[selected] && (
         <div className="debug-panel">
           <h3>Local variables</h3>
           {!locals ? (
@@ -381,7 +409,7 @@ function DebugSource({
 }) {
   const [query, search] = useState('');
   const files = useQuery(query.trim() ? { type: 'search', mode: 'files', query: query.trim() } : null, 160);
-  const matches = files.data?.filter((f) => validFile(f.path)).slice(0, 6);
+  const matches = files.data?.filter((f) => adapterFile(state.adapter, f.path)).slice(0, 6);
   const { path, line } = focus;
   const start = Math.max(1, line - 5);
   const { data, error } = useQuery({ type: 'source', path, start, count: 13 });
@@ -450,7 +478,7 @@ function DebugSource({
               return (
                 <div key={number} className={active ? 'executing' : number === line ? 'selected' : ''}>
                   <button
-                    disabled={busy || !validFile(path)}
+                    disabled={busy || !adapterFile(state.adapter, path)}
                     aria-pressed={!!point}
                     aria-label={(point ? 'Clear' : 'Set') + ' breakpoint on line ' + number}
                     onClick={() => run({ kind: point ? 'remove' : 'add', path, line: number })}
@@ -470,8 +498,11 @@ function DebugSource({
           {line >= start + data.length && (
             <p className="flow-note warning">That line is beyond the end of this file.</p>
           )}
-          {!validFile(path) && (
-            <p className="flow-note">Find a JavaScript or TypeScript file to set breakpoints.</p>
+          {!adapterFile(state.adapter, path) && (
+            <p className="flow-note">
+              Find a {state.adapter ? runtimeNames[state.adapter] : 'JavaScript or TypeScript'} file to set
+              breakpoints.
+            </p>
           )}
         </>
       )}

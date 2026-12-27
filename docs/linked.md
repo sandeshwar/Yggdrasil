@@ -2,6 +2,8 @@
 
 In the desktop app, open a local workspace and choose **Architecture → Systems → Repositories** or **Diagnose a bug** in Auri. Link up to three additional folders with the native folder picker. Choose separate checkouts. A parent directory, a nested repository, and a symlink to an already linked checkout all count as overlaps.
 
+To compare package versions and search across a larger set of independently indexed snapshots, use the [package catalog](catalog.md).
+
 ## Browse or search linked folders
 
 Choose **Link repository** in Systems, then select **Repositories**. Choose a repository on the left to browse its folders. Directory pages include up to 100 entries. Use the arrows to move between pages or return to the parent folder.

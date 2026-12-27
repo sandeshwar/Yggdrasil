@@ -1,3 +1,4 @@
+import { displayFlags } from './display.mjs';
 // Exercise the actual Electron bridge and an authenticated loopback exporter.
 // No recording, endpoint, or token is taken from the user's profile.
 import { _electron } from 'playwright-core';
@@ -25,7 +26,11 @@ try {
   const executablePath = process.env.YGGDRASIL_EXECUTABLE;
   app = await _electron.launch({
     executablePath,
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + join(temporary, 'profile')],
+    args: [
+      ...(executablePath ? [] : ['.']),
+      ...displayFlags,
+      '--user-data-dir=' + join(temporary, 'profile'),
+    ],
     chromiumSandbox: true,
     timeout: 60000,
   });

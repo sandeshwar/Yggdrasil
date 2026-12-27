@@ -1,3 +1,4 @@
+import { displayFlags } from './display.mjs';
 import { _electron } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises';
@@ -24,7 +25,7 @@ try {
   const executablePath = process.env.YGGDRASIL_EXECUTABLE;
   app = await _electron.launch({
     executablePath,
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + join(temp, 'profile')],
+    args: [...(executablePath ? [] : ['.']), ...displayFlags, '--user-data-dir=' + join(temp, 'profile')],
     chromiumSandbox: true,
     timeout: 40000,
   });

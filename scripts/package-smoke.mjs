@@ -1,3 +1,4 @@
+import { displayFlags } from './display.mjs';
 // Verify the normal package without enabling a main process inspector.
 // A fresh demo SQLite snapshot confirms that renderer, preload and worker ran.
 import { getCurrentFuseWire, FuseState, FuseV1Options } from '@electron/fuses';
@@ -24,7 +25,7 @@ for (const fuse of ['RunAsNode', 'EnableNodeOptionsEnvironmentVariable', 'Enable
 const expected = readDemo().length;
 const profile = await mkdtemp(join(tmpdir(), 'release-check-'));
 const indexes = join(profile, 'indexes');
-const child = spawn(executable, ['--user-data-dir=' + profile], {
+const child = spawn(executable, [...displayFlags, '--user-data-dir=' + profile], {
   env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
   stdio: ['ignore', 'ignore', 'pipe'],
 });

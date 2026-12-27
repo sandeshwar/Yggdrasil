@@ -1,3 +1,4 @@
+import { displayFlags } from './display.mjs';
 // Full Electron round trip with real before/after WASM workers and a loopback
 // provider that deliberately returns a wrong fix on the first attempt.
 import assert from 'node:assert/strict';
@@ -57,7 +58,7 @@ assert.equal(price(4),16);`,
   const executablePath = process.env.YGGDRASIL_EXECUTABLE;
   app = await _electron.launch({
     executablePath,
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + join(dir, 'profile')],
+    args: [...(executablePath ? [] : ['.']), ...displayFlags, '--user-data-dir=' + join(dir, 'profile')],
     timeout: 40000,
     chromiumSandbox: true,
   });

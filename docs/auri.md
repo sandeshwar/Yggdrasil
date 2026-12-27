@@ -1,6 +1,6 @@
 # Auri
 
-For stack traces and failing CI checks, start with [Trace a failure](incident.md).
+For stack traces, captured spans and failing CI checks, start with [Trace a failure](incident.md). Inspect ranked hypotheses, build a regression test or [save a local checkpoint](incident.md#keep-a-checkpoint) and resume later.
 
 For a reproducible defect, [run a bounded repair loop](repair.md) with a fixed assertion and review the proposed diff.
 

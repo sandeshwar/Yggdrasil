@@ -64,6 +64,9 @@ jobs:
       - name: Verify team review and linked impact
         if: runner.os == 'macOS'
         run: node scripts/board-smoke.mjs
+      - name: Verify signed team reviews and catalog snapshots
+        if: runner.os == 'macOS'
+        run: node scripts/projects-smoke.mjs
       - name: Verify working tree changes and API evidence
         if: runner.os == 'macOS'
         run: node scripts/working-smoke.mjs

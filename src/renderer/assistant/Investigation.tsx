@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, type ReactNode } from 'react';
-import { ArrowLeft, ArrowUpRight, Route, NotebookPen, ChevronRight } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Route, NotebookPen, ChevronRight, FlaskConical } from 'lucide-react';
 import type { Workspace } from '../../shared/platform';
 import type { Connection, Reference, Attachment } from '../../shared/assistant';
 import { inquiryPrompt, catalog, type InquiryAnswer } from '../../shared/inquiry';
@@ -7,11 +7,12 @@ import { memoryLimit, type MemoryEntry, type RecallQuery } from '../../shared/re
 import { api, message, download, type Go } from '../ui';
 import { record } from './recording';
 import { brief, research, type ResearchResult } from './agent';
+import { Casebook } from './Casebook';
 import { FailureInput, FailureFindings } from './FailureView';
 import { traceFailure, type FailureReport, type Incident } from './failure';
 import './investigation.css';
 
-export type Handoff = { question: string; samples: Attachment[] };
+export type Handoff = { question: string; samples: Attachment[]; reproduce?: boolean };
 type Props = {
   workspace: Workspace;
   pin: Reference;
@@ -54,6 +55,21 @@ export function Investigation({
   const [useNotes, refer] = useState(true);
   const output = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
+  const sources = useRef(new Map<string, HTMLDetailsElement>());
+  const checkpoint = results?.evidence.length
+    ? {
+        title: results.incident?.runtime ? 'Investigation' : (results.incident?.label ?? 'Investigation'),
+        refs: results.evidence.map(({ path, line }) => ({ path, line })),
+      }
+    : undefined;
+  function inspect(path: string) {
+    const excerpt = sources.current.get(path);
+    if (excerpt) {
+      excerpt.open = true;
+      excerpt.querySelector('summary')?.focus();
+      excerpt.scrollIntoView({ block: 'nearest' });
+    }
+  }
   const busy = !!status || saving;
   const excerpts =
     results?.evidence.filter((item) => selected.includes(item.path)).map((item) => item.sample) ?? [];
@@ -78,14 +94,19 @@ export function Investigation({
         );
     return () => {
       alive = false;
+    };
+  }, [id, workspace.summary?.updated]);
+  useEffect(
+    () => () => {
       running.current?.abort();
       bridge?.cancel();
-    };
-  }, [id]);
+    },
+    [id],
+  );
   useEffect(() => {
     select([]);
     respond(undefined);
-  }, [connection.endpoint]);
+  }, [connection.endpoint, connection.model]);
   function stop() {
     running.current?.abort();
     running.current = undefined;
@@ -117,21 +138,32 @@ export function Investigation({
   }
   const generation = useRef(workspace.summary?.updated);
   useEffect(() => {
-    if (!incident || generation.current === workspace.summary?.updated) return;
+    if (generation.current === workspace.summary?.updated) return;
     generation.current = workspace.summary?.updated;
     if (running.current || results) {
       stop();
       clearEvidence();
-      inform('The index changed. Trace again to review current source.');
+      inform(
+        incident
+          ? 'The index changed. Trace again to review current source.'
+          : 'The index changed. Run another investigation to review current source.',
+      );
     }
   }, [workspace.summary?.updated]);
-  function trace(log: string, history: boolean) {
-    if (!incident) return;
+  function trace(log: string, history: boolean, resume?: { title: string; refs: Reference[] }) {
+    if (!incident && !resume) return;
     run(async (signal) => {
       clearEvidence();
       const result = await traceFailure(
         api(),
-        { log, history, ci: incident.ci ? pin : undefined, changes: workspace.changes },
+        {
+          log,
+          history,
+          resume,
+          runtime: !resume && incident?.runtime ? pin : undefined,
+          ci: !resume && incident?.ci ? pin : undefined,
+          changes: workspace.changes,
+        },
         signal,
         setStatus,
       );
@@ -187,7 +219,8 @@ export function Investigation({
       }
     });
   }
-  const [anchors, anchor] = useState<Reference[]>();
+  const [anchors, anchor] = useState<{ refs: Reference[]; generation: number }>();
+  const staleDraft = !!anchors && anchors.generation !== workspace.summary.updated;
   async function update(request: RecallQuery) {
     if (busy) return;
     save(true);
@@ -220,12 +253,29 @@ export function Investigation({
     );
   }
   const related = memories.filter((entry) => results?.memories.includes(entry.id));
-  const description = results ? (answer ? answer.answer + '\n\n' : '') + brief(results) : '';
+  const description = results
+    ? [
+        answer?.answer,
+        brief(results),
+        ...(results.incident?.hypotheses.flatMap((h) => [
+          h.path + ' L' + h.line + ' · ' + h.claim,
+          h.support.join(' · '),
+          h.challenge,
+        ]) ?? []),
+        ...(results.incident?.values.map((h) => h.path + ' L' + h.line + ' · ' + h.text) ?? []),
+        ...(results.incident?.checks.map((h) => h.path + ' L' + h.line + ' · ' + h.text) ?? []),
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+    : '';
   function createDraft() {
     if (!results) return;
     name(results.question.slice(0, 140));
     edit(description.slice(0, 8000));
-    anchor(results.evidence.map(({ path, line }) => ({ path, line })));
+    anchor({
+      refs: results.evidence.map(({ path, line }) => ({ path, line })),
+      generation: workspace.summary.updated,
+    });
     requestAnimationFrame(() => editor.current?.focus());
   }
   const listed = memories.filter((entry) =>
@@ -329,6 +379,18 @@ export function Investigation({
               </fieldset>
             </>
           )}
+          {bridge && id !== 'demo' && (
+            <Casebook
+              key={id}
+              workspace={id}
+              generation={workspace.summary.updated}
+              busy={busy}
+              onBusy={save}
+              checkpoint={checkpoint}
+              onMemory={setMemories}
+              onResume={(entry) => trace('', false, entry)}
+            />
+          )}
           {results && (
             <>
               <h3>Evidence · {results.evidence.length}</h3>
@@ -362,7 +424,12 @@ export function Investigation({
                       </div>
                     )}
                   </div>
-                  <details>
+                  <details
+                    ref={(element) => {
+                      if (element) sources.current.set(item.path, element);
+                      else sources.current.delete(item.path);
+                    }}
+                  >
                     <summary className="wrap">
                       {item.why}
                       {item.test ? ' · test candidate' : ''}
@@ -378,9 +445,29 @@ export function Investigation({
               ))}
               {bridge && results.evidence.length > 0 && (
                 <>
+                  {diagnose && results.incident && (
+                    <div className="reproduction">
+                      <h3>Reproduce and verify</h3>
+                      <p>
+                        Select the implementation and its dependencies above. Open the regression builder in
+                        diagnosis to test the original JS or TS behavior and check a proposed fix. The
+                        excerpts start read-only.
+                      </p>
+                      <button
+                        className="small"
+                        disabled={busy || !results.question.trim() || !excerpts.length}
+                        onClick={() =>
+                          diagnose({ question: results.question, samples: excerpts, reproduce: true })
+                        }
+                      >
+                        <FlaskConical size={15} /> Build regression test
+                      </button>
+                      <p>Opening the builder runs no code and sends no model request.</p>
+                    </div>
+                  )}
                   <h3>Model review · {excerpts.length} selected</h3>
                   <fieldset disabled={busy}>
-                    {incident && (
+                    {(incident || results.incident?.resumed) && (
                       <label>
                         Question for the model or diagnosis
                         <textarea
@@ -476,7 +563,12 @@ export function Investigation({
             {results && (
               <>
                 {results.incident ? (
-                  <FailureFindings report={results.incident} summary={results.summary} source={source} />
+                  <FailureFindings
+                    report={results.incident}
+                    summary={results.summary}
+                    source={source}
+                    inspect={inspect}
+                  />
                 ) : (
                   <>
                     <h3>Local findings</h3>
@@ -590,18 +682,28 @@ export function Investigation({
                   />
                 </label>
                 <small className="wrap">
-                  {anchors ? anchors.length + ' evidence links' : pin.path + ' · L' + pin.line}
+                  {anchors ? anchors.refs.length + ' evidence links' : pin.path + ' · L' + pin.line}
                 </small>
+                {staleDraft && (
+                  <p role="status" className="warning wrap">
+                    The draft cites an older index. Review the text and replace the old links or discard this
+                    draft.{' '}
+                    <button className="small" onClick={() => anchor(undefined)}>
+                      Use pinned line instead
+                    </button>
+                  </p>
+                )}
                 <div className="auri-options">
                   <button
                     className="small"
-                    disabled={!title.trim() || !note.trim()}
+                    disabled={staleDraft || !title.trim() || !note.trim()}
                     onClick={() =>
                       update({
                         workspace: id,
                         type: 'recall',
                         action: 'save',
-                        draft: { title, note, refs: anchors ?? [pin] },
+                        generation: workspace.summary.updated,
+                        draft: { title, note, refs: anchors?.refs ?? [pin] },
                       })
                     }
                   >

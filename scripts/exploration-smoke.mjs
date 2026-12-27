@@ -1,3 +1,4 @@
+import { displayFlags } from './display.mjs';
 // End-to-end check with a disposable checkout and a local model fixture.
 // Never uses application credentials, installed models or the caller's project.
 import assert from 'node:assert/strict';
@@ -68,7 +69,7 @@ try {
   const executablePath = process.env.YGGDRASIL_EXECUTABLE;
   app = await _electron.launch({
     executablePath,
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + path.join(dir, 'profile')],
+    args: [...(executablePath ? [] : ['.']), ...displayFlags, '--user-data-dir=' + path.join(dir, 'profile')],
     timeout: 40000,
     chromiumSandbox: true,
   });

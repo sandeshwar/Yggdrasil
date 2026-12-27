@@ -1,3 +1,7 @@
+import { identity, openTeam } from './team.js';
+import { Worker } from 'node:worker_threads';
+import type { CatalogShard } from '../shared/catalog.js';
+import { EditJournal } from './assistant/journal.js';
 import { NodeDebugger } from './debugger/index.js';
 import { ReviewBoard } from './board.js';
 import type { BoardRequest } from '../shared/board.js';
@@ -64,6 +68,31 @@ const repositories = new Repositories(
     emit('project:update', status);
   },
 );
+const journal = new EditJournal(app.getPath('userData'));
+async function checkRecovery() {
+  try {
+    const rows = journal.read();
+    if (!rows) return;
+    const result = await dialog.showMessageBox({
+      type: 'warning',
+      title: 'Interrupted Auri edit',
+      message: 'Review an interrupted multi-file edit',
+      detail:
+        rows.map((r) => join(r.root, r.file)).join('\n') +
+        '\n\nRestore the originals or keep the files as they are now. Both choices check for subsequent edits. Postponing keeps the recovery copies and blocks new multi-file edits until you restart.',
+      buttons: ['Decide on restart', 'Restore originals', 'Keep current files'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (result.response === 1 || result.response === 2) journal.recover(result.response === 1);
+  } catch {
+    dialog.showErrorBox(
+      'Auri recovery paused',
+      'A file changed or could not be verified. Inspect the recovery records and backups before proceeding.\n' +
+        journal.file,
+    );
+  }
+}
 const assistant = new AssistantController(
   () => (operation ? undefined : active),
   async (file, undo) => {
@@ -85,6 +114,7 @@ const assistant = new AssistantController(
     return response === 1;
   },
   repositories,
+  journal,
 );
 let recent: Project[] = [];
 const data = app.getPath('userData');
@@ -338,6 +368,49 @@ else
       if (enabled !== undefined) repositories.monitor(enabled);
       return repositories.status(current.status(enabled));
     });
+    let loadingCatalog = false;
+    ipcMain.handle('catalog:open', async (e, id) => {
+      check(e);
+      const current = requireWorkspace(id);
+      const owner = win;
+      if (!owner || loadingCatalog || id === 'demo')
+        throw new Error('Open a workspace or wait for the current import.');
+      loadingCatalog = true;
+      try {
+        const selection = await dialog.showOpenDialog(owner, {
+          title: 'Open a folder of Yggdrasil catalog snapshots',
+          properties: ['openDirectory'],
+        });
+        if (selection.canceled || !selection.filePaths[0]) return null;
+        if (win !== owner || requireWorkspace(id) !== current) throw new Error('Workspace changed.');
+        const worker = new Worker(new URL('./catalogWorker.js', import.meta.url), {
+          workerData: selection.filePaths[0],
+          resourceLimits: { maxOldGenerationSizeMb: 384 },
+        });
+        try {
+          const result = await new Promise<CatalogShard[]>((resolve, reject) => {
+            const timer = setTimeout(
+              () => reject(new Error('Catalog import timed out. Try a smaller folder.')),
+              30000,
+            );
+            worker.once('message', ({ shards, error }) =>
+              error ? reject(new Error(error)) : resolve(shards),
+            );
+            worker.once('error', () => reject(new Error('Catalog could not be read.')));
+            worker.once('exit', () => {
+              clearTimeout(timer);
+              reject(new Error('Catalog import stopped.'));
+            });
+          });
+          if (win !== owner || requireWorkspace(id) !== current) throw new Error('Workspace changed.');
+          return result;
+        } finally {
+          await worker.terminate();
+        }
+      } finally {
+        loadingCatalog = false;
+      }
+    });
     ipcMain.handle('fleet:request', (e, req) => {
       check(e);
       const current = requireWorkspace(req?.workspace);
@@ -366,6 +439,12 @@ else
       check(e);
       return inspector.request(requireWorkspace(req?.workspace), req);
     });
+    ipcMain.handle('board:identity', (e, id) => {
+      check(e);
+      requireWorkspace(id);
+      if (id === 'demo') throw new Error('Open a local workspace first.');
+      return identity(data).key;
+    });
     ipcMain.handle('board:request', (e, req: BoardRequest) => {
       check(e);
       const session = requireWorkspace(req?.workspace);
@@ -377,8 +456,47 @@ else
       }
       return board.request(req, {
         current,
+        team: async () => {
+          const result = await dialog.showOpenDialog(owner, {
+            title: 'Choose a trusted local team roster',
+            properties: ['openFile'],
+            filters: [{ name: 'Team roster', extensions: ['json'] }],
+          });
+          current();
+          if (result.canceled || !result.filePaths[0]) return;
+          const team = openTeam(data, result.filePaths[0]);
+          const answer = await dialog.showMessageBox(owner, {
+            type: 'question',
+            title: 'Verify project access',
+            message: 'Use this trusted roster?',
+            detail:
+              result.filePaths[0] +
+              '\n\nProject ' +
+              team.access.project +
+              '\n' +
+              team.access.name +
+              ' · ' +
+              team.access.role +
+              ' · ' +
+              team.access.members.length +
+              ' members\n\nChoose a roster supplied independently by a trusted administrator. Anyone who controls it can assign names and roles.',
+            buttons: ['Cancel', 'Choose board folder'],
+            defaultId: 0,
+            cancelId: 0,
+          });
+          if (answer.response === 1) return team;
+        },
         protectedRoots: () => [data, ...repositories.list().map((r) => repositories.resolve(r.alias).root)],
-        version: async (path) => (await session.query({ type: 'fileVersion', path })) as string,
+        version: async (path) => {
+          if (
+            req.kind === 'publish' &&
+            req.change.line &&
+            !((await session.query({ type: 'source', path, start: req.change.line, count: 1 })) as string[])
+              .length
+          )
+            throw new Error('Choose a line within the current file.');
+          return (await session.query({ type: 'fileVersion', path })) as string;
+        },
         choose: async () => {
           const { filePaths, canceled } = await dialog.showOpenDialog(owner, {
             title: 'Select a trusted review folder',
@@ -518,6 +636,7 @@ else
     ipcMain.on('project:cancel', (e) => {
       if (trusted(e)) cancel();
     });
+    await checkRecovery();
     show();
     app.on('activate', () => {
       if (!win) show();

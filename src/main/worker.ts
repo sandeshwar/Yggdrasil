@@ -9,6 +9,7 @@ import { investigate } from '../shared/investigate.js';
 import { timeline } from './analysis/timeline.js';
 import { inspect } from '../shared/inspection.js';
 import { knowledge } from '../shared/knowledge.js';
+import { reviewProof } from './analysis/reviewProof.js';
 import { working } from './analysis/working.js';
 import { review } from './analysis/review.js';
 import { workerData, parentPort } from 'node:worker_threads';
@@ -75,6 +76,10 @@ function execute(q: Query): Results[keyof Results] {
       return knowledge(index, q);
     case 'timeline':
       return timeline(root, q);
+    case 'catalog':
+      return index.catalog('local');
+    case 'reviewProof':
+      return reviewProof(root, index, q);
     case 'working':
       return working(root, index, q);
     case 'review':

@@ -1,3 +1,4 @@
+import { CaseNote } from '../renderer/overview/Team';
 import { afterEach, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { Board } from '../renderer/overview/Board';
@@ -162,4 +163,35 @@ it('preserves the option to open in memory and only asks for the cached list on 
   fireEvent.click(screen.getByText('Reopen 1 saved link'));
   await waitFor(() => expect(update).toHaveBeenCalledWith(repos));
   expect(request.mock.calls.map(([r]) => r.kind)).toEqual(['saved', 'restoreCached', 'restore']);
+});
+
+it('previews current Auri notes on demand and appends only the chosen text to a private draft', async () => {
+  const insert = vi.fn();
+  const query = vi.fn(async () => [
+    {
+      id: 'a',
+      refs: [{ path: 'cart.ts', line: 7, state: 'current' }],
+      title: 'Missing total',
+      note: 'Check the fallback',
+    },
+    { id: 'b', refs: [{ path: 'cart.ts', line: 7, state: 'changed' }], title: 'Obsolete', note: 'Old' },
+    { id: 'c', refs: [{ path: 'other.ts', line: 1, state: 'current' }], title: 'Unrelated', note: 'Hidden' },
+  ]);
+  vi.stubGlobal('yggdrasil', { query });
+  render(<CaseNote workspace="project" generation={123} path="cart.ts" existing="Draft" insert={insert} />);
+  expect(query).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Add from Auri history'));
+  const add = await screen.findByText('Insert into unsent note · Line 7');
+  expect(query).toHaveBeenCalledWith({
+    type: 'recall',
+    workspace: 'project',
+    generation: 123,
+    action: 'list',
+    scope: 'cases',
+  });
+  expect(insert).not.toHaveBeenCalled();
+  expect(screen.queryByText(/Obsolete|Unrelated/)).toBeNull();
+  fireEvent.click(add);
+  expect(insert).toHaveBeenCalledWith('Draft\n\nMissing total\nCheck the fallback', 7);
+  expect(query).toHaveBeenCalledTimes(1);
 });

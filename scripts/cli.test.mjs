@@ -93,3 +93,44 @@ test('knowledge graph and diagnostics use indexed source and reject malformed CL
   assert.notEqual(exec(['review', '../bad']).status, 0);
   assert.notEqual(exec(['inspect', 'api.ts', '--callers']).status, 0);
 });
+
+test('review-architecture compares pinned trees without scanning the checkout or creating a cache', (t) => {
+  const { root, run, exec, cache } = fixture(t);
+  const git = (...args) => {
+    const result = spawnSync(
+      'git',
+      [
+        '-C',
+        root,
+        '-c',
+        'user.name=QA',
+        '-c',
+        'user.email=qa@example.invalid',
+        '-c',
+        'core.hooksPath=.none',
+        '-c',
+        'commit.gpgsign=false',
+        ...args,
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git('init', '-q');
+  git('add', '--all');
+  git('commit', '-qm', 'before');
+  const first = git('rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(root, 'api.ts'), 'export const port = 3000;');
+  git('commit', '-qam', 'after');
+  const last = git('rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(root, 'api.ts'), "import './db';");
+  const data = run('review-architecture');
+  assert.equal(data.head, last);
+  assert.equal(data.mergeBase, first);
+  assert.equal(data.removed, 1);
+  assert.equal(data.changes[0].target, 'db.ts');
+  assert.equal(data.impact[0].path, 'start.ts');
+  assert.notEqual(exec(['review-architecture', first, last, '../outside']).status, 0);
+  assert.equal(fs.existsSync(cache), false);
+});

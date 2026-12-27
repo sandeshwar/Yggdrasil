@@ -171,6 +171,7 @@ export default function Overview({ workspace, go, openReview, recorded, ask, com
         key={workspace.id}
         workspace={workspace.id}
         bridge={board}
+        generation={workspace.summary.updated}
         initial={assignment}
         files={data?.files ?? []}
         back={() => assign(undefined)}

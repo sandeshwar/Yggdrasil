@@ -1,0 +1,140 @@
+.catalog {
+  container-type: inline-size;
+  margin: 16px 0;
+  color: var(--body);
+  font-size: 13px;
+}
+.catalog h3 {
+  font-size: 16px;
+  letter-spacing: -0.025em;
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.catalog h4 {
+  margin: 23px 0 8px;
+  font-size: 13px;
+}
+.catalog p {
+  margin: 6px 0;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.catalog p.warning {
+  color: var(--warning);
+}
+.cat-head,
+.cat-controls,
+.cat-controls label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cat-head > :first-child,
+.cat-controls label {
+  flex: 1 1 190px;
+}
+.cat-controls {
+  padding: 12px 0;
+  border-block: 1px solid var(--line);
+  margin-top: 16px;
+}
+.cat-controls label {
+  padding: 7px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  flex-wrap: nowrap;
+}
+.cat-controls input {
+  width: 0;
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: var(--ink);
+}
+.cat-controls button {
+  padding: 6px 9px;
+}
+.catalog [aria-pressed='true'] {
+  background: var(--wash);
+  color: var(--ink);
+}
+.cat-guide {
+  background: var(--wash);
+  padding: 12px 14px;
+  margin: 8px 0;
+}
+.catalog code,
+.cat-row small,
+.cat-grid aside small {
+  font: 12px var(--mono);
+  overflow-wrap: anywhere;
+}
+.cat-grid {
+  display: grid;
+  grid-template-columns: minmax(160px, 29%) minmax(0, 1fr);
+}
+.cat-grid aside {
+  border-right: 1px solid var(--line);
+  max-height: 55vh;
+  padding: 10px 8px 12px 0;
+}
+.cat-grid aside button {
+  display: grid;
+  text-align: left;
+  gap: 5px;
+  width: 100%;
+  padding: 10px;
+  border-radius: 3px;
+  overflow-wrap: anywhere;
+}
+.cat-grid aside small,
+.cat-row small,
+.cat-grid article > code {
+  color: var(--muted);
+}
+.cat-grid article {
+  padding: 18px 0 0 20px;
+}
+.cat-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 7px 15px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  overflow-wrap: anywhere;
+  width: 100%;
+}
+.cat-row > :first-child {
+  flex: 1 1 120px;
+}
+.cat-row:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.cat-row [data-state] {
+  font-weight: 500;
+  color: var(--muted);
+}
+.cat-row [data-state='mismatch'] {
+  color: var(--warning);
+}
+.cat-row [data-state='compatible'] {
+  color: var(--success);
+}
+@container (max-width:690px) {
+  .cat-grid {
+    grid-template-columns: 1fr;
+  }
+  .cat-grid aside {
+    max-height: 180px;
+    border-bottom: 1px solid var(--line);
+    border-right: 0;
+  }
+  .cat-grid article {
+    padding-left: 0;
+  }
+}

@@ -1,3 +1,4 @@
+import { displayFlags } from './display.mjs';
 // End-to-end checks run in a disposable worktree, with a fresh app profile.
 import { _electron } from 'playwright-core';
 import { mkdtemp, writeFile, mkdir, rm, unlink } from 'node:fs/promises';
@@ -58,7 +59,7 @@ try {
   const executablePath = process.env.YGGDRASIL_EXECUTABLE;
   app = await _electron.launch({
     executablePath,
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + join(temp, 'profile')],
+    args: [...(executablePath ? [] : ['.']), ...displayFlags, '--user-data-dir=' + join(temp, 'profile')],
     chromiumSandbox: true,
     timeout: 60000,
   });

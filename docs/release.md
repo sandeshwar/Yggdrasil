@@ -1,6 +1,6 @@
 # Release checks
 
-Run checks on clean, supported hosts using the Node version specified in the README. Keep build commands sequential because the build cleans its output directories. Chromium and Electron checks require a graphical session and a working Chromium sandbox.
+Run checks on clean, supported hosts using the Node version specified in the README. Keep build commands sequential because the build cleans its output directories. Electron checks require a working Chromium sandbox. On Linux set `YGGDRASIL_HEADLESS=1` to use Chromium’s virtual display for scripted Electron checks. On other hosts use a graphical session.
 
 ## Verify locally
 
@@ -19,6 +19,8 @@ Run `node scripts/package.mjs` after building, or use `npm run package` to rebui
 The default package disables and reads back three Electron fuses. The executable cannot be switched into Node mode using ELECTRON_RUN_AS_NODE, load Node options through NODE_OPTIONS, or accept main-process Node inspector arguments. These settings leave intentional [attachment to a separate local Node process](debugger.md) available. The development runtime remains unchanged.
 
 For Playwright checks that must attach to a packaged main process, build a separate test package with `node scripts/package.mjs --test-driver`. It lives under `release/qa` and retains Node inspector access. Set `YGGDRASIL_EXECUTABLE` to that executable when running the interactive walkthroughs. Never distribute this QA copy. Clear the variable for tests of the development runtime.
+
+For staging and verifying signed archives, checking for updates from a local manifest and authorizing a rollback, follow [the distribution guide](distribution.md).
 
 ## Deployment responsibility
 

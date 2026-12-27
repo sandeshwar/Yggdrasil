@@ -4,9 +4,10 @@ import { attemptLimit, repairMessages, type RepairLog, type Scope } from '../../
 import { suites, type ProjectChecks, type Suite } from '../../shared/projectChecks';
 import { TestBuilder } from './TestBuilder';
 import { probeLimit, type VerificationOutcome } from '../../shared/verification';
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 
 export function RepairForm({
+  reproduce,
   files,
   report,
   probe,
@@ -16,6 +17,7 @@ export function RepairForm({
   original,
   test,
 }: {
+  reproduce?: boolean;
   files: Scope[];
   report: string;
   probe: string;
@@ -26,6 +28,19 @@ export function RepairForm({
   test: () => void;
 }) {
   const [attempts, setAttempts] = useState(2);
+  const panel = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (!reproduce || !panel.current) return;
+    const target = panel.current;
+    target.open = true;
+    const builder = target.querySelector('details');
+    if (builder) builder.open = true;
+    const id = requestAnimationFrame(() => {
+      target.querySelector('summary')?.focus();
+      target.scrollIntoView({ block: 'start' });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [reproduce]);
   const reason = !report.trim()
     ? 'Describe the bug first.'
     : !files.some((f) => f.editable)
@@ -36,7 +51,7 @@ export function RepairForm({
           ? 'Add an assertion that fails on the original code.'
           : '';
   return (
-    <details className="lab-repair">
+    <details className="lab-repair" ref={panel}>
       <summary>Resolve with Auri</summary>
       <p>
         Reproduce the bug locally. If an assertion fails, let Auri propose and test a fix. You review the diff

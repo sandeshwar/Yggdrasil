@@ -1,3 +1,5 @@
+import type { CatalogSource, CatalogShard } from './catalog.js';
+import type { ReviewProofQuery, ReviewProofResult } from './reviewProof.js';
 import type { BoardBridge } from './board.js';
 import type { ReachQuery, ReachResult } from './reach.js';
 import type { Overview, OverviewQuery } from './overview.js';
@@ -120,6 +122,8 @@ export type Query =
   | DataflowQuery
   | KnowledgeQuery
   | TimelineQuery
+  | ReviewProofQuery
+  | { type: 'catalog' }
   | WorkingQuery
   | ReviewQuery
   | { type: 'inspect'; path: string }
@@ -146,6 +150,8 @@ export interface Results {
   dataflow: DataflowResult;
   evolution: EvolutionResult;
   knowledge: KnowledgeResult;
+  reviewProof: ReviewProofResult;
+  catalog: CatalogShard;
   working: WorkingResult;
   review: ReviewResult;
   timeline: TimelineResult;
@@ -163,6 +169,7 @@ export interface Results {
 export type ThemePreference = 'light' | 'dark' | 'system';
 
 export interface Platform {
+  catalog?: CatalogSource;
   board?: BoardBridge;
   fleet?: FleetBridge;
   monitor?: {

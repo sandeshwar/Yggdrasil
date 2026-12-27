@@ -3,7 +3,8 @@ import { afterEach, it, expect, vi, describe } from 'vitest';
 import { GitHub } from '../main/github.js';
 import { validRepository, validGitHubPath, type GitHubRequest } from '../shared/github';
 import { GitHubReview } from '../renderer/github/GitHubReview';
-import type { Workspace } from '../shared/platform';
+import type { Workspace, Query } from '../shared/platform';
+import type { CheckoutProof } from '../shared/reviewProof';
 
 const head = 'a'.repeat(40),
   base = 'b'.repeat(40);
@@ -257,9 +258,14 @@ const workspace = (): Workspace => ({
 });
 function setup(overrides?: Record<string, unknown>) {
   const { github, fetch } = mocked(overrides);
-  const query = vi.fn(async () => ({ path: 'cart.ts', lines: 3 }));
+  const match: CheckoutProof = { kind: 'checkout', head, match: true, path: 'cart.ts' };
+  const query = vi.fn(async (input: Query) =>
+    input.type === 'review'
+      ? { base, head, patch: { path: 'cart.ts', matchesWorkspace: true } }
+      : (match as CheckoutProof),
+  );
   vi.stubGlobal('yggdrasil', { github, query });
-  const props = { workspace: workspace(), go: vi.fn(), ask: vi.fn(), compare: vi.fn() };
+  const props = { workspace: workspace(), go: vi.fn(), ask: vi.fn(), compare: vi.fn(), onAnalyze: vi.fn() };
   const tab = render(<GitHubReview {...props} />);
   const repo = screen.getByLabelText('GitHub repository');
   fireEvent.change(repo, { target: { value: context.repository } });
@@ -311,6 +317,36 @@ describe('GitHub review', { timeout: 15000 }, () => {
     fireEvent.click(screen.getByText('Clear session'));
     expect(screen.queryByText(note.message)).toBeNull();
     expect(screen.getByLabelText('GitHub repository')).toHaveValue('');
+  });
+  it('checks the exact PR head before a local jump and offers only the local comparison for Auri patch review', async () => {
+    const { props, query } = setup();
+    fireEvent.change(screen.getByLabelText('Pull request number'), { target: { value: '5' } });
+    fireEvent.click(screen.getByText('Open PR'));
+    const analyze = await screen.findByText('Review patch with Auri');
+    query.mockResolvedValueOnce({ kind: 'checkout', head, match: false, reason: 'Local changes' });
+    fireEvent.click(analyze);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Local changes');
+    expect(query).toHaveBeenCalledWith({
+      type: 'reviewProof',
+      kind: 'checkout',
+      head,
+      path: 'cart.ts',
+      line: 1,
+    });
+    expect(props.onAnalyze).not.toHaveBeenCalled();
+    fireEvent.click(analyze);
+    await waitFor(() => expect(props.onAnalyze).toHaveBeenCalledWith('cart.ts', base, head));
+    expect(query).toHaveBeenLastCalledWith({ type: 'review', path: 'cart.ts', base, head });
+    expect(props.ask).not.toHaveBeenCalled();
+  });
+  it('does not open a workspace file when the loaded head cannot be confirmed', async () => {
+    const { props, query } = setup();
+    query.mockResolvedValueOnce({ kind: 'checkout', head: base, match: true, path: 'cart.ts' });
+    fireEvent.change(screen.getByLabelText('Pull request number'), { target: { value: '5' } });
+    fireEvent.click(screen.getByText('Open PR'));
+    fireEvent.click(await screen.findByText('Open local file'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cannot verify');
+    expect(props.go).not.toHaveBeenCalled();
   });
   it('rejects unavailable local destinations without navigating', async () => {
     const { props, query } = setup();

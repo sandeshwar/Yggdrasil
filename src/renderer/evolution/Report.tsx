@@ -34,7 +34,10 @@ export function Report({
       if (file.size > coverageLimit) throw new Error('Choose a coverage report up to 2 MiB.');
       const text = await file.text();
       if (seq !== request.current) return;
-      load(parseCoverage(text, tip));
+      const next = parseCoverage(text, tip);
+      if (next.commit !== undefined && next.commit !== head)
+        throw new Error('The coverage commit does not match this snapshot.');
+      load(next);
     } catch (e) {
       if (seq === request.current) warn(e instanceof Error ? e.message : 'Cannot read this coverage report.');
     }
@@ -68,7 +71,8 @@ export function Report({
           <small>
             {number(report.files.size)} matched {report.files.size === 1 ? 'file' : 'files'} ·{' '}
             {number(report.skipped)} skipped {report.skipped === 1 ? 'class' : 'classes'} · Applied to{' '}
-            {head.slice(0, 8)} inventory only. Report revision unverified.{' '}
+            {head.slice(0, 8)} inventory only.{' '}
+            {report.commit ? 'Report commit matches this snapshot.' : 'Report revision unverified.'}{' '}
             {!active && 'Return to the latest snapshot for overlays.'}
           </small>
           <button

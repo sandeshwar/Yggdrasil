@@ -72,6 +72,8 @@ export function initialize(db: DatabaseSync, root: string): void {
     db.exec(
       'CREATE INDEX IF NOT EXISTS package_consumers ON dependencies(specifier,src,line) WHERE target IS NULL',
     );
+    db.exec(`CREATE INDEX IF NOT EXISTS package_manifests ON files(path,bytes)
+      WHERE path='package.json' OR path GLOB '*/package.json'`);
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');

@@ -38,7 +38,8 @@ async function setup() {
 }
 it('follows a request through same-file evidence to tables and foreign keys, with source and Auri handoff', async () => {
   const { query, go, ask } = await setup();
-  await screen.findByRole('region', { name: 'System map' });
+  // This first render waits for an actual in-memory systems scan.
+  await screen.findByRole('region', { name: 'System map' }, { timeout: 5000 });
   expect(screen.getByText('4 candidate links')).toBeInTheDocument();
   const diagram = () => within(screen.getByRole('region', { name: 'System map' }));
   expect(diagram().getByRole('button', { name: /Client · GET/ })).toHaveTextContent('/api/orders/3');

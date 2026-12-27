@@ -1,3 +1,4 @@
+import type { IncidentInput } from './failure';
 import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { AudioLines, Maximize2, Minimize2, X, Pin } from 'lucide-react';
 import type { Detail, Workspace } from '../../shared/platform';
@@ -9,7 +10,7 @@ import './dock.css';
 const Assistant = lazy(() => import('./Assistant'));
 export type AuriFocus = Reference & {
   linked?: Reference & { repo: string };
-  incident?: true;
+  incident?: true | IncidentInput;
   comparison?: { base: string; head: string };
   task?: 'Improve' | 'Debug' | 'Review';
 };

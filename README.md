@@ -24,6 +24,9 @@ For [browser mode](docs/browser.md), use `npm run dev:renderer` after `npm ci`. 
 
 | Goal | Where to start |
 | --- | --- |
+| Search across teams | [Architecture → Systems → Catalog](docs/catalog.md) combines independently indexed repositories with local packages and checks declared version compatibility |
+| Verify team updates | [Overview → Review board → Verified reviews](docs/teams.md) signs assignments and line comments and filters work by reviewer |
+| Compare architecture | [Review → Changes](docs/review.md) examines historical imports, callers and coverage for a specific commit |
 | Trace a failure | [Auri → Trace a failure](docs/incident.md) matches stack frames or CI annotations to source, tests and recent edits |
 | Review work before committing | [Review → Changes](docs/changes.md) separates staged, unstaged and committed patches and highlights possible contract changes |
 | Assign reviews | [Overview → Review board](docs/board.md) connects teammates through a trusted shared folder and checks file revisions |
@@ -32,7 +35,7 @@ For [browser mode](docs/browser.md), use `npm run dev:renderer` after `npm ci`. 
 | Catch a broken import after an edit | On desktop, open [Auri](docs/auri.md) and expand **Since last index** to inspect affected callers and investigate locally. Create a regression with [Generate regression tests](docs/repair.md) |
 | Browse multiple checkouts | Under [Architecture → Systems → Repositories](docs/linked.md), link folders, check cross-package impact and optionally cache indexes |
 | Follow a recorded service failure | Import an [OTLP trace](docs/requests.md) in **Architecture → Systems → Requests**. Check the service crossings and jump to an indexed source or possible handler |
-| Inspect a live Node process | On desktop, open a local checkout and choose [Flow → Live debugger](docs/debugger.md) for breakpoints, stepping, stack frames and opt-in variable previews |
+| Debug a running process | [Flow → Live debugger](docs/debugger.md) supports Node and local Debug Adapter Protocol connections for Python, Go, Java and Rust. Investigate stopped locations with Auri |
 | Follow a request across services | [Architecture → Systems](docs/systems.md) connects HTTP calls and routes, SQL and Prisma schemas, and message publishers and subscribers. Try the demo order service |
 | Assess a refactor | [Architecture → Refactoring simulator](docs/simulation.md) compares moves, deletions, dependency changes and boundary rules without saving edits |
 | Reproduce and fix a bug | [Auri → Diagnose a bug → Resolve with Auri](docs/repair.md) tests up to three model proposals against a fixed regression probe and supports optional isolated project checks |
@@ -107,6 +110,7 @@ Read [CLI commands and cache controls](docs/cli.md) for more options. Pass `--no
 | `npm run test:connected` | Exercise shared reviews, cross-package impact, working tree review, live OTLP and Auri failure investigation |
 | `npm run benchmark:incidents` | Check retrieval and citations on fixtures, with optional historical Vue cases described in the [benchmark guide](docs/incident.md) |
 | `npm run test:continuous` | Exercise the desktop monitor, overview, change review, saved checkouts and recorded requests |
+| `npm run benchmark:catalog -- 30` | Validate a 500-project catalog and test burst saves in a separate 5,000-file checkout |
 | `npm run benchmark:continuous -- 1000000` | Generate one million TypeScript files on disk, build a worker index and verify an automatic edit. [Resource requirements and measurements](docs/continuous.md) |
 | `npm run test:control` | Build and exercise the Node debugger, repair loop, systems, simulator and live feed. The Docker step is opt-in |
 | `npm run test:package` | Verify security settings and startup of an already packaged build in an isolated desktop profile |

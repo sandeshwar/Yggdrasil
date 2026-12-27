@@ -9,7 +9,7 @@ Use **Review → Time machine** on desktop to replay the file and folder structu
 3. Select a tile or ranked path for its statistics. **Explore folder** drills down within the same revision window. Use the parent arrow to return. Loading an explicit folder in the form instead asks Git for recent history scoped to that directory.
 4. Use **Compare revision** for the selected commit against its first parent, or **Compare from start** for the cumulative diff. Comparison opens the workspace-wide Review view. The compare icon beside a path opens the last revision that touched it. Selecting a path opens the current indexed source if available. History can include deleted paths or paths outside the current index.
 
-The map shows the largest 24 immediate children by tracked regular file count on a logarithmic area scale. The searchable ranking includes smaller children and deleted paths with changes in the window. Changed paths are ranked by cumulative churn. Excluded entries, symlinks and submodules do not count toward the inventory. Git's tracked tree may differ from the indexed working copy. File counts and paths describe directory structure. They do not measure the historical import graph.
+The map shows the largest 24 immediate children by tracked regular file count on a logarithmic area scale. The searchable ranking includes smaller children and deleted paths with changes in the window. Changed paths are ranked by cumulative churn. Excluded entries, symlinks and submodules do not count toward the inventory. Git's tracked tree may differ from the indexed working copy. File counts and paths describe directory structure. For historical imports, choose **Compare revision** and then [Compare architecture](review.md#compare-committed-architecture).
 
 ## Read the colors
 
@@ -26,7 +26,7 @@ A merge counts once under its author. A detected rename moves the file between f
 
 ## Import a coverage report
 
-Choose **Import coverage** and use Cobertura XML produced for the resolved head. Yggdrasil checks relative filenames against the committed inventory. It cannot verify the report revision. Import moves the cursor to the last snapshot. Earlier snapshots use the Git metrics only. The report stays in memory within this view. **Clear coverage** discards it.
+Choose **Import coverage** and use Cobertura XML produced for the resolved head. Yggdrasil checks relative filenames against the committed inventory. If the root `coverage` element includes a `commit` attribute, it must match the full resolved head. A missing attribute leaves the revision unverified. Use [Review coverage gaps](review.md#review-coverage-gaps) to require a commit and inspect new lines. Import moves the cursor to the last snapshot. Earlier snapshots use the Git metrics only. The report stays in memory within this view. **Clear coverage** discards it.
 
 The importer accepts up to 2 MiB and 10,000 classes. Omit DTDs, custom entity declarations and processing instructions. Use workspace-relative class filenames, even when exploring a subfolder. Absolute paths, unmatched names and classes without line information are skipped. Source roots are ignored. For example, a report for a tracked `src/cart.ts` file can contain the following data.
 

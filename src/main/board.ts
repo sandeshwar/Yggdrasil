@@ -1,3 +1,4 @@
+import type { Team } from './team.js';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { link, lstat, mkdir, open, realpath, unlink } from 'node:fs/promises';
@@ -18,7 +19,15 @@ const overlap = (parent: string, child: string) => {
 };
 const recordName = (n: number) => 'review-' + String(n).padStart(5, '0') + '.json';
 const maxBytes = 16384;
-type Room = { id: string; dir: string; name: string; inode: number; device: number; events: BoardEvent[] };
+type Room = {
+  team?: Team;
+  id: string;
+  dir: string;
+  name: string;
+  inode: number;
+  device: number;
+  events: BoardEvent[];
+};
 type Change = Extract<BoardRequest, { kind: 'publish' }>;
 type Current = () => void;
 
@@ -32,7 +41,12 @@ async function checkFolder(room: Room) {
   )
     throw new Error(invalid);
 }
-async function readEvent(file: string, sequence: number): Promise<BoardEvent | undefined> {
+async function readEvent(
+  file: string,
+  sequence: number,
+  team?: Team,
+  previous?: string,
+): Promise<BoardEvent | undefined> {
   const expected = await lstat(file).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw new Error(invalid);
   });
@@ -65,7 +79,20 @@ async function readEvent(file: string, sequence: number): Promise<BoardEvent | u
     )
       throw new Error(invalid);
     const { path, version, author, assignee, state, note, at } = raw;
-    return { path, version, author, assignee, state, note, at, sequence };
+    const event = {
+      path,
+      version,
+      author,
+      assignee,
+      state,
+      note,
+      at,
+      sequence,
+      ...(raw.line ? { line: raw.line } : {}),
+    };
+    if (team) return { ...event, proof: team.verify(event, raw.proof, previous) };
+    if (raw.proof !== undefined) throw new Error(invalid);
+    return event;
   } finally {
     await fd.close();
   }
@@ -84,10 +111,16 @@ export class ReviewBoard {
   }
   private async sync(room: Room) {
     try {
+      room.team?.current();
       await checkFolder(room);
       while (room.events.length < boardLimit) {
         const seq = room.events.length + 1;
-        const next = await readEvent(join(room.dir, recordName(seq)), seq);
+        const next = await readEvent(
+          join(room.dir, recordName(seq)),
+          seq,
+          room.team,
+          room.events[room.events.length - 1]?.proof,
+        );
         if (!next) break;
         room.events.push(next);
       }
@@ -97,11 +130,14 @@ export class ReviewBoard {
   }
   private snapshot(): BoardSnapshot {
     const room = this.room;
-    return room ? { name: room.name, room: room.id, events: room.events.slice() } : { events: [] };
+    return room
+      ? { name: room.name, room: room.id, team: room.team?.access, events: room.events.slice() }
+      : { events: [] };
   }
   async request(
     req: BoardRequest,
     ops: {
+      team?: () => Promise<Team | undefined>;
       choose: () => Promise<string | undefined>;
       protectedRoots: () => string[];
       current: Current;
@@ -123,21 +159,34 @@ export class ReviewBoard {
     };
     this.pending = true;
     try {
-      if (req.kind === 'connect') {
+      if (req.kind === 'connect' || req.kind === 'managed') {
+        const team = req.kind === 'managed' ? await ops.team?.() : undefined;
+        current();
+        if (req.kind === 'managed' && !team) return this.snapshot();
         const folder = await ops.choose();
         current();
         if (!folder) return this.snapshot();
         const base = await realpath(folder);
-        const dir = join(base, 'Yggdrasil reviews');
+        const parent = join(base, 'Yggdrasil reviews');
+        const dir = team ? join(parent, team.access.project) : parent;
         const protectedRoots = await Promise.all(ops.protectedRoots().map((root) => realpath(root)));
         if (protectedRoots.some((root) => overlap(root, dir) || overlap(dir, root)))
           throw new Error('Choose a shared folder outside all checkouts and the application profile.');
         current();
+        if (team) {
+          await mkdir(parent, { mode: 0o770 }).catch((e: NodeJS.ErrnoException) => {
+            if (e.code !== 'EEXIST') throw new Error(invalid);
+          });
+          if (!(await lstat(parent)).isDirectory() || (await realpath(parent)) !== parent)
+            throw new Error(invalid);
+          current();
+        }
         await mkdir(dir, { mode: 0o770 }).catch((e: NodeJS.ErrnoException) => {
           if (e.code !== 'EEXIST') throw new Error(invalid);
         });
         const stat = await lstat(dir);
         const candidate = {
+          team,
           id: randomUUID(),
           dir,
           name: basename(base),
@@ -156,6 +205,9 @@ export class ReviewBoard {
           throw new Error('Invalid review. Check the name, path, reviewer and note.');
         await this.sync(room);
         current();
+        const roots = await Promise.all(ops.protectedRoots().map((root) => realpath(root)));
+        if (roots.some((root) => overlap(root, room.dir) || overlap(room.dir, root)))
+          throw new Error('Disconnect the board from your linked checkouts before posting.');
         await this.append(room, req, current, ops.version);
       } else throw new Error('Unknown review board request.');
       current();
@@ -182,7 +234,18 @@ export class ReviewBoard {
     if ((await getVersion(path)) !== version)
       throw new Error('Source changed. Refresh the index and review the latest file.');
     const sequence = room.events.length + 1;
-    const event = { path, version, author, assignee, state, note, sequence, at: Date.now() };
+    const event: BoardEvent = {
+      path,
+      version,
+      author,
+      assignee,
+      state,
+      note,
+      sequence,
+      at: Date.now(),
+      ...(req.change.line ? { line: req.change.line } : {}),
+    };
+    if (room.team) event.proof = room.team.seal(event, room.events[room.events.length - 1]?.proof);
     const body = JSON.stringify(event);
     if (Buffer.byteLength(body) > maxBytes) throw new Error('Review is too long. Shorten the note.');
     const temporary = join(room.dir, '.pending-' + randomUUID());
@@ -198,6 +261,7 @@ export class ReviewBoard {
       }
       await checkFolder(room);
       current();
+      room.team?.current();
       // A hard link atomically publishes a complete file without replacing a
       // concurrent writer. Refuse shares lacking create-if-absent semantics.
       await link(temporary, join(room.dir, recordName(sequence))).catch((error: NodeJS.ErrnoException) => {

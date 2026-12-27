@@ -1,5 +1,7 @@
 # Headless workspace queries
 
+The [catalog command](catalog.md) exports package metadata and a definition sample for desktop team search. Use a unique ID per repository.
+
 Build the Node entry point once with `npm run build:main` after installation. Run it again after changes to the main or shared TypeScript sources. Use Node 24.12 or newer with SQLite FTS5.
 
 ```sh
@@ -9,7 +11,7 @@ npm run --silent cli -- demo-project architecture
 npm run --silent cli -- demo-project trace src/App.tsx components/Button.tsx
 ```
 
-For automation, invoke `node scripts/yggdrasil.mjs <workspace> <command> [arguments]` directly. Each invocation refreshes the local index and prints a single JSON value to stdout. Diagnostics go to stderr. A nonzero exit means the command failed. Missing search hits and disconnected paths are valid results.
+For automation, invoke `node scripts/yggdrasil.mjs <workspace> <command> [arguments]` directly. Each invocation prints one JSON value to stdout. Commands refresh the local index except for `review-architecture`, which reads committed objects directly without opening a cache. Diagnostics go to stderr. A nonzero exit means the command failed. Missing search hits and disconnected paths are valid results.
 
 Use a directory for the workspace and exact workspace-relative paths with forward slashes for filenames. Quote paths and search strings containing spaces. Use `--` before positional arguments starting with a dash. Run `node scripts/yggdrasil.mjs --help` for syntax.
 
@@ -18,6 +20,7 @@ Use a directory for the workspace and exact workspace-relative paths with forwar
 | `knowledge <file> [line]` | [Versioned symbol and relationship graph](knowledge.md), including a static flow. Use `--depth 1` through `--depth 4` and `--callers` for incoming links. |
 | `inspect <file>` | Local Auri checks, limited duplicate block matches, import cycles, reachability and test candidates. No model request. |
 | `review [base] [head] [file]` | Local Git merge-base comparison with changed paths and optional patch. Defaults to `HEAD~1` and `HEAD`. |
+| `review-architecture [base] [head] [directory]` | [Committed import changes and affected callers](review.md#compare-committed-architecture) from the merge base, optionally scoped to a folder. Check `partial` before interpreting counts. |
 | `timeline [head] [limit]` | First-parent Git history, 1–100 commits. Defaults to `HEAD` and 40. |
 | `summary` | Indexed files, framework evidence, language counts, symbol and resolved import counts, skipped entries, reuse, warnings, update time in epoch milliseconds |
 | `list [directory] [offset]` | One directory page, folders first. Offset starts at zero. |

@@ -1,4 +1,33 @@
+export type Adapter = 'python' | 'go' | 'java' | 'rust';
+export type AdapterOptions = {
+  adapter: Adapter;
+  port: number;
+  targetPort?: number;
+  breakpoint?: SourcePoint;
+};
+
+export function validPort(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1024 && value <= 65535;
+}
+
+export function adapterFile(adapter: Adapter | undefined, path: string) {
+  switch (adapter) {
+    case 'python':
+      return /[.]pyw?$/i.test(path);
+    case 'go':
+      return /[.]go$/i.test(path);
+    case 'java':
+      return /[.]java$/i.test(path);
+    case 'rust':
+      return /[.]rs$/i.test(path);
+    default:
+      return /[.][cm]?[jt]s$/i.test(path);
+  }
+}
+
 export type DebugAction =
+  | ({ kind: 'adapter' } & AdapterOptions)
+  | { kind: 'thread'; stop: number; index: number }
   | { kind: 'attach'; url: string }
   | { kind: 'detach' | 'start' | 'pause' }
   | { kind: 'resume' | 'stepOver' | 'stepInto' | 'stepOut'; stop: number }
@@ -16,9 +45,11 @@ export type DebugPause = {
   reason: string;
   frames: DebugFrame[];
   hidden: number;
+  threads?: { selected: number; names: string[]; allStopped: boolean };
   locals?: { index: number; entries: LocalVariable[]; limited: boolean };
 };
 export type DebugState = DebugIdentity & {
+  adapter?: Adapter;
   status: 'connecting' | 'attached' | 'paused' | 'disconnected';
   breakpoints: Breakpoint[];
   stops: { id: number; top?: DebugFrame; reason: string }[];

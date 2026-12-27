@@ -128,3 +128,57 @@ it('receives only after consent, protects the token and keeps snapshots stable u
   expect(listeners.size).toBe(0);
   expect(go).not.toHaveBeenCalled();
 }, 15000);
+
+it('hands only matched coordinates and numeric timing context to Auri, rejecting invalid lines and path ambiguity', async () => {
+  const session = { id: 'checkout' };
+  const span = {
+    ...example[0].spans[0],
+    name: 'private-work-item',
+    service: 'private-service',
+    source: { file: '/deploy/cart.ts', line: 4 },
+    status: 'Error' as const,
+    duration: 78000000n,
+  };
+  captures.set(session, {
+    traces: [{ ...example[0], spans: [span], missing: 0 }],
+    live: true,
+    filename: 'private-file',
+    index: 0,
+    service: '',
+    offset: 0,
+    selected: span.id,
+    active: true,
+  });
+  const ask = vi.fn(),
+    go = vi.fn();
+  let match = true;
+  let lines = 1;
+  const query = vi.fn(async (q: { type: string }) => {
+    if (q.type === 'search')
+      return match ? [{ path: 'cart.ts' }] : [{ path: 'cart.ts' }, { path: 'deploy/cart.ts' }];
+    if (q.type === 'detail') return { lines };
+    if (q.type === 'source') return ['private source text'];
+    throw new Error('unexpected query');
+  });
+  vi.stubGlobal('yggdrasil', { query });
+  render(<Recorded session={session} go={go} ask={ask} />);
+  const button = screen.getByText('Investigate span');
+  Object.defineProperty(button, 'getClientRects', { value: () => [{ width: 100 }] });
+  fireEvent.click(button);
+  await screen.findByText('The recorded line is outside the current file.');
+  expect(ask).not.toHaveBeenCalled();
+  match = false;
+  lines = 8;
+  fireEvent.click(button);
+  await screen.findByText('No unique source match in this workspace.');
+  expect(ask).not.toHaveBeenCalled();
+  match = true;
+  fireEvent.click(button);
+  await waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+  expect(ask).toHaveBeenCalledWith('cart.ts', 4, {
+    stackText: '',
+    runtime: { elapsed: '78 ms', self: '78 ms', status: 'Error', uncertain: false, longest: true },
+  });
+  expect(JSON.stringify(ask.mock.calls)).not.toMatch(/private|deploy/);
+  expect(go).not.toHaveBeenCalled();
+}, 15000);

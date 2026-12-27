@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 
 const usage = `Usage: node scripts/yggdrasil.mjs <workspace> <command> [arguments] [--no-cache]
 
+  catalog <repository-id>             Portable package and symbol directory for team search
   summary                              Index size, reuse, warnings and languages
   list [directory] [offset]            Children, folders first
   detail <file>                        Symbols, imports and direct dependents
@@ -17,6 +18,7 @@ const usage = `Usage: node scripts/yggdrasil.mjs <workspace> <command> [argument
   knowledge <file> [line]              Bounded symbol, import and static call graph
   timeline [head] [limit]              First-parent commit timeline (1–100)
   review [base] [head] [file]          Local Git comparison from the merge base
+  review-architecture [base] [head] [directory]  Historical import and impact changes
   report <file>                        Extension findings for one file
   impact <file>                        Transitive dependents and cycle evidence
   trace <from> <to>                    Shortest import route from one file to another
@@ -97,6 +99,8 @@ async function main() {
     ['inspect', [1, 1]],
     ['knowledge', [1, 2]],
     ['review', [0, 3]],
+    ['review-architecture', [0, 3]],
+    ['catalog', [1, 1]],
     ['summary', [0, 0]],
     ['list', [0, 2]],
     ['detail', [1, 1]],
@@ -129,6 +133,11 @@ async function main() {
   if (!fs.statSync(root).isDirectory()) throw new Error('Select a workspace directory.');
   const moduleURL = new URL('../dist-electron/main/main/core/index.js', import.meta.url);
   if (!fs.existsSync(moduleURL)) throw new Error('Run npm run build:main before using the CLI.');
+  if (command === 'review-architecture') {
+    const { reviewArchitecture } = await import('../dist-electron/main/main/analysis/reviewProof.js');
+    console.log(JSON.stringify(reviewArchitecture(root, first, second, args[2])));
+    return;
+  }
   const { WorkspaceIndex } = await import(moduleURL.href);
   const { report } = await import('../dist-electron/main/shared/reports/index.js');
   const { impact, trace } = await import('../dist-electron/main/shared/traversal.js');
@@ -149,6 +158,7 @@ async function main() {
       for (const file of args) index.language(file);
     }
     const result = {
+      catalog: () => index.catalog(first),
       summary: () => summary,
       investigate: () => investigate(index, first),
       inspect: () => inspect(index, first),

@@ -1,3 +1,4 @@
+import { displayFlags } from './display.mjs';
 // Full desktop protocol including actual index workers, WASM isolation and file writes.
 // Only native dialogs and the model server are fixtures.
 import assert from 'node:assert/strict';
@@ -69,7 +70,7 @@ try {
   const executablePath = process.env.YGGDRASIL_EXECUTABLE;
   app = await _electron.launch({
     executablePath,
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + join(dir, 'profile')],
+    args: [...(executablePath ? [] : ['.']), ...displayFlags, '--user-data-dir=' + join(dir, 'profile')],
     timeout: 40000,
     chromiumSandbox: true,
   });

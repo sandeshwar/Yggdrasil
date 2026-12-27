@@ -3,7 +3,7 @@ import type { Snapshot } from './replay';
 
 export const coverageLimit = 2 * 1024 * 1024;
 type CoverageFile = { lines: Map<number, boolean>; complexity: number | null };
-export type Coverage = { files: Map<string, CoverageFile>; skipped: number };
+export type Coverage = { commit?: string; files: Map<string, CoverageFile>; skipped: number };
 const invalid = 'Use Cobertura XML with relative class filenames and per-line hit counts.';
 
 // Parse an inert XML document. No source roots, links, declarations or
@@ -49,7 +49,8 @@ export function parseCoverage(text: string, tip: string[]): Coverage {
     throw new Error(
       'No line coverage matched this Git inventory. Use workspace-relative filenames and check your folder scope.',
     );
-  return { files, skipped };
+  const commit = xml.documentElement.getAttribute('commit');
+  return { files, skipped, ...(commit !== null ? { commit: commit.trim().toLowerCase() } : {}) };
 }
 
 export const overlays = {

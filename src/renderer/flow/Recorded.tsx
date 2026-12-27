@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Radio, ArrowUp, ChevronLeft, ChevronRight, FileUp, MessageSquareText, X } from 'lucide-react';
+import type { IncidentInput, RuntimeSummary } from '../assistant/failure';
+import { traceFile } from '../../shared/requests';
 import type { ReactNode } from 'react';
 import { captures, duration, TRACE_PAGE_SIZE as page, type Capture } from './captures';
 import type { RecordedSpan, RecordedTrace } from '../../shared/otlp';
@@ -9,6 +11,7 @@ import { api, number, type Go } from '../ui';
 import './recorded.css';
 import { LiveTraces } from './LiveTraces';
 
+type Ask = (path: string, line: number, incident: IncidentInput) => void;
 type Job = { worker: Worker; timer: number };
 type Result = { traces: RecordedTrace[] } | { error: string };
 
@@ -22,10 +25,12 @@ export function suspendTrace(key: object) {
 
 export function Recorded({
   session,
+  ask,
   go,
   view,
 }: {
   session: object;
+  ask?: Ask;
   go: Go;
   view?: (capture: Capture, save: (next: Capture) => void) => ReactNode;
 }) {
@@ -201,7 +206,7 @@ export function Recorded({
         view ? (
           view(capture, save)
         ) : (
-          <Waterfall capture={capture} go={go} save={save} />
+          <Waterfall capture={capture} go={go} save={save} ask={ask} />
         )
       ) : (
         <p className="flow-note">
@@ -215,7 +220,17 @@ export function Recorded({
 }
 
 export { duration };
-function Jump({ span, go }: { span: RecordedSpan; go: Go }) {
+function Jump({
+  span,
+  go,
+  ask,
+  runtime,
+}: {
+  span: RecordedSpan;
+  go: Go;
+  ask?: Ask;
+  runtime: RuntimeSummary;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState('');
   if (!span.source) return <small>No recorded source location</small>;
@@ -224,10 +239,31 @@ function Jump({ span, go }: { span: RecordedSpan; go: Go }) {
     setBusy(true);
     fail('');
     try {
+      if (view === 'Assist' && ask) {
+        const decoded = decodeURIComponent(file.replace(/[?#].*$/, ''));
+        if (!traceFile(decoded)) throw new Error('Unsupported source location.');
+      }
       const hit = await resolveLocation(file, line);
       if (!button.isConnected || !button.getClientRects().length) return;
-      if (hit) go(hit.path, view, hit.line);
-      else fail('No unique source match in this workspace.');
+      if (!hit) {
+        fail('No unique source match in this workspace.');
+        return;
+      }
+      if (view === 'Assist' && ask) {
+        const detail = await api().query({ type: 'detail', path: hit.path });
+        if (detail.lines < line) {
+          fail('The recorded line is outside the current file.');
+          return;
+        }
+        const rows = await api().query({ type: 'source', path: hit.path, start: line, count: 1 });
+        if (!button.isConnected || !button.getClientRects().length) return;
+        if (!rows.length) {
+          fail('Refresh the index and check the recorded source line.');
+          return;
+        }
+        // Never carry span names, service labels, IDs, raw paths or attributes.
+        ask(hit.path, line, { stackText: '', runtime });
+      } else go(hit.path, view, hit.line);
     } catch {
       fail('Could not look up this location.');
     } finally {
@@ -246,11 +282,15 @@ function Jump({ span, go }: { span: RecordedSpan; go: Go }) {
       </button>
       <button
         className="small"
-        title="Ask Auri about this source location without sharing trace data"
+        title={
+          ask
+            ? 'Investigate this indexed location with local timing and status'
+            : 'Ask Auri about this source location without sharing trace data'
+        }
         disabled={busy}
         onClick={(e) => jump(e.currentTarget, 'Assist')}
       >
-        <MessageSquareText size={15} /> Ask Auri
+        <MessageSquareText size={15} /> {ask ? 'Investigate span' : 'Ask Auri'}
       </button>
       {error && (
         <small role="alert" className="warning">
@@ -261,7 +301,17 @@ function Jump({ span, go }: { span: RecordedSpan; go: Go }) {
   );
 }
 
-function Waterfall({ capture, save, go }: { capture: Capture; save: (next: Capture) => void; go: Go }) {
+function Waterfall({
+  capture,
+  save,
+  go,
+  ask,
+}: {
+  capture: Capture;
+  save: (next: Capture) => void;
+  go: Go;
+  ask?: Ask;
+}) {
   const { traces, index, service, selected, offset } = capture;
   const trace = traces[index];
   const rows = useMemo(
@@ -355,7 +405,19 @@ function Waterfall({ capture, save, go }: { capture: Capture; save: (next: Captu
           </code>
         )}
         <div className="recorded-actions">
-          <Jump key={JSON.stringify([trace.id, current.id, current.source])} span={current} go={go} />
+          <Jump
+            key={JSON.stringify([trace.id, current.id, current.source])}
+            span={current}
+            go={go}
+            ask={ask}
+            runtime={{
+              elapsed: duration(current.duration),
+              self: duration(timing.self),
+              status: current.status,
+              longest: current === longest,
+              uncertain: timing.clipped || trace.missing > 0,
+            }}
+          />
           <button
             className="small"
             title="Select the longest estimated self time in the current service filter"

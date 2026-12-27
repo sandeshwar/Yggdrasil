@@ -534,6 +534,9 @@ export function Workbench({
                           <Evolution workspace={workspace} go={go} compare={compareReview} />
                         ) : section === 'github' ? (
                           <GitHubReview
+                            onAnalyze={(file, base, head) =>
+                              auri.open({ path: file, line: 1, comparison: { base, head }, task: 'Review' })
+                            }
                             workspace={workspace}
                             go={go}
                             compare={compareReview}
@@ -607,7 +610,14 @@ export function Workbench({
                             lookup={(word: string) => find({ mode: 'symbols', query: word })}
                           />
                         ) : (
-                          <Flow workspace={workspace} key={path} detail={detail.data} line={line} go={go} />
+                          <Flow
+                            ask={(path, line, incident) => auri.open({ path, line, task: 'Debug', incident })}
+                            workspace={workspace}
+                            key={path}
+                            detail={detail.data}
+                            line={line}
+                            go={go}
+                          />
                         )}
                       </Suspense>
                     ) : (

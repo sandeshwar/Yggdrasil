@@ -54,3 +54,13 @@ The snapshot includes indexed JS, TS and JSON files up to 4,000 files and 16 MiB
 ## Reproduce the checks
 
 `npm run test:run -- src/test/repair.test.ts src/test/diagnosis.test.ts` exercises the real QuickJS engine with a deterministic provider fixture. After building, run `node scripts/repair-smoke.mjs` in a graphical session to exercise the application through Electron, including a failed first attempt, successful retry, confirmation and undo. Set `YGGDRASIL_TEST_IMAGE` to an installed, trusted Linux Node image to include real local container checks in either test. No provider credentials are needed.
+
+## Recover after an interruption
+
+For a desktop edit or undo affecting multiple files, Auri writes a private recovery journal before replacing the first file. The journal stores absolute paths, file identities and content hashes under the application profile. Original bytes remain in temporary files beside the edited files. Protect the profile and all involved working copies. Keep the same folders mounted when restarting.
+
+If an interruption leaves a pending journal, the next launch lists the affected files. **Restore originals** puts the pre-operation bytes back. **Keep current files** accepts the on-disk state, which can include a partially applied change. **Decide on restart** preserves the backups and postpones new multi-file edits. Review the actual diff and rerun tests after either recovery choice.
+
+Recovery checks every file before restoring any. A different file, changed contents, missing recovery copy or unsafe path stops the operation. Preserve the journal and the remaining hidden `.auri-*.tmp` files. Compare them with your checkout and version control before manual recovery. Do not remove a journal until the affected sources are reconciled.
+
+This is recovery from interrupted writes. Each rename is atomic on its own filesystem. The group can still be interrupted, and crashes before journal publication or during final cleanup can leave unreferenced temporary files. A failure to create a private journal or publish it with a filesystem hard link prevents the batch from starting.

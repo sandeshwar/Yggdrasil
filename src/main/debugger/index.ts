@@ -2,6 +2,7 @@ import type { Debugger, Runtime } from 'node:inspector';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Channel } from './channel.js';
+import { AdapterTarget } from './adapter.js';
 import { indexed, label, matches, script, variable, type Project, type Script } from './source.js';
 import {
   localInspector,
@@ -31,7 +32,7 @@ function validLine(value: unknown): value is number {
 // A single connection belongs to the active index and one mounted view.
 // Neither runtime IDs, absolute paths nor socket messages cross the bridge.
 export class NodeDebugger {
-  private current?: Target;
+  private current?: Target | AdapterTarget;
   constructor(private notify: Notify) {}
   close() {
     this.current?.close();
@@ -45,6 +46,14 @@ export class NodeDebugger {
       !/^[a-zA-Z0-9-]{1,64}$/.test(req.connection)
     )
       throw new Error(bad);
+    if (req.kind === 'adapter') {
+      if (this.current) throw new Error('Disconnect the active debugger first.');
+      const target = new AdapterTarget(project, req.connection, this.notify, () => {
+        if (this.current === target) this.current = undefined;
+      });
+      this.current = target;
+      return target.open(req);
+    }
     if (req.kind === 'attach') {
       if (!localInspector(req.url)) throw new Error('Paste the full Node inspector URL on 127.0.0.1.');
       if (this.current) throw new Error('Disconnect the active debugger first.');

@@ -1,3 +1,4 @@
+import { describeCatalog } from './catalog.js';
 import { reach } from './reach.js';
 import type { ReachQuery } from '../../shared/reach.js';
 import { StaticModel, DEFAULT_MODEL } from 'mini-semantic-search';
@@ -76,6 +77,9 @@ export class WorkspaceIndex {
     return summary;
   }
 
+  catalog(id: string) {
+    return describeCatalog(this.db, id, (path) => this.readSource(path));
+  }
   summary(): Summary {
     const data = this.db.prepare('SELECT summary FROM metadata').get()?.summary;
     if (typeof data === 'string') return JSON.parse(data);

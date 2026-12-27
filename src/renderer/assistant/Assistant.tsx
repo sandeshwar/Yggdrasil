@@ -1,3 +1,4 @@
+import type { IncidentInput } from './failure';
 import { Investigation, type Handoff } from './Investigation';
 import type { ChangeReview, Lead } from './reviewChanges';
 import { Changes } from './Changes';
@@ -34,7 +35,7 @@ type Reply = { path: string; line: number; question: string; answer: Answer };
 type Props = {
   selection: Reference;
   linked?: Reference & { repo: string };
-  incident?: true;
+  incident?: true | IncidentInput;
   review?: ChangeReview;
   task?: keyof typeof tasks;
   workspace: Workspace;
@@ -71,7 +72,7 @@ export default function Assistant({
   const bridge = api().assistant;
   const lab = api().lab;
   const [workflow, choose] = useState<Workflow | undefined>(
-    linked ? 'diagnose' : incident ? 'annotation' : undefined,
+    linked ? 'diagnose' : incident === true ? 'annotation' : incident ? 'failure' : undefined,
   );
   const [handoff, transfer] = useState<Handoff>();
   const [change, setChange] = useState<Lead>();
@@ -326,7 +327,16 @@ export default function Assistant({
         {...{ workspace, go, settings, connection }}
         pin={change ?? { path, line }}
         initialQuestion={change?.question}
-        incident={workflow === 'investigate' ? undefined : { ci: workflow === 'annotation', stackText }}
+        incident={
+          workflow === 'investigate'
+            ? undefined
+            : {
+                ci: workflow === 'annotation',
+                stackText,
+                debuggerStack: typeof incident === 'object' ? incident.stackText : undefined,
+                runtime: typeof incident === 'object' ? incident.runtime : undefined,
+              }
+        }
         back={() => {
           setChange(undefined);
           choose(undefined);

@@ -1,3 +1,4 @@
+import { TeamSetup, ReviewSummary, CaseNote } from './Team';
 import { useEffect, useState, useRef } from 'react';
 import { ArrowLeft, FolderOpen, FileCode2, Users, MessageSquareText, RefreshCw } from 'lucide-react';
 import {
@@ -15,6 +16,7 @@ import './board.css';
 
 type Props = {
   workspace: string;
+  generation?: number;
   bridge: BoardBridge;
   initial: string;
   files: FocusFile[];
@@ -22,7 +24,14 @@ type Props = {
   go: Go;
   ask: (path: string) => void;
 };
-type Draft = { assignee: string; note: string; state: ReviewState; previous: number; version: string };
+type Draft = {
+  line: string;
+  assignee: string;
+  note: string;
+  state: ReviewState;
+  previous: number;
+  version: string;
+};
 
 export function Board(props: Props) {
   const { workspace, bridge, initial, files, go, ask, back } = props;
@@ -30,6 +39,10 @@ export function Board(props: Props) {
   const [error, fail] = useState('');
   const [busy, wait] = useState(false);
   const [author, identify] = useState('');
+  const team = snapshot?.team;
+  const readOnly = team?.role === 'viewer';
+  const reviewers = team?.members.filter((r) => r.role === 'reviewer').map((r) => r.name);
+  const [assigned, restrict] = useState('');
   const [filter, scope] = useState('Open');
   const [path, select] = useState(initial);
   const [term, search] = useState('');
@@ -44,7 +57,13 @@ export function Board(props: Props) {
   const old = !!active && active.version !== version.data;
   const previous = active?.sequence ?? 0;
   const start: Draft = {
-    assignee: active?.assignee ?? file?.owners[0] ?? '',
+    line: '',
+    assignee:
+      active?.assignee ??
+      (reviewers
+        ? (reviewers.find((name) => file?.owners.includes(name)) ?? reviewers[0])
+        : file?.owners[0]) ??
+      '',
     note: '',
     state: active && !old ? active.state : 'Requested',
     previous,
@@ -55,7 +74,8 @@ export function Board(props: Props) {
   const full = (snapshot?.events.length ?? 0) >= boardLimit;
   const change = {
     path,
-    author: author.trim(),
+    author: team?.name ?? author.trim(),
+    ...(draft.line ? { line: Number(draft.line) } : {}),
     assignee: draft.assignee.trim(),
     state: draft.state,
     note: draft.note.trim(),
@@ -63,9 +83,9 @@ export function Board(props: Props) {
   };
   const [syncError, report] = useState('');
   const open = latest.filter((e) => e.state !== 'Reviewed');
-  const filtered = latest.filter(
-    (e) => filter === 'All' || (filter === 'Open' ? e.state !== 'Reviewed' : e.state === filter),
-  );
+  const filtered = latest
+    .filter((row) => !assigned || row.assignee === assigned)
+    .filter((e) => filter === 'All' || (filter === 'Open' ? e.state !== 'Reviewed' : e.state === filter));
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -96,7 +116,7 @@ export function Board(props: Props) {
     search('');
     fail('');
   }
-  async function run(kind: 'connect' | 'leave' | 'publish') {
+  async function run(kind: 'connect' | 'managed' | 'leave' | 'publish') {
     if (busy) return;
     const room = snapshot?.room;
     if (kind === 'publish' && (!room || stale || !validNote(change) || full)) return;
@@ -107,8 +127,10 @@ export function Board(props: Props) {
       const next = await bridge.request(
         kind === 'publish' ? { workspace, kind, room: room!, previous, change } : { workspace, kind },
       );
-      if (next.room !== room) edit(new Map());
-      else if (kind === 'publish') {
+      if (next.room !== room) {
+        edit(new Map());
+        restrict('');
+      } else if (kind === 'publish') {
         edit((current) => {
           const copy = new Map(current);
           copy.delete(path);
@@ -169,6 +191,9 @@ export function Board(props: Props) {
               Names, paths, file fingerprints and notes are saved on that share. Anyone with write access can
               change them. Names are self-reported.
             </p>
+            {bridge.identity && (
+              <TeamSetup workspace={workspace} bridge={bridge} busy={busy} connect={() => run('managed')} />
+            )}
           </section>
         ) : (
           <>
@@ -183,6 +208,16 @@ export function Board(props: Props) {
               </span>
               <span>{syncError ? 'Offline' : 'Checks every 3 seconds'}</span>
             </div>
+            <ReviewSummary
+              team={team}
+              latest={latest}
+              selected={assigned}
+              select={(v) => {
+                restrict(v);
+                scope('All');
+                search('');
+              }}
+            />
             <div className="board-columns">
               <aside>
                 <label>
@@ -294,7 +329,7 @@ export function Board(props: Props) {
                     ) : (
                       <p role="status">Checking source…</p>
                     )}
-                    {(version.data || drafts.has(path)) && (
+                    {!readOnly && (version.data || drafts.has(path)) && (
                       <form
                         onSubmit={(e) => {
                           e.preventDefault();
@@ -306,7 +341,8 @@ export function Board(props: Props) {
                             <label>
                               Your name
                               <input
-                                value={author}
+                                readOnly={!!team}
+                                value={team?.name ?? author}
                                 maxLength={80}
                                 onChange={(e) => identify(e.target.value)}
                               />
@@ -321,7 +357,7 @@ export function Board(props: Props) {
                               />
                             </label>
                             <datalist id="board-owners">
-                              {file?.owners.map((owner) => (
+                              {(reviewers ?? file?.owners)?.map((owner) => (
                                 <option key={owner}>{owner}</option>
                               ))}
                             </datalist>
@@ -333,7 +369,16 @@ export function Board(props: Props) {
                                 onChange={(e) => update({ state: e.target.value as ReviewState })}
                               >
                                 {reviewStates.map((label) => (
-                                  <option key={label}>{label}</option>
+                                  <option
+                                    disabled={
+                                      label === 'Reviewed' &&
+                                      !!team &&
+                                      (team.role !== 'reviewer' || team.name !== draft.assignee)
+                                    }
+                                    key={label}
+                                  >
+                                    {label}
+                                  </option>
                                 ))}
                               </select>
                             </label>
@@ -351,6 +396,26 @@ export function Board(props: Props) {
                               placeholder="What needs a closer look?"
                             />
                           </label>
+                          <label className="board-pin">
+                            Source line (optional)
+                            <input
+                              type="number"
+                              min={1}
+                              max={2000000}
+                              value={draft.line}
+                              onChange={(e) => update({ line: e.target.value })}
+                            />
+                          </label>
+                          {props.generation && !stale && version.data ? (
+                            <CaseNote
+                              key={JSON.stringify([path, props.generation])}
+                              workspace={workspace}
+                              generation={props.generation}
+                              path={path}
+                              existing={draft.note}
+                              insert={(note, line) => update({ note, line: draft.line || String(line) })}
+                            />
+                          ) : null}
                           {stale && (
                             <p role="status" className="warning">
                               A newer review or file version is available. Check the latest activity before
@@ -358,7 +423,13 @@ export function Board(props: Props) {
                               <button
                                 type="button"
                                 className="small"
-                                onClick={() => update({ ...start, note: draft.note })}
+                                onClick={() =>
+                                  update({
+                                    ...start,
+                                    note: draft.note,
+                                    line: draft.version === version.data ? draft.line : '',
+                                  })
+                                }
                               >
                                 <RefreshCw size={14} /> Keep note and reload assignment
                               </button>
@@ -403,6 +474,14 @@ export function Board(props: Props) {
                         <div className="spread">
                           <strong className="wrap">
                             {row.author} · {row.state}
+                            {row.line &&
+                              (row.version === version.data ? (
+                                <button className="small" onClick={() => go(path, 'Source', row.line)}>
+                                  Line {row.line}
+                                </button>
+                              ) : (
+                                <span> · Line {row.line} on prior source</span>
+                              ))}
                           </strong>
                           <small>{new Date(row.at).toLocaleString()}</small>
                         </div>
@@ -417,8 +496,9 @@ export function Board(props: Props) {
               </section>
             </div>
             <p>
-              Only posted updates persist. Folder permissions control access. Names are self-reported. Review
-              notes are never sent to Auri automatically.
+              Only posted updates persist. Folder permissions control access.{' '}
+              {team ? 'The roster identifies authors.' : 'Names are self-reported.'} Review notes are never
+              sent to Auri automatically.
             </p>
           </>
         )}

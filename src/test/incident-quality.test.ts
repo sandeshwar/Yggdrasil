@@ -37,6 +37,8 @@ async function evaluate(index: Pick<Platform, 'query'>, symptom: string, expecte
     lexical: rank(lexical.matches),
     semantic: rank(meaning.hits),
     incident: rank(report.evidence),
+    lead: rank(report.incident.hypotheses),
+    line: report.incident.hypotheses.find((h) => h.path === expected)?.line,
     citations: report.evidence.length,
   };
 }
@@ -103,93 +105,183 @@ it('measures retrieval and excerpt fidelity on a mixed-language checkout', async
 
 // Optional historical replay. Read raw Git blobs directly into the in-memory
 // index. No working-tree changes, repository scripts, filters or network.
-const vue = process.env.YGGDRASIL_VUE;
-if (vue)
-  it('ranks pre-fix Vue source using symptoms from resolved issues', async () => {
-    const git = (args: string[], input?: string) =>
-      execFileSync('git', ['--no-replace-objects', '-C', vue, ...args], {
-        input,
-        maxBuffer: 12 * 1024 * 1024,
-      });
-    const cases = [
-      [
-        '4f8d8078221ee52deed266677a227ad2a6d8dd22',
-        'SSR select fails to select initial option when v-model and v-for are combined',
-        'compiler-ssr/src/transforms/ssrVModel.ts',
-      ],
-      [
-        '983eb50a17eac76f1bba4394ad0316c62b72191d',
-        'Template ref missing when KeepAlive restores a cached async component',
-        'runtime-core/src/rendererTemplateRef.ts',
-      ],
-      [
-        'da7ad5e3d24f3e108401188d909d27a4910da095',
-        'SSR updates the subtree of a resolved async component unexpectedly',
-        'runtime-core/src/hydration.ts',
-      ],
-      [
-        '1f75d4e6dfe18121ebe443cd3e8105d54f727893',
-        'SSR v-text output ignores custom directives on an element',
-        'compiler-ssr/src/transforms/ssrTransformElement.ts',
-      ],
-      [
-        '4b479db61d233b054561402ae94ef08550073ea1',
-        'Transition class leave-active is applied before reflow',
-        'runtime-dom/src/components/Transition.ts',
-      ],
-      [
-        'a20a4cb36a3e717d1f8f259d0d59f133f508ff0a',
-        'Hydration mismatch leaves the component vnode pointing at a stale element',
-        'runtime-core/src/hydration.ts',
-      ],
-      [
-        '352bc88c1bd2fda09c61ab17ea1a5967ffcd7bc0',
-        'Custom element triggers mutationObserver when reflecting props',
-        'runtime-dom/src/apiCustomElement.ts',
-      ],
-      [
-        '2d78539da35322aea5f821b3cf9b02d006abac72',
-        'Compiler fails to stringify template string style',
-        'shared/src/normalizeProp.ts',
-      ],
-    ];
-    const rows = [];
-    for (const [fix, symptom, expected] of cases) {
-      const parent = fix + '^';
-      const label = 'packages/' + expected;
-      expect(git(['diff-tree', '--no-commit-id', '--name-only', '-r', fix]).toString().split('\n')).toContain(
-        label,
-      );
-      const files = git(['ls-tree', '-r', parent, '--', 'packages'])
-        .toString()
-        .split('\n')
-        .flatMap((row) => {
-          const match = /^100(?:644|755) blob ([a-f0-9]{40})\t(packages\/[\w-]+\/src\/[\w./-]+\.ts)$/.exec(
-            row,
-          );
-          return match ? [{ hash: match[1], path: match[2] }] : [];
+const development = [
+  [
+    '4f8d8078221ee52deed266677a227ad2a6d8dd22',
+    'SSR select fails to select initial option when v-model and v-for are combined',
+    'compiler-ssr/src/transforms/ssrVModel.ts',
+  ],
+  [
+    '983eb50a17eac76f1bba4394ad0316c62b72191d',
+    'Template ref missing when KeepAlive restores a cached async component',
+    'runtime-core/src/rendererTemplateRef.ts',
+  ],
+  [
+    'da7ad5e3d24f3e108401188d909d27a4910da095',
+    'SSR updates the subtree of a resolved async component unexpectedly',
+    'runtime-core/src/hydration.ts',
+  ],
+  [
+    '1f75d4e6dfe18121ebe443cd3e8105d54f727893',
+    'SSR v-text output ignores custom directives on an element',
+    'compiler-ssr/src/transforms/ssrTransformElement.ts',
+  ],
+  [
+    '4b479db61d233b054561402ae94ef08550073ea1',
+    'Transition class leave-active is applied before reflow',
+    'runtime-dom/src/components/Transition.ts',
+  ],
+  [
+    'a20a4cb36a3e717d1f8f259d0d59f133f508ff0a',
+    'Hydration mismatch leaves the component vnode pointing at a stale element',
+    'runtime-core/src/hydration.ts',
+  ],
+  [
+    '352bc88c1bd2fda09c61ab17ea1a5967ffcd7bc0',
+    'Custom element triggers mutationObserver when reflecting props',
+    'runtime-dom/src/apiCustomElement.ts',
+  ],
+  [
+    '2d78539da35322aea5f821b3cf9b02d006abac72',
+    'Compiler fails to stringify template string style',
+    'shared/src/normalizeProp.ts',
+  ],
+];
+// Independent of the development cases above. No stack coordinates or
+// filenames are embedded in these hand-written prompts. Keep misses visible.
+const vueHeldOut = [
+  [
+    '1022eabaa1aaf8436876f5ec5573cb1e4b3959a6',
+    'defineEmits fails type checking with a declared interface',
+    'runtime-core/src/apiSetupHelpers.ts',
+  ],
+  [
+    '660132df6c6a8c14bf75e593dc47d2fdada30322',
+    'Repeated transitions retain detached elements in memory',
+    'runtime-core/src/components/BaseTransition.ts',
+  ],
+  [
+    '8bff142f99b646e9dd15897ec75368fbf34f1534',
+    'Updating a deferred Teleport before the component mounts fails',
+    'runtime-core/src/components/Teleport.ts',
+  ],
+  [
+    'c4312f9c715c131a09e552ba46e9beb4b36d55e6',
+    'CSS variables are missing when a child triggers a reflow during mount',
+    'runtime-dom/src/helpers/useCssVars.ts',
+  ],
+];
+const flaskHeldOut = [
+  [
+    '4995a775df21a206b529403bc30d71795a994fd4',
+    'SERVER_NAME unexpectedly restricts incoming hosts with subdomain matching disabled',
+    'app.py',
+  ],
+  [
+    '1af8f95785b85d0937153ee63d504c0b51934d80',
+    'A separated path option in a CLI command fails during conversion on Python 3.11',
+    'cli.py',
+  ],
+  [
+    '700fc7d928b7a625b04e6865b3eb282043e90f7d',
+    'Session decoding fails with a JSON provider that cannot accept object_hook',
+    'json/tag.py',
+  ],
+  [
+    '438edcdf01c392619449a6bdbb18f6cf72ef7bb9',
+    'Passing self as a parameter to url_for raises a TypeError',
+    'app.py',
+  ],
+  [
+    '8705dd39c4fa563ea0fe0bf84c85da8fcc98b88d',
+    'The Vary header omits Cookie when a session is modified',
+    'sessions.py',
+  ],
+  ['0ec9192cf25f5187d6521f2539489fa8d55336bb', 'Importing Markup directly from flask fails', '__init__.py'],
+  [
+    'd7b6c1f6703df405c69da45e7e0ba3d1aed512ce',
+    'Nested blueprint routes do not inherit a parent subdomain',
+    'blueprints.py',
+  ],
+];
+function history(project: 'Vue' | 'Flask', clone: string | undefined, cases: string[][], sample: string) {
+  if (!clone) return;
+  const dir = project === 'Flask' ? 'src/flask' : 'packages';
+  const include =
+    project === 'Flask' ? /^src\/flask\/[\w./-]+\.py$/ : /^packages\/[\w-]+\/src\/[\w./-]+\.ts$/;
+  it(
+    'ranks pre-fix ' + project + ' source on ' + sample + ' samples',
+    async () => {
+      const git = (args: string[], input?: string) =>
+        execFileSync('git', ['--no-replace-objects', '-C', clone, ...args], {
+          input,
+          maxBuffer: 12 * 1024 * 1024,
+          env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
         });
-      expect(files.some((f) => f.path === label)).toBe(true);
-      const data = git(['cat-file', '--batch'], files.map((f) => f.hash + '\n').join(''));
-      let cursor = 0;
-      const snapshot = new Map<string, Blob>();
-      for (const file of files) {
-        const end = data.indexOf(10, cursor);
-        const [hash, type, bytes] = data.subarray(cursor, end).toString().split(' ');
-        if (hash !== file.hash || type !== 'blob') throw new Error('Expected source blob missing.');
-        snapshot.set(file.path, new Blob([data.subarray(end + 1, end + 1 + Number(bytes))]));
-        cursor = end + 2 + Number(bytes);
+      const rows = [];
+      for (const [fix, symptom, expected] of cases) {
+        const parent = fix + '^';
+        const label = dir + '/' + expected;
+        const patch = git([
+          'diff',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-color',
+          '-U0',
+          parent,
+          fix,
+          '--',
+          label,
+        ]).toString();
+        const regions = [...patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+/gm)];
+        expect(regions.length).toBeGreaterThan(0);
+        const files = git(['ls-tree', '-r', parent, '--', dir])
+          .toString()
+          .split('\n')
+          .flatMap((row) => {
+            const match = /^100(?:644|755) blob ([a-f0-9]{40})\t(.+)$/.exec(row);
+            if (!match || !include.test(match[2])) return [];
+            return match ? [{ hash: match[1], path: match[2] }] : [];
+          });
+        expect(files.some((f) => f.path === label)).toBe(true);
+        const data = git(['cat-file', '--batch'], files.map((f) => f.hash + '\n').join(''));
+        let cursor = 0;
+        const snapshot = new Map<string, Blob>();
+        for (const file of files) {
+          const end = data.indexOf(10, cursor);
+          const [hash, type, bytes] = data.subarray(cursor, end).toString().split(' ');
+          if (hash !== file.hash || type !== 'blob') throw new Error('Expected source blob missing.');
+          snapshot.set(file.path, new Blob([data.subarray(end + 1, end + 1 + Number(bytes))]));
+          cursor = end + 2 + Number(bytes);
+        }
+        const row = await evaluate(await build(snapshot), symptom, label);
+        const nearFix =
+          !!row.line &&
+          regions.some(
+            ([, start, count]) =>
+              row.line! >= Number(start) - 3 &&
+              row.line! <= Number(start) + Math.max(1, Number(count ?? 1)) - 1 + 3,
+          );
+        console.log(project, fix.slice(0, 7), files.length, 'files', { ...row, nearFix });
+        rows.push({ ...row, nearFix });
       }
-      const row = await evaluate(await build(snapshot), symptom, label);
-      console.log('Vue', fix.slice(0, 7), files.length, 'files', row);
-      rows.push(row);
-    }
-    console.log(
-      'Vue pre-fix retrieval',
-      JSON.stringify({
-        cases: rows.length,
-        citations: rows.reduce((sum, row) => sum + row.citations, 0),
-        scores: metrics(rows),
-      }),
-    );
-  }, 180000);
+      console.log(
+        project + ' ' + sample + ' pre-fix retrieval',
+        JSON.stringify({
+          cases: rows.length,
+          citations: rows.reduce((sum, row) => sum + row.citations, 0),
+          scores: metrics(rows),
+          hypotheses: {
+            hitsAt1: rows.filter((r) => r.lead === 1).length,
+            hitsAt3: rows.filter((r) => r.lead).length,
+            nearFix: rows.filter((r) => r.nearFix).length,
+          },
+        }),
+      );
+    },
+    300000,
+  );
+}
+history('Vue', process.env.YGGDRASIL_VUE, development, 'development');
+history('Vue', process.env.YGGDRASIL_VUE_HOLDOUT, vueHeldOut, 'held-out');
+history('Flask', process.env.YGGDRASIL_FLASK_HOLDOUT, flaskHeldOut, 'held-out');

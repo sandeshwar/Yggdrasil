@@ -6,7 +6,7 @@ import { looksLikeTest } from '../../shared/reports/index';
 import { excerptChars, excerptLines, maxExcerpts } from '../../shared/inquiry';
 
 export type Evidence = Reference & { why: string; sample: Attachment; test: boolean };
-export type Trail = Reference & { text: string };
+export type Trail = Reference & { text: string; to?: string; git?: boolean };
 export type ResearchResult = {
   question: string;
   summary: string;
@@ -169,7 +169,12 @@ export async function research(
         const target = direction === 'out' ? dest : source;
         const text = source.label + ' ' + edge.kind + ' ' + dest.label + ' · ' + dest.path + ' L' + dest.line;
         if (!trail.some((t) => t.path === edge.path && t.line === edge.line && t.text === text))
-          trail.push({ path: edge.path, line: edge.line, text });
+          trail.push({
+            path: edge.path,
+            line: edge.line,
+            text,
+            to: edge.kind === 'calls' ? dest.path : undefined,
+          });
         offer(
           target,
           direction === 'out' ? 'Reached from ' + source.label : 'Caller of ' + dest.label,

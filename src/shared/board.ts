@@ -3,7 +3,10 @@ import { validReviewPath } from './review.js';
 export const boardLimit = 512;
 export const reviewStates = ['Requested', 'In review', 'Blocked', 'Reviewed'] as const;
 export type ReviewState = (typeof reviewStates)[number];
+export type BoardMember = { name: string; role: 'reviewer' | 'contributor' | 'viewer' };
+export type TeamAccess = BoardMember & { project: string; members: BoardMember[] };
 export type ReviewNote = {
+  line?: number;
   path: string;
   version: string;
   author: string;
@@ -11,13 +14,14 @@ export type ReviewNote = {
   state: ReviewState;
   note: string;
 };
-export type BoardEvent = ReviewNote & { at: number; sequence: number };
+export type BoardEvent = ReviewNote & { at: number; sequence: number; proof?: string };
 export type BoardRequest = { workspace: string } & (
-  | { kind: 'read' | 'connect' | 'leave' }
+  | { kind: 'read' | 'connect' | 'managed' | 'leave' }
   | { kind: 'publish'; room: string; previous: number; change: ReviewNote }
 );
-export type BoardSnapshot = { room?: string; name?: string; events: BoardEvent[] };
+export type BoardSnapshot = { room?: string; name?: string; team?: TeamAccess; events: BoardEvent[] };
 export interface BoardBridge {
+  identity?(workspace: string): Promise<string>;
   request(input: BoardRequest): Promise<BoardSnapshot>;
 }
 
@@ -31,6 +35,7 @@ export function validNote(note: unknown): note is ReviewNote {
   const n = note as ReviewNote;
   return (
     validReviewPath(n.path) &&
+    (n.line === undefined || (Number.isSafeInteger(n.line) && n.line >= 1 && n.line <= 2000000)) &&
     n.path.length <= 1024 &&
     typeof n.version === 'string' &&
     /^[\da-f]{64}$/.test(n.version) &&

@@ -203,3 +203,11 @@
     overflow-y: auto;
   }
 }
+
+.live-debug .debug-initial {
+  font-size: 13px;
+  cursor: pointer;
+}
+.live-debug .debug-initial input {
+  accent-color: var(--accent);
+}

@@ -72,3 +72,21 @@
 .inquiry .failure-input .auri-link {
   padding: 0;
 }
+
+.inquiry .casebook,
+.inquiry .reproduction {
+  margin-top: 18px;
+}
+.inquiry .casebook fieldset > .small {
+  align-self: flex-start;
+}
+.inquiry .casebook details {
+  border-bottom: 0;
+}
+.inquiry .failure-lead .spread {
+  gap: 4px;
+  margin-block: 4px;
+}
+.inquiry .failure-lead > p {
+  margin-bottom: 0;
+}

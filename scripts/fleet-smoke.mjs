@@ -1,3 +1,4 @@
+import { displayFlags } from './display.mjs';
 // Exercise native IPC in isolated checkouts. Never uses private repositories,
 // live telemetry, a model endpoint or a real application profile.
 import { _electron } from 'playwright-core';
@@ -68,7 +69,7 @@ try {
   const executablePath = process.env.YGGDRASIL_EXECUTABLE;
   app = await _electron.launch({
     executablePath,
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + join(temp, 'profile')],
+    args: [...(executablePath ? [] : ['.']), ...displayFlags, '--user-data-dir=' + join(temp, 'profile')],
     chromiumSandbox: true,
     timeout: 40000,
   });

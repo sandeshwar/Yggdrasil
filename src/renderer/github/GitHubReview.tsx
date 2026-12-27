@@ -22,8 +22,9 @@ type Props = {
   go: Go;
   ask?: (path: string, line: number, incident?: true) => void;
   compare?: (base: string, head: string) => void;
+  onAnalyze?: (path: string, base: string, head: string) => void;
 };
-type Local = (path: string, line: number, auri?: boolean | 'incident') => void;
+type Local = (path: string, line: number, auri?: boolean | 'incident' | 'review') => void;
 type Snapshot = {
   repository: string;
   state: PullState;
@@ -272,7 +273,7 @@ function Checks({
   );
 }
 
-export function GitHubReview({ workspace, go, ask, compare }: Props) {
+export function GitHubReview({ workspace, go, ask, compare, onAnalyze }: Props) {
   const bridge = api().github;
   const [view, setView] = useState<Snapshot>(() => snapshots.get(workspace) ?? initial);
   const [token, authenticate] = useState('');
@@ -358,24 +359,52 @@ export function GitHubReview({ workspace, go, ask, compare }: Props) {
       if (seq.current === id) working('');
     }
   }
-  async function local(path: string, line: number, auri: boolean | 'incident' = false) {
-    if (busy || !validGitHubPath(path)) return;
+  async function local(path: string, line: number, auri: boolean | 'incident' | 'review' = false) {
+    if (busy || !pull || !validGitHubPath(path)) return;
     const id = ++seq.current;
-    working('Checking workspace…');
+    working('Checking PR head and local source…');
     fail('');
     try {
-      const detail = await api().query({ type: 'detail', path });
+      const proof = await api().query({ type: 'reviewProof', kind: 'checkout', path, line, head: pull.head });
       if (seq.current !== id) return;
-      if (detail.path !== path || line > detail.lines) {
-        fail('The indexed copy has no matching line. Check the revision and refresh the index.');
+      if (proof.kind !== 'checkout' || proof.head !== pull.head) {
+        fail('Cannot verify the loaded revision. Reload the pull request.');
         return;
       }
-      if (auri === 'incident') ask?.(path, line, true);
-      else if (auri) ask?.(path, line);
-      else go(path, 'Source', line);
+      if (!proof.match) {
+        fail(proof.reason);
+        return;
+      }
+      if (auri === 'review') {
+        // GitHub's partial patch and prose are never passed to the model.
+        // Offer only a local, re-openable comparison of the two pinned commits.
+        const result = await api().query({
+          type: 'review',
+          path: proof.path,
+          base: pull.base,
+          head: pull.head,
+        });
+        if (seq.current !== id) return;
+        if (
+          result.base !== pull.base ||
+          result.head !== pull.head ||
+          !result.patch?.matchesWorkspace ||
+          result.patch.path !== proof.path
+        ) {
+          fail('Reload the PR and refresh the index to review a matching patch.');
+          return;
+        }
+        onAnalyze?.(proof.path, pull.base, pull.head);
+      } else if (auri === 'incident') ask?.(proof.path, line, true);
+      else if (auri) ask?.(proof.path, line);
+      else go(proof.path, 'Source', line);
     } catch {
       if (seq.current === id)
-        fail('No file at this path in the current index. Check the repository and revision.');
+        fail(
+          auri === 'review'
+            ? 'Cannot verify a local patch for this file. Check both commits are available locally and refresh the index.'
+            : 'No file at this path could be verified. Check your local checkout and PR head.',
+        );
     } finally {
       if (seq.current === id) working('');
     }
@@ -588,7 +617,7 @@ export function GitHubReview({ workspace, go, ask, compare }: Props) {
                   )}
                   <p className="muted">
                     {view.loadedAt && 'PR loaded ' + new Date(view.loadedAt).toLocaleString() + '. '}Local
-                    links use the current workspace. The checkout and line numbers may differ.
+                    links require the loaded head commit and matching file contents.
                   </p>
                   <PullSignals
                     data={review}
@@ -672,6 +701,16 @@ export function GitHubReview({ workspace, go, ask, compare }: Props) {
                             <LocalButtons path={file.path} line={1} local={local} allowAsk={!!ask} />
                           )}
                         </div>
+                        {onAnalyze && file.status !== 'removed' && validGitHubPath(file.path) && (
+                          <div className="gh-row gh-note">
+                            <button className="small" onClick={() => local(file.path, 1, 'review')}>
+                              Review patch with Auri
+                            </button>
+                            <small>
+                              Both commits must exist locally. Choose Git diff in Auri to include the patch.
+                            </small>
+                          </div>
+                        )}
                         <Patch file={file} focus={view.focus} />
                       </div>
                     )}

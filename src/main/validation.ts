@@ -5,6 +5,7 @@ import { isEvolutionQuery } from '../shared/evolution.js';
 import { isDataflowQuery } from '../shared/dataflow/validate.js';
 import { isTimelineQuery } from '../shared/timeline.js';
 import { isKnowledgeQuery } from '../shared/knowledge/validate.js';
+import { isReviewProofQuery } from '../shared/reviewProof.js';
 import { isWorkingQuery } from '../shared/working.js';
 import { isReviewQuery } from '../shared/review.js';
 import type { Query } from '../shared/platform.js';
@@ -56,6 +57,11 @@ export function validate(value: unknown): asserts value is Query {
         break;
       case 'timeline':
         if (isTimelineQuery(q)) return;
+        break;
+      case 'catalog':
+        return;
+      case 'reviewProof':
+        if (isReviewProofQuery(q)) return;
         break;
       case 'working':
         if (isWorkingQuery(q)) return;

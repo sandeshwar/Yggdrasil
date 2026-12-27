@@ -1,3 +1,4 @@
+import type { EditJournal } from './journal.js';
 import { inquire } from './inquiry.js';
 import type { InquiryRequest } from '../../shared/inquiry.js';
 import type { Session } from '../session.js';
@@ -26,6 +27,7 @@ export class AssistantController {
     private active: () => Session | undefined,
     private confirm: (file: string, undo: boolean) => Promise<boolean>,
     private repositories?: Repositories,
+    private journal?: EditJournal,
   ) {}
   cancel() {
     this.running?.abort();
@@ -297,7 +299,7 @@ export class AssistantController {
       if (current !== this.active() || edit !== (undo ? this.undo : this.pending))
         throw new Error('Workspace changed. No edit was applied.');
       check();
-      const reverse = commitBatch(edit.changes);
+      const reverse = commitBatch(edit.changes, this.journal);
       this.undo = undo
         ? undefined
         : { id: edit.id, sessionRoot: edit.sessionRoot, changes: reverse, aliases: edit.aliases };

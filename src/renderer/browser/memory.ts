@@ -312,6 +312,8 @@ export class MemoryIndex implements GraphSource {
       case 'overview':
       case 'evolution':
       case 'timeline':
+      case 'catalog':
+      case 'reviewProof':
       case 'working':
       case 'review':
         throw new Error('Git comparisons require the desktop app.');

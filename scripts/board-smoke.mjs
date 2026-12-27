@@ -1,3 +1,4 @@
+import { displayFlags } from './display.mjs';
 // Shared-folder and linked index workflows in disposable repositories.
 import { _electron } from 'playwright-core';
 import { mkdtemp, mkdir, readdir, readFile, writeFile, rm } from 'node:fs/promises';
@@ -28,7 +29,7 @@ try {
   const executablePath = process.env.YGGDRASIL_EXECUTABLE;
   app = await _electron.launch({
     executablePath,
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + join(temp, 'profile')],
+    args: [...(executablePath ? [] : ['.']), ...displayFlags, '--user-data-dir=' + join(temp, 'profile')],
     chromiumSandbox: true,
     timeout: 60000,
   });
@@ -37,7 +38,12 @@ try {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const button = (name) => page.getByRole('button', { name, exact: true });
-  const field = (name) => page.getByLabel(name, { exact: true });
+  const field = (name) =>
+    name === 'Review note'
+      ? page.getByRole('textbox', { name, exact: true })
+      : name === 'Status'
+        ? page.getByRole('combobox', { name, exact: true })
+        : page.getByLabel(name, { exact: true });
   const tab = (name) => page.locator('.tabs').getByText(name, { exact: true }).click();
   await page.locator('.ym-card').first().waitFor();
   await app.evaluate(

@@ -1,3 +1,4 @@
+import type { IncidentInput } from '../assistant/failure';
 import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
@@ -23,14 +24,16 @@ const activeValues = new WeakSet<object>();
 interface Props {
   detail: Detail;
   workspace?: Workspace;
+  ask?: (path: string, line: number, incident: IncidentInput) => void;
   go: Go;
   line: number;
 }
 
-export function Flow({ detail, go, line, workspace }: Props) {
+export function Flow({ detail, go, line, workspace, ask }: Props) {
   return (
     <Investigation
       workspace={workspace}
+      ask={ask}
       key={detail.path + '\0' + line}
       detail={detail}
       go={go}
@@ -39,7 +42,7 @@ export function Flow({ detail, go, line, workspace }: Props) {
   );
 }
 
-function Investigation({ detail, go, line, workspace }: Props) {
+function Investigation({ detail, go, line, workspace, ask }: Props) {
   const session = workspace ?? detail;
   const bridge = workspace && workspace.id !== 'demo' ? api()?.debugger : undefined;
   const [live, setLive] = useState(false);
@@ -135,11 +138,11 @@ function Investigation({ detail, go, line, workspace }: Props) {
         )}
       </header>
       {live && workspace && bridge ? (
-        <LiveDebugger workspace={workspace.id} bridge={bridge} initial={{ path, line }} go={go} />
+        <LiveDebugger ask={ask} workspace={workspace.id} bridge={bridge} initial={{ path, line }} go={go} />
       ) : values ? (
         <DataFlow path={path} line={line} go={go} />
       ) : recorded ? (
-        <Recorded session={session} go={go} />
+        <Recorded session={session} go={go} ask={ask} />
       ) : (
         <>
           <div className="flow-controls">

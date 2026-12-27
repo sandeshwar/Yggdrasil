@@ -8,10 +8,10 @@ export type ReadGit = (args: string[], failure: string) => string;
 
 // Short-lived, read-only plumbing. Never diff a working tree path. That can
 // invoke a repository's configured clean filter even with --no-ext-diff.
-export function reader(root: string): ReadGit {
+export function reader(root: string) {
   const deadline = Date.now() + 14000;
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^git_/i.test(key)));
-  return (args, failure) => {
+  function run(args: string[], failure: string, input?: string) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error(LARGE);
     try {
@@ -44,18 +44,57 @@ export function reader(root: string): ReadGit {
           windowsHide: true,
           timeout: Math.min(4000, remaining),
           maxBuffer: MAX_BYTES,
-          stdio: ['ignore', 'pipe', 'pipe'],
+          input,
+          stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         },
       );
-      if (args[0] === 'cat-file' && result.includes(0)) throw new Error(failure);
-      return new TextDecoder('utf-8', { fatal: true }).decode(result);
+      return result;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === 'ENOENT') throw new Error('Install Git to compare local revisions.');
       if (code === 'ETIMEDOUT' || (code === 'ENOBUFS' && args[0] !== 'cat-file')) throw new Error(LARGE);
       throw new Error(failure);
     }
+  }
+  const read: ReadGit = (args, failure) => {
+    const result = run(args, failure);
+    if (args[0] === 'cat-file' && result.includes(0)) throw new Error(failure);
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(result);
+    } catch {
+      throw new Error(failure);
+    }
   };
+  // Only full object IDs selected from local trees enter stdin. Decode each
+  // byte-counted record independently so a binary blob cannot shift framing.
+  function blobs(ids: string[]) {
+    const failure = 'Cannot read these local Git blobs. Check the checkout and object availability.';
+    if (!ids.length || ids.length > 512 || ids.some((id) => !HASH.test(id))) throw new Error(failure);
+    const bytes = run(['cat-file', '--batch'], failure, ids.join('\n') + '\n');
+    const result = new Map<string, string>();
+    let offset = 0;
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    for (const id of ids) {
+      const end = bytes.indexOf(10, offset);
+      if (end < offset) throw new Error(failure);
+      const header = bytes.toString('ascii', offset, end);
+      const match = /^([0-9a-f]+) blob (\d+)$/.exec(header);
+      if (!match || match[1] !== id) throw new Error(failure);
+      offset = end + 1 + Number(match[2]);
+      if (bytes[offset] !== 10) throw new Error(failure);
+      const body = bytes.subarray(end + 1, offset++);
+      if (!body.includes(0)) {
+        try {
+          result.set(id, decoder.decode(body));
+        } catch {
+          /* Skip non-UTF-8 source. */
+        }
+      }
+    }
+    if (offset !== bytes.length) throw new Error(failure);
+    return result;
+  }
+  return Object.assign(read, { blobs });
 }
 
 export function included(path: string) {

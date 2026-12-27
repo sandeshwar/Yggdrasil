@@ -152,12 +152,16 @@ const symptoms = [
     'Check the collection length and index at the failing line. Exercise the empty and last element cases.',
   ],
 ] as const;
-export function classifyFailure(query: string) {
-  const match = symptoms.find(([pattern]) => pattern.test(query));
+export function classifyFailure(query: string, savedLabel?: string) {
+  // Only known categories can be restored. Saved titles and notes never
+  // become model questions, including after a local database modification.
+  const match = savedLabel
+    ? symptoms.find(([, label]) => label === savedLabel)
+    : symptoms.find(([pattern]) => pattern.test(query));
   return match
     ? { label: match[1], check: match[2] }
     : {
-        label: 'Failure',
+        label: savedLabel === 'Investigation' ? 'Investigation' : 'Failure',
         check:
           'Reproduce the failing input and inspect the first unexpected value. Compare the local revision with the failing build.',
       };

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -19,7 +19,10 @@ import { validRef, validReviewPath, type ReviewFile, type ReviewResult } from '.
 import { download, number, Pending, useQuery, type Go } from '../ui';
 import type { WorkingScope, WorkingResult } from '../../shared/working';
 import { Contracts, ReviewFirst } from './ReviewHints';
+import { ArchitectureDiff } from './ArchitectureProof';
+import { lineCoverage, CoverageGaps, ReviewCoverage, type PinnedCoverage } from './Coverage';
 import './review.css';
+import './proof.css';
 
 type ReportData = ReviewResult | WorkingResult;
 type Mode = WorkingScope | 'commits';
@@ -225,6 +228,9 @@ function Report({
   const [scope, narrow] = useState('');
   const [kind, change] = useState('all');
   const [limit, show] = useState(75);
+  const [coverage, load] = useState<PinnedCoverage>();
+  const committed = workspace.id !== 'demo' && 'head' in report ? report : undefined;
+  const pinned = coverage?.commit === committed?.head ? coverage : undefined;
   useEffect(() => {
     sessions.set(workspace, {
       range,
@@ -408,7 +414,14 @@ function Report({
             </div>
           </section>
           {!file ? (
-            <Overview files={files} focus={focus} select={select} />
+            <Overview files={files} focus={focus} select={select}>
+              {committed && (
+                <>
+                  <ArchitectureDiff report={committed} select={select} />
+                  <ReviewCoverage report={committed} select={select} coverage={pinned} load={load} />
+                </>
+              )}
+            </Overview>
           ) : (
             <section className="pr-detail">
               <div className="pr-controls">
@@ -448,7 +461,14 @@ function Report({
                 {file.binary ? (
                   <p className="pr-note">Binary change. No inline patch.</p>
                 ) : (
-                  <Patch onInspect={onInspect} report={report} file={file} go={go} onAnalyze={onAnalyze} />
+                  <Patch
+                    coverage={pinned}
+                    onInspect={onInspect}
+                    report={report}
+                    file={file}
+                    go={go}
+                    onAnalyze={onAnalyze}
+                  />
                 )}
               </div>
             </section>
@@ -471,10 +491,12 @@ function Counts({ file }: { file: Pick<ReviewFile, 'additions' | 'deletions' | '
 }
 
 function Overview({
+  children,
   files,
   focus,
   select,
 }: {
+  children: React.ReactNode;
   files: ReviewFile[];
   select: (path: string) => void;
   focus: (dir: string, group?: string) => void;
@@ -536,6 +558,7 @@ function Overview({
           Partial line totals. Open files marked “On open” to request individual patches.
         </p>
       )}
+      {children}
       <ReviewFirst files={files} select={select} />
       <h3>Changed lines by folder</h3>
       <p className="muted">
@@ -572,12 +595,14 @@ function Overview({
 }
 
 function Patch({
+  coverage,
   report,
   file,
   go,
   onAnalyze,
   onInspect,
-}: { report: ReportData; file: ReviewFile; go: Go } & Analyze) {
+}: { coverage?: PinnedCoverage; report: ReportData; file: ReviewFile; go: Go } & Analyze) {
+  const patchRef = useRef<HTMLDivElement>(null);
   const { data, error } = useQuery(
     'scope' in report
       ? { type: 'working', scope: report.scope, dir: report.dir, snapshot: report.snapshot, path: file.path }
@@ -585,6 +610,12 @@ function Patch({
   );
   const patch = data?.patch;
   if (!patch) return <Pending error={error} />;
+  const lines = coverage && file.status !== 'D' ? lineCoverage(patch, coverage) : undefined;
+  function focus(line: number) {
+    const target = patchRef.current?.querySelector<HTMLElement>('[data-gap="' + line + '"]');
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: 'center' });
+  }
   return (
     <>
       {file.countPending && (
@@ -624,6 +655,9 @@ function Patch({
             </button>
           )}
         </div>
+      )}
+      {lines && coverage && (
+        <CoverageGaps data={lines} coverage={coverage} truncated={patch.truncated} focus={focus} />
       )}
       <Contracts patch={patch} go={go} />
       {!!patch.tests.length && (
@@ -678,13 +712,17 @@ function Patch({
       {!patch.rows.length ? (
         <p className="pr-note">No inline text differences.</p>
       ) : (
-        <div className="patch scroll">
+        <div className="patch scroll" ref={patchRef}>
           <div>
             {patch.rows.map((row, i) => {
+              const gap = row.after && lines?.gaps.has(row.after) ? row.after : undefined;
               const content = (
                 <>
                   <span>{row.before}</span>
-                  <span>{row.after}</span>
+                  <span>
+                    {row.after}
+                    {gap && <em className="pr-gap-text">Missed line</em>}
+                  </span>
                   <code>
                     {row.type === 'add' ? '+' : row.type === 'remove' ? '−' : ' '} {row.text}
                   </code>
@@ -694,13 +732,14 @@ function Patch({
                 <button
                   key={i}
                   className={row.type}
+                  data-gap={gap}
                   onClick={() => go(file.path, 'Source', row.after)}
                   title={'Go to line ' + row.after}
                 >
                   {content}
                 </button>
               ) : (
-                <div key={i} className={row.type}>
+                <div key={i} className={row.type} data-gap={gap} tabIndex={gap ? -1 : undefined}>
                   {content}
                 </div>
               );

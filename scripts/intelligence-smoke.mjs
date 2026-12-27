@@ -1,3 +1,4 @@
+import { displayFlags } from './display.mjs';
 // Disposable Git history and read-only fixtures. Exercise compiled desktop
 // handlers, semantic assets and renderer state with native dialogs stubbed.
 import { _electron } from 'playwright-core';
@@ -86,7 +87,7 @@ try {
   const executablePath = process.env.YGGDRASIL_EXECUTABLE;
   app = await _electron.launch({
     executablePath,
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + join(dir, 'profile')],
+    args: [...(executablePath ? [] : ['.']), ...displayFlags, '--user-data-dir=' + join(dir, 'profile')],
     timeout: 40000,
     chromiumSandbox: true,
   });
@@ -170,6 +171,26 @@ try {
   await page.getByText('Pricing policy', { exact: true }).waitFor({ state: 'detached' });
   await page.getByTitle('Hide Auri').click();
   await tab('Review');
+  await button('Compare architecture').click();
+  const evidence = page.getByLabel('Architecture comparison');
+  await evidence.getByText('Unchanged files that depend on changed paths').click();
+  await evidence.locator('.pr-dependent').filter({ hasText: 'cart.ts' }).waitFor();
+  await capture('committed-impact');
+  await button('Hide architecture').click();
+  await page.getByText('Check test coverage', { exact: true }).click();
+  await page.getByLabel('Review coverage XML').setInputFiles({
+    name: 'pricing.xml',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(
+      '<coverage commit="' +
+        head +
+        '"><packages><package><classes><class filename="pricing.ts"><lines><line number="2" hits="0"/></lines></class></classes></package></packages></coverage>',
+    ),
+  });
+  await page.getByText('1 missed', { exact: true }).click();
+  await button('Jump to missed line 2').click();
+  assert.equal(await page.locator('.patch [data-gap="2"]:focus').count(), 1);
+  await capture('coverage-at-head');
   await button('Time machine').click();
   await page.locator('.ev-map .ev-tile').first().waitFor();
   await page.getByLabel('Heatmap metric').selectOption('ownership');
@@ -252,8 +273,11 @@ try {
   await capture('checks');
   await button('View annotated patch').click();
   await page.locator('[data-annotation]').first().waitFor();
-  await button('Ask Auri about local code').click();
+  await button('Review patch with Auri').click();
   await page.locator('.auri-pin').filter({ hasText: 'pricing.ts' }).waitFor();
+  await page.getByLabel('Git diff', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Git diff', { exact: true }).isChecked(), false);
+  assert.equal(requests.length, 2);
   assert.equal(git('status', '--porcelain'), '');
   assert.deepEqual(errors, []);
   console.log(
