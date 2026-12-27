@@ -13,17 +13,27 @@ export type Handoff = { question: string; samples: Attachment[] };
 type Props = {
   workspace: Workspace;
   pin: Reference;
+  initialQuestion?: string;
   go: Go;
   back: () => void;
   settings: ReactNode;
   connection: Connection;
   diagnose?: (data: Handoff) => void;
 };
-export function Investigation({ workspace, pin, go, back, settings, connection, diagnose }: Props) {
+export function Investigation({
+  workspace,
+  pin,
+  go,
+  back,
+  settings,
+  connection,
+  diagnose,
+  initialQuestion,
+}: Props) {
   const bridge = api().assistant;
   const id = workspace.id;
-  const [question, ask] = useState('');
-  const [pinned, setPinned] = useState(false);
+  const [question, ask] = useState(initialQuestion ?? '');
+  const [pinned, setPinned] = useState(!!initialQuestion);
   const [results, report] = useState<ResearchResult>();
   const [answer, respond] = useState<InquiryAnswer>();
   const [selected, select] = useState<string[]>([]);
@@ -50,10 +60,16 @@ export function Investigation({ workspace, pin, go, back, settings, connection, 
         .query({ type: 'recall', workspace: id, action: 'list' })
         .then(
           (list) => {
-            if (alive) setMemories(list);
+            if (alive) {
+              setMemories(list);
+              markReady(true);
+            }
           },
           (e) => {
-            if (alive) fail(message(e));
+            if (alive) {
+              fail(message(e));
+              markReady(true);
+            }
           },
         );
     return () => {
@@ -113,6 +129,13 @@ export function Investigation({ workspace, pin, go, back, settings, connection, 
       requestAnimationFrame(() => output.current?.scrollIntoView({ block: 'nearest' }));
     });
   }
+  // A change lead is an explicit request for a local investigation. Wait
+  // for saved notes before starting so the same switches apply on retry.
+  const [ready, markReady] = useState(!bridge);
+  useEffect(() => {
+    if (!ready || !initialQuestion) return;
+    start(initialQuestion, true);
+  }, [ready, initialQuestion]);
   function follow() {
     if (!bridge || !results || !excerpts.length) return;
     run(async (signal) => {
@@ -210,7 +233,7 @@ export function Investigation({ workspace, pin, go, back, settings, connection, 
             Auri searches by meaning, follows callers and dependencies, and checks for tests and repeated
             code. The first pass runs locally and collects up to eight excerpts.
           </p>
-          <fieldset disabled={busy}>
+          <fieldset disabled={busy || (!!initialQuestion && !ready)}>
             <label>
               Investigation question
               <textarea
@@ -233,7 +256,13 @@ export function Investigation({ workspace, pin, go, back, settings, connection, 
                     setPinned(e.target.checked);
                   }}
                 />
-                Start at pinned line
+                {initialQuestion ? (
+                  <span className="wrap">
+                    Start at {pin.path} · L{pin.line}
+                  </span>
+                ) : (
+                  'Start at pinned line'
+                )}
               </label>
               {bridge && (
                 <label>

@@ -16,8 +16,8 @@ function fixture(t) {
   function write(name, text) {
     fs.writeFileSync(path.join(root, name), text);
   }
-  function create(onProgress = () => {}) {
-    const worker = new Session(project, root, database, onProgress);
+  function create(onProgress = () => {}, onUpdate) {
+    const worker = new Session(project, root, database, onProgress, onUpdate);
     sessions.push(worker);
     return worker;
   }
@@ -157,3 +157,58 @@ test('opening one package keeps history and revision blobs scoped to that packag
   assert.equal(diff.rows.find((row) => row.type === 'remove').text, 'package contents');
   assert.equal(diff.rows.find((row) => row.type === 'add').text, 'updated package contents');
 });
+
+test(
+  'continuous index follows edits, deletions, new directories, ignore rules and pause',
+  { timeout: 60000 },
+  async (t) => {
+    const { root, write, create } = fixture(t);
+    write('app.ts', "import './lib'; export const initial=42;");
+    write('lib.ts', 'export const oldValue=0;');
+    const updates = [];
+    const worker = create(undefined, (state) => {
+      if (state.workspace) updates.push(state.workspace);
+    });
+    async function next(check) {
+      const deadline = Date.now() + 10000;
+      while (Date.now() < deadline) {
+        const workspace = updates.find(check);
+        if (workspace) {
+          updates.length = 0;
+          return workspace;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      }
+      assert.fail(JSON.stringify({ monitor: worker.status(), updates }));
+    }
+    const first = await worker.load();
+    assert.equal(first.changes, undefined);
+    assert.equal(worker.status().enabled, true);
+    write('lib.ts', 'export const newValue = 7;');
+    const edited = await next((w) => w.changes.modified.includes('lib.ts'));
+    assert.equal(edited.summary.reused, 1);
+    assert.equal(
+      (await worker.query({ type: 'search', mode: 'symbols', query: 'newValue' }))[0].path,
+      'lib.ts',
+    );
+    assert.equal((await worker.query({ type: 'search', mode: 'symbols', query: 'oldValue' })).length, 0);
+    fs.unlinkSync(path.join(root, 'lib.ts'));
+    const removed = await next((w) => w.changes.removed.includes('lib.ts'));
+    assert.deepEqual(removed.changes.affected, ['app.ts']);
+    assert.equal(removed.summary.edges, 0);
+    worker.status(false);
+    fs.mkdirSync(path.join(root, 'feature'));
+    write('feature/index.ts', 'export function paused(){}');
+    await new Promise((resolve) => setTimeout(resolve, 850));
+    assert.equal(worker.status().enabled, false);
+    assert.equal((await worker.query({ type: 'search', mode: 'symbols', query: 'paused' })).length, 0);
+    worker.status(true);
+    await next((w) => w.changes.added.includes('feature/index.ts'));
+    write('feature/.gitignore', 'index.ts');
+    await next((w) => w.changes.removed.includes('feature/index.ts'));
+    assert.equal((await worker.query({ type: 'search', mode: 'symbols', query: 'paused' })).length, 0);
+    write('lib.ts', 'export const restored=1');
+    const restored = await next((w) => w.changes.added.includes('lib.ts'));
+    assert.equal(restored.summary.edges, 1);
+  },
+);

@@ -2,7 +2,7 @@
 
 Yggdrasil is a local code explorer for investigating unfamiliar repositories and reviewing the effects of a change. Start at a directory, follow an import to a definition, find the tests that depend on a file, or work backwards from a stack frame or CPU hotspot.
 
-The desktop app keeps a persistent SQLite index. The browser keeps a smaller workspace in memory. Both expose the same file maps, impact analysis and source navigation. The CLI provides JSON for scripts and coding agents.
+The desktop app keeps a persistent SQLite index and [watches for changes](docs/continuous.md) in the active checkout. The browser keeps a smaller workspace in memory. Both expose the same file maps, impact analysis and source navigation. The CLI provides JSON for scripts and coding agents.
 
 See the [feature tracker](docs/roadmap.md) for current capabilities, limits and planned work.
 
@@ -24,6 +24,10 @@ For [browser mode](docs/browser.md), use `npm run dev:renderer` after `npm ci`. 
 
 | Goal | Where to start |
 | --- | --- |
+| Decide what to review | Desktop [Overview](docs/overview.md) brings together recent commits, CODEOWNERS, dependency impact and agent activity. Switch between Developer, Maintainer and Leadership |
+| Catch a broken import after an edit | On desktop, open [Auri](docs/auri.md) and expand **Since last index** to inspect affected callers and investigate locally. Create a regression with [Generate regression tests](docs/repair.md) |
+| Browse multiple checkouts | Under [Architecture → Systems → Repositories](docs/linked.md), link folders, search across them and optionally remember the folder list |
+| Follow a recorded service failure | Import an [OTLP trace](docs/requests.md) in **Architecture → Systems → Requests**. Check the service crossings and jump to an indexed source or possible handler |
 | Inspect a live Node process | On desktop, open a local checkout and choose [Flow → Live debugger](docs/debugger.md) for breakpoints, stepping, stack frames and opt-in variable previews |
 | Follow a request across services | [Architecture → Systems](docs/systems.md) connects HTTP calls and routes, SQL and Prisma schemas, and message publishers and subscribers. Try the demo order service |
 | Assess a refactor | [Architecture → Refactoring simulator](docs/simulation.md) compares moves, deletions, dependency changes and boundary rules without saving edits |
@@ -66,7 +70,7 @@ Switching themes preserves the current view, including graph zoom and source nav
 3. Select `utils.ts` and open **Impact** again. Trace a dependent back to the utility, or open its source. For a test-selection example, inspect `src/format.ts`.
 4. Press **Ctrl K** or **⌘ K**. Search for a file, an exact `path:line`, a symbol, or source text. Paste `at App (src/App.tsx:14:5)` into **Stack trace** to jump to that frame. Ctrl-click or ⌘-click an import line to follow its target, or a word to look up definitions.
 5. Use **Open folder** to inspect a local project. Choose **Architecture** in the scope menu to drill through folders. Click **Indexed** for language counts, detected frameworks and the manifest paths behind each match.
-6. In a Git repository, select **History → Compare** to compare a recent committed file with its indexed working copy. Click a changed line to open the current source. Refresh after editing files on disk.
+6. In a Git repository, select **History → Compare** to compare a recent committed file with its indexed working copy. Click a changed line to open the current source. If the index is paused, resume it after editing files on disk.
 7. Import an existing V8 CPU profile or sampled Speedscope recording under **Profile**. Follow a hotspot through its call path and open the corresponding source. [Profile guide](docs/profiles.md)
 
 ### Investigate a change across views
@@ -96,6 +100,8 @@ Read [CLI commands and cache controls](docs/cli.md) for more options. Pass `--no
 | `npm run check` | Type-check the renderer, main process and preload, run Vitest, rebuild all targets and exercise real CLI and worker processes |
 | `npm start` | Run the built application without Vite |
 | `npm run test:desktop` | Build and run Playwright against Electron with an isolated user profile and the checkout as a Git fixture |
+| `npm run test:continuous` | Exercise the desktop monitor, overview, change review, saved checkouts and recorded requests |
+| `npm run benchmark:continuous -- 1000000` | Generate one million TypeScript files on disk, build a worker index and verify an automatic edit. [Resource requirements and measurements](docs/continuous.md) |
 | `npm run test:control` | Build and exercise the Node debugger, repair loop, systems, simulator and live feed. The Docker step is opt-in |
 | `npm run test:package` | Verify security settings and startup of an already packaged build in an isolated desktop profile |
 | `npm run benchmark:simulation` | Measure in-memory analysis of a 100,000-file dependency graph |
@@ -125,6 +131,6 @@ Run build-dependent checks sequentially. The build cleans `dist` and `dist-elect
 
 ## Scope of this release
 
-Use this build for local evaluation. It reads UTF-8 source files up to 1 MiB, skips common generated directories and symbolic links, and supports nested ignore rules. Language support varies. Most non-JavaScript analyzers use syntax heuristics. Validate inferred dependencies against source and test results. The live debugger attaches to a local Node inspector. Stack, span and CPU imports use recorded data. See [release checks](docs/release.md) for packaging and deployment boundaries.
+Use this build for local evaluation. It reads UTF-8 source files up to 1 MiB, skips common generated directories and symbolic links, and supports nested ignore rules. Language support varies. JavaScript, TypeScript, Vue, Svelte, Python, Go, Rust, Java, C, C++ and PHP use syntax trees. Other analyzers use heuristics. Validate inferred dependencies against source and test results. The live debugger attaches to a local Node inspector. Stack, span and CPU imports use recorded data. See [release checks](docs/release.md) for packaging and deployment boundaries.
 
 Indexes and exported reports can contain sensitive data. Use a trusted machine and protect the application profile like the repository. An organizational rollout still needs representative repository tests, platform-specific release qualification, signing, update controls and security review. The product has no hosted team service or remote repository synchronization.

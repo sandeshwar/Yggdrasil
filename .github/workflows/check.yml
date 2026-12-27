@@ -55,6 +55,12 @@ jobs:
       - name: Verify Auri retries, evidence boundaries and undo
         if: runner.os == 'macOS'
         run: node scripts/repair-smoke.mjs
+      - name: Verify continuous indexing, Auri notifications and engineering overview
+        if: runner.os == 'macOS'
+        run: node scripts/continuous-smoke.mjs
+      - name: Verify linked checkouts and recorded service requests
+        if: runner.os == 'macOS'
+        run: node scripts/fleet-smoke.mjs
       - name: Package and verify Electron security settings
         run: node scripts/package.mjs
       - name: Verify startup of the locked package

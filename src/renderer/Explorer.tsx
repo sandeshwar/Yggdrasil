@@ -1,7 +1,7 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, useContext } from 'react';
 import { ChevronRight, Folder, FolderOpen, ListCollapse, Search, ChartNoAxesColumn } from 'lucide-react';
 import { type Workspace, type Entry, PAGE_SIZE } from '../shared/platform';
-import { base, api, message, FileMark, type Go, number } from './ui';
+import { IndexRevision, base, api, message, FileMark, type Go, number } from './ui';
 import { useScheme } from './Appearance';
 import { languageColor } from './theme';
 
@@ -20,6 +20,8 @@ function Branch({
   expanded: Set<string>;
   toggle: (path: string) => void;
 }) {
+  const revision = useContext(IndexRevision);
+  const generation = useRef(revision);
   const [list, set] = useState<Entry[]>([]);
   const [more, setMore] = useState(true);
   const [error, fail] = useState('');
@@ -27,6 +29,13 @@ function Branch({
   const [loading, busy] = useState(false);
   useEffect(() => {
     let mounted = true;
+    if (generation.current !== revision) {
+      generation.current = revision;
+      set([]);
+      page(0);
+      if (offset !== 0) return;
+    }
+    fail('');
     busy(true);
     api()
       .query({ type: 'list', dir, offset })
@@ -47,7 +56,7 @@ function Branch({
     return () => {
       mounted = false;
     };
-  }, [dir, offset]);
+  }, [dir, offset, revision]);
   const active = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     active.current?.scrollIntoView({ block: 'nearest' });

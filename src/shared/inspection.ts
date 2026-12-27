@@ -2,7 +2,7 @@ import type { Observation } from './assistant.js';
 import type { Detail } from './platform.js';
 import type { KnowledgeIndex } from './knowledge.js';
 import { impact, type Neighbors } from './traversal.js';
-import { looksLikeTest } from './reports/index.js';
+import { isLocalImport, looksLikeTest } from './reports/index.js';
 
 export interface Inspection {
   duplicates: { line: number; path: string; otherLine: number; length: number }[];
@@ -39,12 +39,16 @@ export function inspect(index: KnowledgeIndex & Neighbors, path: string): Inspec
   const issues: Observation[] = [];
   const seen = new Set<string>();
   for (const item of detail.imports) {
-    if (!item.target && /^\.{1,2}\//.test(item.specifier))
-      issues.push({ title: 'Unresolved import', detail: item.specifier, path, line: item.line });
+    const label = item.specifier
+      .split(/[?#]/)[0]
+      .replace(/[\x00-\x1F]/g, '')
+      .slice(0, 150);
+    if (!item.target && isLocalImport(detail.language, item.specifier))
+      issues.push({ title: 'Unresolved import', detail: label, path, line: item.line });
     if (detail.language !== 'Python' && item.target && seen.has(item.specifier) && !item.typeOnly)
       issues.push({
         title: 'Repeated module',
-        detail: 'Check whether separate imports from ' + item.specifier + ' are needed.',
+        detail: 'Check whether separate imports from ' + label + ' are needed.',
         path,
         line: item.line,
       });

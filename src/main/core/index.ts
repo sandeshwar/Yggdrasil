@@ -9,7 +9,7 @@ import type { Detail, Entry, Graph, Hit, Progress, SearchMode, Summary } from '.
 import { readText } from './files.js';
 import { initialize } from './schema.js';
 import { architecture } from './architecture.js';
-import { scan } from './scan.js';
+import { scan, type IncrementalState } from './scan.js';
 import { search } from './search.js';
 import { symbolPathRank } from '../../shared/search.js';
 
@@ -51,9 +51,27 @@ export class WorkspaceIndex {
     this.db.close();
   }
 
-  refresh(progress: (p: Progress) => void = () => {}, cancelled: () => boolean = () => false): Summary {
-    this.meanings = undefined;
-    return scan(this.db, this.root, progress, cancelled);
+  readonly incremental: IncrementalState = {};
+  latestChanges?: IncrementalState['changes'];
+  private top?: string[];
+  contains(path: string) {
+    return !!this.info.get(path);
+  }
+  popular() {
+    return (this.top ??= this.hubs(20).concat(this.firstPaths(10)).slice(0, 20));
+  }
+  refresh(
+    progress: (p: Progress) => void = () => {},
+    cancelled: () => boolean = () => false,
+    hints?: string[],
+  ): Summary {
+    const summary = scan(this.db, this.root, progress, cancelled, this.incremental, hints);
+    if (!hints || this.incremental.changes) {
+      this.meanings = undefined;
+      this.latestChanges = this.incremental.changes;
+      this.top = undefined;
+    }
+    return summary;
   }
 
   summary(): Summary {

@@ -1,9 +1,11 @@
 import { realpath } from 'node:fs/promises';
 import { isBuiltin } from 'node:module';
 import { basename, isAbsolute, relative, sep } from 'node:path';
-import { RESULT_LIMIT, type Detail, type Hit, type Workspace } from '../../shared/platform.js';
+import { RESULT_LIMIT, type Detail, type Hit, type Entry, type Workspace } from '../../shared/platform.js';
 import type { Investigation } from '../../shared/investigate.js';
 import type { RepoInfo, RepoLink, RepoSearch } from '../../shared/repositories.js';
+import type { FleetRequest, FleetResponse } from '../../shared/fleet.js';
+import { savedLinks } from './savedLinks.js';
 import { Session } from '../session.js';
 
 type Repository = { info: RepoInfo; session: Session };
@@ -86,6 +88,7 @@ export class Repositories {
   private next = 1;
   private pending?: Operation;
   private version = 0;
+  private managing = false;
 
   constructor(
     private readonly active: () => Session | undefined,
@@ -116,6 +119,13 @@ export class Repositories {
     const info = await describe(session, 'r0', workspace);
     if (version !== this.version || this.active() !== session) throw new Error('Workspace changed.');
     this.primary = { session, info };
+  }
+
+  async updatePrimary(workspace: Workspace) {
+    const primary = this.check();
+    if (workspace.id !== primary.session.project.id) throw new Error('Workspace changed.');
+    const info = await describe(primary.session, 'r0', workspace);
+    if (this.check() === primary) primary.info = info;
   }
 
   private check(version = this.version) {
@@ -172,6 +182,37 @@ export class Repositories {
       throw new Error('Could not refresh linked repositories ' + failed.join(', ') + '. Unlink or retry.');
   }
 
+  private async prepare(
+    root: string,
+    version: number,
+    op: Operation,
+    staged: Map<string, Repository>,
+    replace?: string,
+    exact = false,
+  ): Promise<Repository> {
+    const primary = this.check(version);
+    const location = await canonical(root);
+    if ((replace || exact) && root !== location)
+      throw new Error('Repository moved. Choose the folder again.');
+    // Compare short Windows temp paths and long picker paths in the same namespace.
+    const roots = await Promise.all([primary.session.root, ...this.protectedRoots].map(canonical));
+    for (const [alias, { session }] of staged) if (alias !== replace) roots.push(session.root);
+    if (roots.some((other) => contains(other, location) || contains(location, other)))
+      throw new Error('Choose a separate repository. Workspace folders cannot overlap.');
+    this.check(version);
+    const alias = replace ?? 'r' + this.next++;
+    const project = { id: alias, name: basename(location), location };
+    const candidate = new Session(project, location, ':memory:', () => {});
+    op.candidate = candidate;
+    const workspace = await candidate.load();
+    this.check(version);
+    const info = await describe(candidate, alias, workspace);
+    if ((await canonical(location)) !== location)
+      throw new Error('Repository moved. Choose the folder again.');
+    this.check(version);
+    return { info, session: candidate };
+  }
+
   private async index(root: string, replace?: string) {
     const primary = this.check();
     if (primary.session.project.id === 'demo')
@@ -181,27 +222,11 @@ export class Repositories {
     const version = this.version;
     this.pending = op;
     try {
-      const location = await canonical(root);
-      if (replace && root !== location) throw new Error('Repository moved. Choose the folder again.');
-      // Compare every root in the same namespace. Windows can give the
-      // active session a short (8.3) temp path and the picker its long form.
-      const roots = await Promise.all([primary.session.root, ...this.protectedRoots].map(canonical));
-      for (const [alias, { session }] of this.linked) if (alias !== replace) roots.push(session.root);
-      if (roots.some((other) => contains(other, location) || contains(location, other)))
-        throw new Error('Choose a separate repository. Workspace folders cannot overlap.');
+      const candidate = await this.prepare(root, version, op, this.linked, replace);
       this.check(version);
-      const alias = replace ?? 'r' + this.next++;
-      const project = { id: alias, name: basename(location), location };
-      const candidate = new Session(project, location, ':memory:', () => {});
-      op.candidate = candidate;
-      const workspace = await candidate.load();
-      this.check(version);
-      const info = await describe(candidate, alias, workspace);
-      if ((await canonical(location)) !== location)
-        throw new Error('Repository moved. Choose the folder again.');
-      this.check(version);
+      const alias = candidate.info.alias;
       const previous = this.linked.get(alias);
-      this.linked.set(alias, { session: candidate, info });
+      this.linked.set(alias, candidate);
       op.candidate = undefined;
       previous?.session.close();
       this.version++;
@@ -209,6 +234,119 @@ export class Repositories {
     } finally {
       op.candidate?.close();
       if (this.pending === op) this.pending = undefined;
+    }
+  }
+
+  // Do not expose a partially reopened set, or silently replace a repository
+  // already referenced by an Auri draft. Publish only after every worker loads.
+  private async restore(roots: string[], version: number) {
+    this.check(version);
+    if (this.pending || this.linked.size)
+      throw new Error('Unlink current repositories before reopening a saved list.');
+    const op: Operation = {};
+    this.pending = op;
+    const staged = new Map<string, Repository>();
+    try {
+      for (const root of roots) {
+        const candidate = await this.prepare(root, version, op, staged, undefined, true);
+        this.check(version);
+        staged.set(candidate.info.alias, candidate);
+        op.candidate = undefined;
+      }
+      this.linked = staged;
+      this.version++;
+    } finally {
+      op.candidate?.close();
+      if (this.linked !== staged) for (const item of staged.values()) item.session.close();
+      if (this.pending === op) this.pending = undefined;
+    }
+  }
+
+  async fleet(
+    req: FleetRequest,
+    profile: string,
+    confirm: (title: string, detail: string) => Promise<boolean>,
+  ): Promise<FleetResponse> {
+    const primary = this.check();
+    const version = this.version;
+    const invalid = new Error('Invalid repository request.');
+    if (!req || req.workspace !== primary.session.project.id || req.workspace === 'demo') throw invalid;
+    if (req.kind === 'find') {
+      const { query, mode } = req;
+      if (
+        typeof query !== 'string' ||
+        !query.trim() ||
+        query.length > 256 ||
+        /[\x00-\x1f]/.test(query) ||
+        !['files', 'symbols', 'text'].includes(mode) ||
+        (mode === 'text' && [...query].length < 3)
+      )
+        throw invalid;
+      const groups = await Promise.all(
+        this.list().map(async ({ alias }) => {
+          const hits = (await this.resolve(alias).query({ type: 'search', query, mode })) as Hit[];
+          return { alias, hits };
+        }),
+      );
+      this.check(version);
+      return {
+        kind: 'matches',
+        hits: groups.flatMap(({ alias, hits }) => hits.map((hit) => ({ ...hit, repo: alias }))),
+        partial: groups.filter((group) => group.hits.length >= RESULT_LIMIT).map((group) => group.alias),
+      };
+    }
+    if (req.kind === 'browse') {
+      const entries = (await this.resolve(req.alias).query({
+        type: 'list',
+        dir: req.dir,
+        offset: req.offset,
+      })) as Entry[];
+      this.check(version);
+      return { kind: 'entries', entries };
+    }
+    if (!['saved', 'save', 'restore', 'forget'].includes(req.kind)) throw invalid;
+    const store = savedLinks(profile, primary.session.root, maxLinked);
+    const current = () => this.check(version);
+    if (req.kind === 'saved') {
+      const saved = (await store.load()).length;
+      current();
+      return { kind: 'links', saved, repos: this.list() };
+    }
+    if (this.managing || this.pending) throw new Error('Wait for the current repository operation.');
+    this.managing = true;
+    try {
+      const roots =
+        req.kind === 'save'
+          ? [...this.linked.values()].map((item) => item.session.root)
+          : req.kind === 'restore'
+            ? await store.load()
+            : [];
+      current();
+      if (req.kind !== 'forget') store.check(roots);
+      if (req.kind === 'restore' && this.linked.size)
+        throw new Error('Unlink current repositories before reopening a saved list.');
+      const title =
+        req.kind === 'save'
+          ? 'Remember linked repositories?'
+          : req.kind === 'restore'
+            ? 'Open saved repositories?'
+            : 'Forget saved repositories?';
+      const explanation =
+        req.kind === 'save'
+          ? 'Save these folder paths in your private profile for this workspace. This replaces its previous list. Opening these folders again requires confirmation.'
+          : req.kind === 'restore'
+            ? 'Verify each path before allowing Yggdrasil and Auri to index these folders locally.'
+            : 'Remove the list for this workspace. Current links and repository files will stay in place.';
+      const approved = await confirm(title, [explanation, ...roots].join('\n\n'));
+      current();
+      if (!approved) return { kind: 'links', saved: 0, repos: this.list(), cancelled: true };
+      if (req.kind === 'save') await store.save(roots, current);
+      else if (req.kind === 'forget') await store.forget(current);
+      else await this.restore(roots, version);
+      this.check(req.kind === 'restore' ? version + 1 : version);
+      return { kind: 'links', saved: roots.length, repos: this.list() };
+    } finally {
+      this.managing = false;
     }
   }
 

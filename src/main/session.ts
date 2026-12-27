@@ -1,5 +1,5 @@
 import { Worker } from 'node:worker_threads';
-import type { Progress, Query, Workspace, Project, Results } from '../shared/platform.js';
+import type { IndexStatus, Progress, Query, Workspace, Project, Results } from '../shared/platform.js';
 import { validate } from './validation.js';
 
 type Pending = {
@@ -7,6 +7,7 @@ type Pending = {
   reject: (e: Error) => void;
   timer?: ReturnType<typeof setTimeout>;
   query: Query | null;
+  hints?: string[];
 };
 
 // Each workspace owns its worker, SQL connection, cancellation flag and pending requests.
@@ -16,19 +17,67 @@ export class Session {
   private pending = new Map<number, Pending>();
   private serial = 0;
   private closed = false;
+  private monitoring = { enabled: false, watching: 0, limited: false };
+  private updating = false;
+  private next?: string[];
+  private error?: string;
+  status(enabled?: boolean): IndexStatus {
+    if (enabled !== undefined && !this.closed && this.onUpdate) {
+      this.monitoring.enabled = enabled;
+      this.worker.postMessage({ enabled });
+    }
+    return { ...this.monitoring, id: this.project.id, updating: this.updating, error: this.error };
+  }
+  private async reconcile(paths: string[]) {
+    if (this.updating) {
+      const queued = this.next;
+      this.next =
+        queued && (!queued.length || !paths.length || queued.length + paths.length > 256)
+          ? []
+          : [...(queued ?? []), ...paths];
+      return;
+    }
+    if (this.closed || !this.monitoring.enabled) return;
+    this.updating = true;
+    this.error = undefined;
+    this.onUpdate?.(this.status());
+    let workspace: Workspace | undefined;
+    try {
+      const data = await this.call<Pick<Workspace, 'summary' | 'entry' | 'changes'> | undefined>(null, paths);
+      if (data) workspace = { ...this.project, ...data };
+    } catch {
+      this.error = 'Automatic refresh failed. Check workspace access and refresh manually.';
+    } finally {
+      this.updating = false;
+      if (!this.closed) this.onUpdate?.({ ...this.status(), workspace });
+      const next = this.next;
+      this.next = undefined;
+      if (next) void this.reconcile(next);
+    }
+  }
 
   constructor(
     readonly project: Project,
     readonly root: string,
     dbPath: string,
     onProgress: (p: Progress) => void,
+    private onUpdate?: (status: IndexStatus) => void,
   ) {
     this.worker = new Worker(new URL('./worker.js', import.meta.url), {
-      workerData: { root, dbPath, signal: this.flag },
+      workerData: { root, dbPath, signal: this.flag, continuous: !!onUpdate },
       resourceLimits: { maxOldGenerationSizeMb: 1536, stackSizeMb: 8 },
     });
-    this.worker.on('message', ({ id, progress, error, result }) => {
+    this.worker.on('message', ({ id, progress, error, result, monitor, dirty }) => {
       if (this.closed) return;
+      if (monitor) this.monitoring = monitor;
+      if (dirty) {
+        void this.reconcile(dirty);
+        return;
+      }
+      if (!id && monitor) {
+        this.onUpdate?.(this.status());
+        return;
+      }
       if (progress) {
         onProgress(progress);
         return;
@@ -45,12 +94,12 @@ export class Session {
     this.worker.once('exit', () => this.close('Index stopped. Reopen the workspace.'));
   }
 
-  private call<T>(query: Query | null): Promise<T> {
+  private call<T>(query: Query | null, hints?: string[]): Promise<T> {
     if (this.closed) return Promise.reject(new Error('Index offline. Reopen the workspace.'));
     if (this.pending.size >= 128) return Promise.reject(new Error('Index busy. Please retry.'));
     const id = ++this.serial;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve: (value) => resolve(value as T), reject, query });
+      this.pending.set(id, { resolve: (value) => resolve(value as T), reject, query, hints });
       if (this.pending.size === 1) this.dispatchNext();
     });
   }
@@ -65,7 +114,7 @@ export class Session {
       entry.query ? 30000 : 1800000,
     );
     try {
-      this.worker.postMessage({ id, query: entry.query });
+      this.worker.postMessage({ id, query: entry.query, hints: entry.hints });
     } catch {
       this.close('Cannot communicate with index. Reopen the workspace.');
     }
@@ -90,6 +139,13 @@ export class Session {
   close(message = 'Workspace closed.') {
     if (this.closed) return;
     this.closed = true;
+    if (this.onUpdate && message !== 'Workspace closed.')
+      this.onUpdate({
+        ...this.status(),
+        enabled: false,
+        updating: false,
+        error: 'Index offline. Reopen workspace.',
+      });
     this.cancel();
     for (const entry of this.pending.values()) {
       clearTimeout(entry.timer);

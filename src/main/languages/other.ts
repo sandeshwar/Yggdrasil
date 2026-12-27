@@ -1,4 +1,5 @@
 import { posix as path } from 'node:path';
+import { php } from './php.js';
 import { scan } from './scan.js';
 import type { LanguagePlugin, Workspace } from './registry.js';
 
@@ -17,16 +18,6 @@ const style = scan('slash', ({ symbol, dependency }) => (text, line) => {
   if (cls) symbol(cls[1], 'class', line);
   const dep = /^@(?:import|use|forward)\s+(?:url\()?['"]([^'"]+)/.exec(text);
   if (dep) dependency(dep[1], line);
-});
-
-const php = scan('slash', ({ symbol, dependency }) => (text, line) => {
-  const decl =
-    /^(?:(?:final|abstract|public|protected|private|static)\s+)*(class|function|interface|trait|enum)\s+(\w+)/.exec(
-      text,
-    );
-  if (decl) symbol(decl[2], decl[1], line);
-  const include = /^(?:include|require)(?:_once)?\s*(?:\(\s*)?['"]([^'"]+)/.exec(text);
-  if (include) dependency(include[1], line);
 });
 
 function relativeFiles({ files }: Workspace) {
@@ -49,7 +40,7 @@ export const otherPlugins: LanguagePlugin[] = [
     analyze: ruby,
     createResolver: relativeFiles,
   },
-  { name: 'PHP', extensions: ['.php'], analyze: php, createResolver: relativeFiles },
+  php,
   { name: 'CSS', extensions: ['.css'], analyze: style, createResolver: relativeFiles },
   { name: 'SCSS', extensions: ['.scss'], analyze: style, createResolver: relativeFiles },
   { name: 'Sass', extensions: ['.sass'], analyze: style, createResolver: relativeFiles },

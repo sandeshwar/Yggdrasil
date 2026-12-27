@@ -1,8 +1,10 @@
 // @vitest-environment node
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { generate, targets } from '../renderer/assistant/generate';
 import { AssistantController } from '../main/assistant/controller.js';
 import type { Repositories } from '../main/assistant/repositories.js';
 import type { Session } from '../main/session.js';
@@ -92,6 +94,70 @@ function provider(...answers: (number | 'invalid' | 'readonly' | 'throws')[]) {
   vi.stubGlobal('fetch', fetch);
   return fetch;
 }
+describe('read-only original checks', () => {
+  it('produces an executable Node test with project-relative, encoded module paths', () => {
+    const { root } = fixture();
+    const path = 'price #1.mjs';
+    writeFileSync(join(root, path), scope.text);
+    const { spec } = generate(targets([{ ...scope, path }])[0], [
+      { args: '[4]', expected: '8' },
+      { args: '[0]', expected: '0' },
+    ]);
+    const file = join(root, 'generated.test.mjs');
+    writeFileSync(file, spec);
+    const output = execFileSync(process.execPath, ['--test', '--test-reporter=tap', file], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+    expect(output).toContain('# pass 2');
+  }, 15000);
+  const input = {
+    files: [{ ...scope, editable: false }],
+    workspace: req.workspace,
+    report: req.report,
+    baselineProbe: generate(targets([scope])[0], [{ args: '[4]', expected: '16' }]).probe,
+  };
+
+  it(
+    'tests unchanged read-only files, and uses the generated probe for a real verified repair',
+    { timeout: 25000 },
+    async () => {
+      const { assistant, path, original, confirm } = fixture();
+      const fetch = provider(4);
+      const first = await assistant.diagnose(input);
+      expect(first.baseline?.status).toBe('failed');
+      expect(first.plan).toBeUndefined();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(confirm).not.toHaveBeenCalled();
+      expect(readFileSync(path, 'utf8')).toBe(original);
+      const result = await assistant.diagnose({
+        ...req,
+        repair: { probe: input.baselineProbe, attempts: 1 },
+      });
+      expect(result.repair?.verified?.after.status).toBe('passed');
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(readFileSync(path, 'utf8')).toBe(original);
+    },
+  );
+
+  it('rejects mixed requests and stale originals without sending code or leaving a pending edit', async () => {
+    const { assistant, path } = fixture();
+    const fetch = provider();
+    for (const extra of [
+      { replacements: [] },
+      { connection: req.connection },
+      { repair: req.repair },
+      { baselineProbe: '' },
+      { baselineProbe: '1'.repeat(8001) },
+    ])
+      await expect(assistant.diagnose({ ...input, ...extra })).rejects.toThrow();
+    writeFileSync(path, 'stale');
+    await expect(assistant.diagnose(input)).rejects.toThrow(/changed/);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe('fixed-probe repair', () => {
   it('reproduces before sending, retries with minimal feedback and only stages a verified fix', async () => {
     const { assistant, path, original, root, confirm } = fixture();

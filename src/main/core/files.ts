@@ -79,7 +79,12 @@ function ignored(rules: Rule[], file: string) {
   return false;
 }
 
-export function* discover(root: string, stats: ScanStats, check: () => void): Generator<Candidate> {
+export function* discover(
+  root: string,
+  stats: ScanStats,
+  check: () => void,
+  visit?: (directory: string) => void,
+): Generator<Candidate> {
   const stack: { dir: string; rules: Rule[] }[] = [{ dir: '', rules: [] }];
   while (stack.length) {
     check();
@@ -87,6 +92,7 @@ export function* discover(root: string, stats: ScanStats, check: () => void): Ge
     let entries: fs.Dirent[];
     try {
       const absolute = dir ? checkedPath(root, dir.slice(0, -1)) : root;
+      visit?.(absolute);
       entries = fs.readdirSync(absolute, { withFileTypes: true });
     } catch (err) {
       if (!dir) throw err;

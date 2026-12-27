@@ -8,7 +8,8 @@ Run checks on clean, supported hosts using the Node version specified in the REA
 2. Run `npm run check` for type checking, unit tests, production builds and process-level checks.
 3. Run the browser, desktop, exploration, diagnosis and intelligence walkthroughs under `scripts/*-smoke.mjs` on that build. The [CI workflow](../.github/workflows/check.yml) lists exact commands and platforms.
 4. Run `node scripts/control-smoke.mjs`, `node scripts/debugger-smoke.mjs` and `node scripts/repair-smoke.mjs`. These use a disposable checkout, local HTTP fixtures and a local Node inspector. The repair test skips project containers unless `YGGDRASIL_TEST_IMAGE` names a trusted installed Linux image with Node 24 and no declared volumes. See [Docker requirements](repair.md). Only the disposable project runs in the containers.
-5. Run `node scripts/benchmark-simulator.mjs` for a synthetic graph test. Run `node scripts/desktop-scale.mjs` for an end-to-end desktop check on 100,000 generated files. Inspect timing, memory and responsiveness on representative hardware.
+5. Run `node scripts/continuous-smoke.mjs` and `node scripts/fleet-smoke.mjs`. These verify directory notifications, pause and recovery, broken callers, file ownership, saved checkout confirmation and navigation from recorded spans.
+6. Run `node scripts/benchmark-simulator.mjs` for a synthetic graph test. Run `node scripts/desktop-scale.mjs` for an end-to-end desktop check on 100,000 generated files. Inspect timing, memory and responsiveness on representative hardware. For a separate [disk and indexing benchmark](continuous.md), run `node scripts/benchmark-continuous.mjs 1000000` on a host with sufficient disk space and free inodes.
 
 ## Verify the actual package
 

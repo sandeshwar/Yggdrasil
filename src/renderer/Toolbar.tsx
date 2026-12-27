@@ -1,5 +1,6 @@
 import { useRef, useEffect } from 'react';
 import {
+  PanelsTopLeft,
   ListFilter,
   Scan,
   Workflow,
@@ -20,6 +21,7 @@ import type { Location } from './navigation';
 import { type View } from './ui';
 const tabs = {
   Map: Network,
+  Overview: PanelsTopLeft,
   Zoom: Scan,
   Source: CodeXml,
   Flow: Workflow,
@@ -64,7 +66,7 @@ export function Toolbar({
       {' '}
       <nav ref={nav} aria-label="Workspace views" className="tabs">
         {(Object.keys(tabs) as (keyof typeof tabs)[]).map((v) => {
-          if (!desktop && (v === 'Review' || v === 'History')) return null;
+          if (!desktop && (v === 'Overview' || v === 'Review' || v === 'History')) return null;
           const Icon = tabs[v];
           return (
             <button key={v} aria-pressed={v === view} onClick={() => changeView(v)}>
@@ -80,7 +82,7 @@ export function Toolbar({
           </button>
         )}
       </nav>
-      {view !== 'Zoom' && view !== 'Review' && view !== 'Architecture' && (
+      {view !== 'Overview' && view !== 'Zoom' && view !== 'Review' && view !== 'Architecture' && (
         <div className="crumbs">
           {view === 'Profile' ? (
             <>

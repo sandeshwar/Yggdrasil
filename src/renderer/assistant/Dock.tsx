@@ -1,19 +1,46 @@
 import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { AudioLines, Maximize2, Minimize2, X, Pin } from 'lucide-react';
-import type { Workspace } from '../../shared/platform';
+import type { Detail, Workspace } from '../../shared/platform';
 import type { Connection, Reference } from '../../shared/assistant';
-import { Pending, useQuery, type Go } from '../ui';
+import { reviewChanges, type ChangeReview } from './reviewChanges';
+import { api, Pending, useQuery, type Go } from '../ui';
 import './dock.css';
 
 const Assistant = lazy(() => import('./Assistant'));
 export type AuriFocus = Reference & {
+  linked?: Reference & { repo: string };
   comparison?: { base: string; head: string };
   task?: 'Improve' | 'Debug' | 'Review';
 };
 
 // The workspace selection and Auri's explicit target have independent lifetimes.
 // Browsing a citation must never silently retarget a pending edit or change consent.
-export function useAuri(selection: Reference, restore?: AuriFocus) {
+export function useAuri(selection: Reference, restore?: AuriFocus, workspace?: Workspace) {
+  const [checked, setChecked] = useState<{ workspace: Workspace; review: ChangeReview }>();
+  const [generation, reopen] = useState(0);
+  useEffect(() => {
+    const changes = workspace?.changes;
+    if (!workspace || !changes?.total) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = setTimeout(() => {
+      reviewChanges(api(), changes, signal).then(
+        (review) => {
+          if (!signal.aborted) setChecked({ workspace, review });
+        },
+        () => {
+          if (!signal.aborted)
+            setChecked({ workspace, review: { checks: [], omitted: changes.total, notice: 0 } });
+        },
+      );
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [workspace]);
+  const review = checked?.workspace === workspace ? checked?.review : undefined;
+  const notice = review?.notice;
   const [target, pin] = useState(restore);
   const [visible, show] = useState(!!restore);
   const [expanded, expand] = useState(false);
@@ -22,18 +49,36 @@ export function useAuri(selection: Reference, restore?: AuriFocus) {
     expand(false);
   }
   function open(focus: AuriFocus) {
+    if (focus.linked) {
+      reopen((value) => value + 1);
+      expand(true);
+    }
     pin(focus);
     show(true);
   }
   function toggle() {
     if (visible) hide();
-    else open(target ?? selection);
+    else if (target) show(true);
+    else open(selection);
   }
   function browse() {
     expand(false);
     if (window.innerWidth < 760) show(false);
   }
-  return { selection, target, visible, expanded, expand, toggle, hide, open, browse };
+  return {
+    review,
+    notice,
+    generation,
+    selection,
+    target,
+    visible,
+    expanded,
+    expand,
+    toggle,
+    hide,
+    open,
+    browse,
+  };
 }
 
 export function AuriDock({
@@ -51,6 +96,14 @@ export function AuriDock({
 }) {
   const { target, visible, expanded, selection, open, hide, expand } = state;
   const detail = useQuery(target ? { type: 'detail', path: target.path } : null);
+  // An incremental update invalidates all worker query keys. Keep the same
+  // editor mounted while its pin reloads so a draft survives that transition.
+  const [last, keep] = useState<{ id: string; detail: Detail }>();
+  useEffect(() => {
+    if (detail.data) keep({ id: workspace.id, detail: detail.data });
+  }, [detail.data, workspace.id]);
+  const pinned =
+    detail.data ?? (last?.id === workspace.id && last.detail.path === target?.path ? last.detail : undefined);
   const [connection, configure] = useState<Connection>({
     endpoint: 'http://127.0.0.1:11434/v1/chat/completions',
     model: '',
@@ -104,14 +157,21 @@ export function AuriDock({
           </button>
         )}
       </div>
-      {!detail.data ? (
+      {detail.error && pinned && (
+        <p role="alert" className="warning wrap">
+          Pinned file unavailable. Select a current file to update the context.
+        </p>
+      )}
+      {!pinned ? (
         <Pending error={detail.error} />
       ) : (
         <Suspense fallback={<Pending />}>
           <Assistant
-            key={JSON.stringify(target)}
+            key={JSON.stringify([target, state.generation])}
+            linked={target.linked}
+            review={state.review}
             workspace={workspace}
-            detail={detail.data}
+            detail={pinned}
             line={target.line}
             comparison={target.comparison}
             selection={selection}

@@ -1,11 +1,12 @@
 import { posix as path } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import type { Progress, Summary } from '../../shared/platform.js';
+import type { ChangeSet, Progress, Summary } from '../../shared/platform.js';
 import { detectFrameworks, isFrameworkManifest } from '../../shared/frameworks.js';
 import { analyze, createResolver, languageFor, LANGUAGE_VERSION } from '../languages/index.js';
-import { discover, readText, warn, type ScanStats } from './files.js';
+import { lstatSync } from 'node:fs';
+import { checkedPath, signature, discover, readText, warn, type ScanStats } from './files.js';
 
-const configName = /^(?:tsconfig\.json|jsconfig\.json|package\.json|go\.mod|Cargo\.toml)$/;
+const configName = /^(?:tsconfig\.json|jsconfig\.json|package\.json|go\.mod|Cargo\.toml|composer\.json)$/;
 const parent = (file: string) => (file.includes('/') ? path.dirname(file) : '');
 
 function prepareWriters(db: DatabaseSync) {
@@ -70,11 +71,51 @@ function folders(db: DatabaseSync, paths: readonly string[]) {
   }
 }
 
+export type IncrementalState = {
+  changes?: ChangeSet;
+  resolver?: ReturnType<typeof createResolver>;
+  generation?: number;
+  watch?: (directory: string) => void;
+  begin?: () => void;
+  end?: () => void;
+};
+
+// Only edit files whose membership is already established. Anything that might
+// affect ignore rules, membership or resolution requires full reconciliation.
+function edits(db: DatabaseSync, root: string, paths: string[]) {
+  if (!paths.length || paths.length > 256) return;
+  const lookup = db.prepare('SELECT id,stamp FROM files WHERE path=? AND complete=1');
+  const files = [];
+  try {
+    for (const file of new Set(paths)) {
+      if (
+        configName.test(path.basename(file)) ||
+        path.basename(file) === '.gitignore' ||
+        isFrameworkManifest(file)
+      )
+        return;
+      const old = lookup.get(file);
+      if (!old) return;
+      const stat = lstatSync(checkedPath(root, file));
+      const stamp = signature(stat);
+      if (stamp === old.stamp) continue;
+      const text = readText(root, file, stamp);
+      files.push({ path: file, stamp, bytes: stat.size, text, id: Number(old.id) });
+      if (files.reduce((n, f) => n + f.bytes, 0) > 8 * 1024 * 1024) return;
+    }
+    return files;
+  } catch {
+    return;
+  }
+}
+
 export function scan(
   db: DatabaseSync,
   root: string,
   progress: (p: Progress) => void,
   cancelled: () => boolean,
+  state: IncrementalState = {},
+  hints?: string[],
 ): Summary {
   let last = 0;
   function check() {
@@ -95,7 +136,12 @@ export function scan(
     // Plugin version changes invalidate every cached fact. A cancellation
     // must recover both old facts and the previous version marker.
     const metadata = db.prepare('SELECT version,summary FROM metadata').get();
+    let prior: Summary | undefined;
     let frameworks: Summary['frameworks'];
+    const changes: ChangeSet = { added: [], modified: [], removed: [], total: 0 };
+    function record(kind: 'added' | 'modified' | 'removed', file: string) {
+      if (prior && ++changes.total <= 256) changes[kind].push(file);
+    }
     if (metadata?.version !== LANGUAGE_VERSION) {
       db.exec(`
         DELETE FROM file_index; DELETE FROM symbol_index;
@@ -103,46 +149,81 @@ export function scan(
       `);
       db.prepare('UPDATE metadata SET version=?').run(LANGUAGE_VERSION);
     } else if (typeof metadata.summary === 'string') {
-      frameworks = (JSON.parse(metadata.summary) as Summary).frameworks;
+      prior = JSON.parse(metadata.summary) as Summary;
+      frameworks = prior.frameworks;
     }
+    // A second session may have refreshed the same on-disk cache. Never
+    // reuse paths or import resolvers from a different committed generation.
+    const same = prior && state.generation === prior.updated;
+    const patch = same && hints && frameworks ? edits(db, root, hints) : undefined;
+    if (patch && !patch.length && prior) {
+      db.exec('COMMIT');
+      state.changes = undefined;
+      return prior;
+    }
+    if (!patch) state.begin?.();
     const previous = new Map<string, { id: number; stamp: string }>();
-    for (const row of db
-      .prepare('SELECT path,id,CASE WHEN complete THEN stamp ELSE NULL END AS stamp FROM files')
-      .iterate()) {
-      check();
-      previous.set(String(row.path), { id: Number(row.id), stamp: String(row.stamp) });
-    }
+    if (!patch)
+      for (const row of db
+        .prepare('SELECT path,id,CASE WHEN complete THEN stamp ELSE NULL END AS stamp FROM files')
+        .iterate()) {
+        check();
+        previous.set(String(row.path), { id: Number(row.id), stamp: String(row.stamp) });
+      }
     const writes = prepareWriters(db);
     let changed = 0;
     const relink: string[] = [];
-    let reused = 0;
+    let reused = patch && prior ? prior.files - patch.length : 0;
+    if (patch && prior) {
+      stats.warnings = prior.warnings?.slice() ?? [];
+      stats.skipped = prior.skipped;
+      for (const file of patch) {
+        check();
+        writes.remove(file.path, file.id);
+        writes.add(file.path, file.stamp, file.bytes, file.text, stats);
+        record('modified', file.path);
+        relink.push(file.path);
+        changed++;
+      }
+    }
     let topologyChanged = false;
     let configChanged = false;
-    for (const file of discover(root, stats, check)) {
-      emit('Indexing files', changed + reused, 0);
-      const old = previous.get(file.path);
-      if (old?.stamp === file.stamp) {
+    if (!patch)
+      for (const file of discover(root, stats, check, state.watch)) {
+        emit('Indexing files', changed + reused, 0);
+        const old = previous.get(file.path);
+        if (old?.stamp === file.stamp) {
+          previous.delete(file.path);
+          reused++;
+          continue;
+        }
+        let source: string;
+        try {
+          source = readText(root, file.path, file.stamp);
+        } catch {
+          stats.skipped++;
+          continue;
+        }
         previous.delete(file.path);
-        reused++;
-        continue;
+        record(old ? 'modified' : 'added', file.path);
+        if (old) writes.remove(file.path, old.id);
+        else topologyChanged = true;
+        if (configName.test(path.basename(file.path))) configChanged = true;
+        if (frameworks && !topologyChanged && isFrameworkManifest(file.path)) frameworks = undefined;
+        writes.add(file.path, file.stamp, file.bytes, source, stats);
+        changed++;
+        if (!topologyChanged && !configChanged) relink.push(file.path);
       }
-      let source: string;
-      try {
-        source = readText(root, file.path, file.stamp);
-      } catch {
-        stats.skipped++;
-        continue;
-      }
-      previous.delete(file.path);
-      if (old) writes.remove(file.path, old.id);
-      else topologyChanged = true;
-      if (configName.test(path.basename(file.path))) configChanged = true;
-      if (frameworks && !topologyChanged && isFrameworkManifest(file.path)) frameworks = undefined;
-      writes.add(file.path, file.stamp, file.bytes, source, stats);
-      changed++;
-      if (!topologyChanged && !configChanged) relink.push(file.path);
-    }
+    const affected = new Set<string>();
+    const before = db.prepare('SELECT DISTINCT src FROM dependencies WHERE target=? ORDER BY src LIMIT 64');
     for (const [file, { id }] of previous) {
+      record('removed', file);
+      if (prior && changes.total <= 256 && affected.size < 64) {
+        for (const row of before.iterate(file)) {
+          if (!previous.has(String(row.src))) affected.add(String(row.src));
+          if (affected.size >= 64) break;
+        }
+      }
       check();
       topologyChanged = true;
       writes.remove(file, id);
@@ -151,7 +232,9 @@ export function scan(
     // A new or deleted file may satisfy imports from otherwise unchanged sources.
     // If paths and manifests are stable, resolve only freshly parsed files.
     const paths: string[] = [];
-    if (topologyChanged || changed || !frameworks) {
+    if (affected.size) changes.affected = [...affected];
+    let resolver = same && !topologyChanged && !configChanged && frameworks ? state.resolver : undefined;
+    if (!resolver && (topologyChanged || changed || !frameworks)) {
       emit('Resolving dependencies', 0, 0, true);
       for (const { path } of db.prepare('SELECT path FROM files ORDER BY path').iterate()) {
         check();
@@ -180,9 +263,9 @@ export function scan(
       );
     }
     if (topologyChanged || changed) {
-      const resolve = createResolver(paths, (file) =>
+      const resolve = (resolver ??= createResolver(paths, (file) =>
         configName.test(path.basename(file)) ? readManifest(file) : undefined,
-      );
+      ));
       const update = db.prepare('UPDATE dependencies SET target=? WHERE rowid=?');
       const all = topologyChanged || configChanged;
       const select = db.prepare(
@@ -220,23 +303,30 @@ export function scan(
       frameworks,
       reused,
       ...stats,
-      updated: Date.now(),
+      updated: Math.max(Date.now(), (prior?.updated ?? 0) + 1),
       symbols: Number(db.prepare('SELECT count(*) AS n FROM symbols').get()?.n),
       edges: Number(db.prepare('SELECT count(*) AS n FROM dependencies WHERE target IS NOT NULL').get()?.n),
-      languages: db
-        .prepare(
-          `SELECT language AS name, count(*) AS count FROM files
+      languages:
+        patch && prior
+          ? prior.languages
+          : db
+              .prepare(
+                `SELECT language AS name, count(*) AS count FROM files
         GROUP BY language ORDER BY count DESC, name`,
-        )
-        .all()
-        .map((row) => ({
-          name: String(row.name),
-          count: Number(row.count),
-        })),
+              )
+              .all()
+              .map((row) => ({
+                name: String(row.name),
+                count: Number(row.count),
+              })),
     };
     check();
     db.prepare('UPDATE metadata SET summary=?').run(JSON.stringify(summary));
     db.exec('COMMIT');
+    state.changes = changes.total ? changes : undefined;
+    state.resolver = resolver;
+    state.generation = summary.updated;
+    if (!patch) state.end?.();
     return summary;
   } catch (error) {
     db.exec('ROLLBACK');

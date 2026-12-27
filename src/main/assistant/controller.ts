@@ -9,7 +9,7 @@ import { commitBatch, prepareEdit } from './edits.js';
 import { stageDiagnosis, trialFiles, type Batch, type Trial } from './diagnosis.js';
 import type { DiagnosisRequest } from '../../shared/diagnosis.js';
 import type { Repositories } from './repositories.js';
-import { repair } from './repair.js';
+import { repair, testOriginal } from './repair.js';
 import { projectChecks } from './projectChecks.js';
 import type { Suite } from '../../shared/projectChecks.js';
 import { verify } from './verify.js';
@@ -89,7 +89,12 @@ export class AssistantController {
     const controller = (this.running = new AbortController());
     const timer = setTimeout(() => controller.abort(), 90000);
     try {
-      const stage = request?.repair === undefined ? stageDiagnosis : repair;
+      const stage =
+        request?.baselineProbe !== undefined
+          ? testOriginal
+          : request?.repair === undefined
+            ? stageDiagnosis
+            : repair;
       const { response, trial } = await stage(this.repositories, request, controller.signal);
       if (session !== this.active() || controller.signal.aborted)
         throw new Error('Diagnosis cancelled or workspace changed.');

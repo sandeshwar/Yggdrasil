@@ -3,7 +3,7 @@ import { createReporter, type ReportPlugin } from './registry.js';
 export { createReporter };
 export type { Finding, ReportPlugin, ReportFinding } from './registry.js';
 
-function local(language: string, specifier: string) {
+export function isLocalImport(language: string, specifier: string) {
   if (language === 'Python') return /^\.+[\p{L}_]/u.test(specifier);
   if (language === 'Rust') return /^(?:crate|super|self)::\w/.test(specifier);
   return specifier.startsWith('./') || specifier.startsWith('../');
@@ -12,7 +12,9 @@ function local(language: string, specifier: string) {
 const imports: ReportPlugin = {
   name: 'Local imports',
   analyze(detail) {
-    const missing = detail.imports.filter((item) => !item.target && local(detail.language, item.specifier));
+    const missing = detail.imports.filter(
+      (item) => !item.target && isLocalImport(detail.language, item.specifier),
+    );
     if (!missing.length) return [];
     const sample = missing[0].specifier
       .split(/[?#]/)[0]

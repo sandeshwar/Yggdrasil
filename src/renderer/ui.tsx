@@ -1,5 +1,5 @@
 import mark from './brand.svg';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { FileText, FileCode2, FileJson, Braces, Hash, X, LoaderCircle } from 'lucide-react';
 import type { Query, Results } from '../shared/platform';
 import { useScheme } from './Appearance';
@@ -12,6 +12,7 @@ export const message = (e: unknown) =>
 export const number = (n: number) => n.toLocaleString('en-US');
 export const size = (n: number) => (n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KB');
 export type View =
+  | 'Overview'
   | 'Architecture'
   | 'Zoom'
   | 'Flow'
@@ -24,9 +25,10 @@ export type View =
   | 'Profile';
 export type Go = (path: string, view?: View, line?: number) => void;
 
+export const IndexRevision = createContext(0);
 export function useQuery<Q extends Query>(q: Q | null, delay = 0) {
   type Response = { id: string; data?: Results[Q['type']]; error?: string };
-  const key = JSON.stringify(q);
+  const key = useContext(IndexRevision) + ' ' + JSON.stringify(q);
   const [response, set] = useState<Response>();
   useEffect(() => {
     if (!q) return;

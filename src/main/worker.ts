@@ -1,3 +1,5 @@
+import { overview } from './analysis/overview.js';
+import { DirectoryMonitor } from './core/monitor.js';
 import { simulate } from '../shared/simulation.js';
 import { systems } from '../shared/systems.js';
 import { dataflow } from '../shared/dataflow.js';
@@ -24,6 +26,16 @@ import { history, revisionText } from './analysis/gitAnalysis.js';
 const port = parentPort!;
 const { root, dbPath, signal } = workerData;
 const index = new WorkspaceIndex(root, dbPath);
+let entry: string | null = null;
+const monitor = workerData.continuous
+  ? new DirectoryMonitor(
+      root,
+      (paths) => port.postMessage({ dirty: paths }),
+      () => port.postMessage({ monitor: monitor?.state() }),
+    )
+  : undefined;
+if (monitor)
+  Object.assign(index.incremental, { watch: monitor.watch, begin: monitor.begin, end: monitor.end });
 const cancelled = () => Atomics.load(signal as Int32Array, 0) !== 0;
 let last = 0;
 function report(progress: Progress) {
@@ -35,6 +47,8 @@ function report(progress: Progress) {
 
 function execute(q: Query): Results[keyof Results] {
   switch (q.type) {
+    case 'overview':
+      return overview(index, root, q.limit);
     case 'systems':
       return systems(index.sources(q.dir), q);
     case 'simulation':
@@ -84,15 +98,54 @@ function execute(q: Query): Results[keyof Results] {
   }
 }
 
-port.on('message', ({ id, query }: { id: number; query: Query | null }) => {
-  try {
-    if (query) port.postMessage({ id, result: execute(query) });
-    else {
-      const summary = index.refresh(report, cancelled);
-      const entry = index.hubs(1)[0] ?? index.firstPaths(1)[0] ?? null;
-      port.postMessage({ id, result: { summary, entry } });
+port.on(
+  'message',
+  ({
+    id,
+    query,
+    hints,
+    enabled,
+  }: {
+    id: number;
+    query: Query | null;
+    hints?: string[];
+    enabled?: boolean;
+  }) => {
+    if (enabled !== undefined) {
+      monitor?.enable(enabled);
+      port.postMessage({ monitor: monitor?.state() });
+      return;
     }
-  } catch (e) {
-    port.postMessage({ id, error: e instanceof Error ? e.message : 'Index operation failed.' });
-  }
-});
+    try {
+      if (query) port.postMessage({ id, result: execute(query) });
+      else {
+        if (hints && !monitor?.state().enabled) {
+          port.postMessage({ id });
+          return;
+        }
+        const summary = index.refresh(hints ? () => {} : report, cancelled, hints);
+        const changes = index.incremental.changes;
+        if (!hints) entry = index.hubs(1)[0] ?? index.firstPaths(1)[0] ?? null;
+        else if (changes) {
+          try {
+            if (entry) index.language(entry);
+            else entry = index.firstPaths(1)[0] ?? null;
+          } catch {
+            entry = index.firstPaths(1)[0] ?? null;
+          }
+        }
+        port.postMessage({
+          id,
+          monitor: monitor?.state(),
+          result: hints && !changes ? undefined : { summary, entry, ...(changes ? { changes } : {}) },
+        });
+      }
+    } catch (e) {
+      port.postMessage({
+        id,
+        monitor: monitor?.state(),
+        error: e instanceof Error ? e.message : 'Index operation failed.',
+      });
+    }
+  },
+);

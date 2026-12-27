@@ -1,35 +1,61 @@
+import type { SyntaxNode } from '@lezer/common';
 import { posix as path } from 'node:path';
 import { ancestors } from './lookup.js';
-import { scan } from './scan.js';
+import { parser } from '@lezer/python';
+import { named, syntax } from './syntax.js';
 import type { LanguagePlugin } from './registry.js';
 
-const analyze = scan('hash', ({ symbol, dependency }) => {
-  let continuation: string | undefined;
-  let grouped = false;
-  return (text, line) => {
-    const decl = /^(?:async\s+)?(class|def)\s+([\p{L}_][\p{L}\p{N}_]*)/u.exec(text);
-    if (decl) symbol(decl[2], decl[1] === 'def' ? 'function' : 'class', line);
-    const constant = /^([A-Z_][A-Z_0-9]*)\s*(?::[^=]+)?=(?!=)/.exec(text);
-    if (constant) symbol(constant[1], 'constant', line);
-
-    const statement = /^(?:from\s+([\p{L}\p{N}_.]+)\s+)?import(?:\s+|(?=\())(.+)/u.exec(text);
-    if (!statement && continuation === undefined) return;
-    const prefix = statement ? (statement[1] ?? '') : (continuation ?? '');
-    const names = statement?.[2] ?? text;
-    const implicit = /^\.+$/.test(prefix);
-    for (const name of names.replace(/^\(/, '').split(',')) {
-      const part = /^\s*([\p{L}\p{N}_.]+|\*)/u.exec(name)?.[1];
-      if (!part) continue;
-      if (!prefix) dependency(part, line);
-      else if (part === '*') dependency(prefix, line);
-      // Preserve the existing ".views" specifier. A dotted member hint
-      // distinguishes "from . import views" from "from .views import views".
-      else if (implicit) dependency(prefix + part, line, '.' + part);
-      else dependency(prefix, line, part);
+const analyze = syntax(parser, {
+  ClassDefinition: named('class', 'VariableName'),
+  FunctionDefinition: named('function', 'VariableName'),
+  TypeDefinition: named('type', 'VariableName'),
+  AssignStatement(node, facts) {
+    // Chained assignments have more than one direct target.
+    for (const op of node.getChildren('AssignOp')) {
+      const left = op.prevSibling;
+      const key = left?.name === 'TypeDef' ? left.prevSibling : left;
+      if (key?.name === 'VariableName' && /^[A-Z_][A-Z_0-9]*$/.test(facts.text(key)))
+        facts.symbol(key, 'constant');
     }
-    grouped = ((grouped && !statement) || names.startsWith('(')) && !names.includes(')');
-    continuation = grouped || names.endsWith('\\') ? prefix : undefined;
-  };
+  },
+  ImportStatement(node, facts) {
+    const token = node.getChild('import');
+    if (!token) return false;
+    let prefix = '';
+    for (let part = node.firstChild; part && part.from < token.from; part = part.nextSibling) {
+      if (part.type.isError) return false;
+      if (part.name === 'VariableName' || part.name === '.' || part.name === 'Ellipsis')
+        prefix += facts.text(part);
+    }
+    if (prefix.length > 2048) return false;
+    const relative = /^\.+$/.test(prefix);
+    let first: SyntaxNode | undefined;
+    let name = '';
+    let alias = false;
+    function emit() {
+      if (!first || !name || name.length > 2048) return;
+      if (!prefix) facts.dependency(first, name);
+      else if (name === '*') facts.dependency(first, prefix);
+      // The dotted hint distinguishes "from . import views" from
+      // "from .views import views" when resolving a package initializer.
+      else if (relative) facts.dependency(first, prefix + name, '.' + name);
+      else facts.dependency(first, prefix, name);
+    }
+    for (let part = token.nextSibling; part; part = part.nextSibling) {
+      if (part.name === ',') {
+        emit();
+        first = undefined;
+        name = '';
+        alias = false;
+      } else if (part.name === 'as') alias = true;
+      else if (!alias && (part.name === 'VariableName' || part.name === '.' || part.name === '*')) {
+        first ??= part;
+        name += facts.text(part);
+      }
+    }
+    emit();
+    return false;
+  },
 });
 
 export const python: LanguagePlugin = {

@@ -22,6 +22,9 @@ export function validate(value: unknown): asserts value is Query {
   if (value && typeof value === 'object') {
     const q = value as Query;
     switch (q.type) {
+      case 'overview':
+        if ([10, 30, 75].includes(q.limit)) return;
+        break;
       case 'simulation':
         if (validPlan(q)) return;
         break;

@@ -1,3 +1,5 @@
+import type { Overview, OverviewQuery } from './overview.js';
+import type { FleetBridge } from './fleet.js';
 import type { DebugBridge } from './debugger.js';
 import type { FeedBridge } from './live.js';
 import type { PlanQuery, PlanResult } from './simulation.js';
@@ -64,7 +66,24 @@ export interface Project {
   name: string;
   location: string;
 }
+export type ChangeSet = {
+  added: string[];
+  modified: string[];
+  removed: string[];
+  affected?: string[];
+  total: number;
+};
+export type IndexStatus = {
+  id: string;
+  enabled: boolean;
+  watching: number;
+  limited: boolean;
+  updating?: boolean;
+  error?: string;
+  workspace?: Workspace;
+};
 export interface Workspace extends Project {
+  changes?: ChangeSet;
   summary: Summary;
   entry: string | null;
 }
@@ -81,6 +100,7 @@ export interface Impact {
   truncated: boolean;
 }
 export type Query =
+  | OverviewQuery
   | PlanQuery
   | SystemsQuery
   | SemanticQuery
@@ -103,6 +123,7 @@ export type Query =
   | { type: 'impact'; path: string; excludeTypes?: boolean }
   | { type: 'trace'; path: string; target: string; excludeTypes?: boolean };
 export interface Results {
+  overview: Overview;
   systems: SystemsResult;
   simulation: PlanResult;
   semantic: SemanticResults;
@@ -128,6 +149,11 @@ export interface Results {
 export type ThemePreference = 'light' | 'dark' | 'system';
 
 export interface Platform {
+  fleet?: FleetBridge;
+  monitor?: {
+    status(id: string, enabled?: boolean): Promise<IndexStatus>;
+    subscribe(fn: (state: IndexStatus) => void): () => void;
+  };
   debugger?: DebugBridge;
   feed?: FeedBridge;
   github?: GitHubBridge;

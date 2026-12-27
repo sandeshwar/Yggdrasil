@@ -1,6 +1,7 @@
 import type { SyntaxNode } from '@lezer/common';
 import { parser } from '@lezer/python';
 import type { KnowledgeResult } from '../knowledge.js';
+import { sourceLines } from '../sourceLines.js';
 import type { Detail } from '../platform.js';
 
 type Bindings = Pick<KnowledgeResult, 'unresolved' | 'truncated' | 'edges' | 'nodes'>;
@@ -27,21 +28,6 @@ function lookup(scope: Scope | undefined, name: string) {
     scope = scope.parent;
   }
 }
-function lines(source: string) {
-  const offsets = [0];
-  for (const newline of source.matchAll(/\r\n?|\n/g)) offsets.push(newline.index! + newline[0].length);
-  return (offset: number) => {
-    let lo = 0,
-      hi = offsets.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (offsets[mid] <= offset) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  };
-}
-
 export function bindPython(
   files: Map<string, Detail>,
   sources: Map<string, string>,
@@ -54,7 +40,7 @@ export function bindPython(
     const sites: Site[] = [];
     let budget = 120_000;
     for (const [path, source] of sources) {
-      const lineAt = lines(source);
+      const lineAt = sourceLines(source);
       const text = (node: SyntaxNode) => source.slice(node.from, Math.min(node.to, node.from + 256));
       const module: Scope = { id: 'f:' + path, names: new Map() };
       modules.set(path, module);

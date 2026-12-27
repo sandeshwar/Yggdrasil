@@ -1,6 +1,7 @@
 import type { Detail } from './platform.js';
 import { isKnowledgeQuery } from './knowledge/validate.js';
 import { focused } from './knowledge/focus.js';
+import { bindGo } from './knowledge/go.js';
 import { bindPython } from './knowledge/python.js';
 import { bindCalls } from './knowledge/bind.js';
 
@@ -61,6 +62,7 @@ const MAX_NODES = 1800;
 const MAX_EDGES = 4000;
 
 const fileId = (path: string) => 'f:' + path;
+const go = (file: Detail) => file.language === 'Go';
 const python = (file: Detail) => file.language === 'Python' && !file.path.endsWith('.pyi');
 const script = (file: Detail) =>
   ['JavaScript', 'TypeScript'].includes(file.language) && !/\.d\.[cm]?ts$/i.test(file.path);
@@ -72,9 +74,10 @@ export function knowledge(index: KnowledgeIndex, q: KnowledgeQuery): KnowledgeRe
   const depth = q.depth ?? 2;
   const incoming = q.direction === 'in';
   const start = index.detail(q.path);
+  const supported = go(start) ? go : python(start) ? python : script;
   const result: KnowledgeResult = {
     version: 1,
-    mode: script(start) || python(start) ? 'calls' : 'imports',
+    mode: supported(start) ? 'calls' : 'imports',
     root: fileId(q.path),
     nodes: [],
     edges: [],
@@ -113,7 +116,7 @@ export function knowledge(index: KnowledgeIndex, q: KnowledgeQuery): KnowledgeRe
       line: 1,
       endLine: file.lines,
     });
-    if (result.mode !== 'calls' || !(python(start) ? python(file) : script(file))) continue;
+    if (result.mode !== 'calls' || !supported(file)) continue;
     if (file.bytes > remaining) {
       result.truncated = true;
       continue;
@@ -140,7 +143,7 @@ export function knowledge(index: KnowledgeIndex, q: KnowledgeQuery): KnowledgeRe
     definitions.add(identity(node.path, node.line, node.label));
   };
   if (sources.size) {
-    const parse = python(start) ? bindPython : bindCalls;
+    const parse = go(start) ? bindGo : python(start) ? bindPython : bindCalls;
     const bound = parse(files, sources, MAX_NODES - files.size, MAX_EDGES - MAX_NODES);
     if (bound) {
       for (const node of bound.nodes) define(node);

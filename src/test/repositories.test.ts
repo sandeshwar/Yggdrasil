@@ -1,4 +1,14 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  readdirSync,
+  readFileSync,
+  statSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,6 +38,8 @@ vi.mock('../main/session.js', () => ({
     async query(q: unknown) {
       validate(q);
       switch (q.type) {
+        case 'list':
+          return this.db.list(q.dir, q.offset, 100);
         case 'investigate':
           return investigate(this.db, q.query);
         case 'search':
@@ -234,5 +246,116 @@ describe('linked repository investigations', () => {
     expect(replacement.close).toHaveBeenCalledOnce();
     expect(repos.list()).toHaveLength(1);
     expect((await repos.link(library))[1].alias).toBe('r3');
+  });
+});
+
+describe('multi-repository workspace', () => {
+  function profile() {
+    return join(home, 'profile');
+  }
+  const approved = async () => true;
+  const saved = (
+    kind: 'save' | 'saved' | 'restore' | 'forget',
+    confirm: (title: string, detail: string) => Promise<boolean> = approved,
+  ) => repos.fleet({ kind, workspace: 'local' }, profile(), confirm);
+  it('searches every live checkout and scopes tree navigation to valid alias and directory', async () => {
+    await repos.link(library);
+    const lookup = { kind: 'find', mode: 'files', query: 'src/', workspace: 'local' } as const;
+    const results = await repos.fleet(lookup, profile(), approved);
+    expect(results).toMatchObject({
+      kind: 'matches',
+      hits: [
+        { repo: 'r0', path: 'src/index.ts' },
+        { repo: 'r1', path: 'src/bill.ts' },
+      ],
+    });
+    expect(JSON.stringify(results)).not.toContain(home);
+    const browse = { kind: 'browse', alias: 'r1', dir: 'src', offset: 0, workspace: 'local' } as const;
+    expect(await repos.fleet(browse, profile(), approved)).toMatchObject({
+      kind: 'entries',
+      entries: [{ path: 'src/bill.ts' }],
+    });
+    await expect(repos.fleet({ ...browse, dir: '../src' }, profile(), approved)).rejects.toThrow(/Invalid/);
+    await expect(repos.fleet({ ...browse, alias: 'r2' }, profile(), approved)).rejects.toThrow(/no longer/);
+    await expect(repos.fleet({ ...lookup, workspace: 'other' }, profile(), approved)).rejects.toThrow(
+      /Invalid/,
+    );
+    await expect(repos.fleet({ ...lookup, mode: 'text', query: 'a' }, profile(), approved)).rejects.toThrow(
+      /Invalid/,
+    );
+    const pending = repos.fleet(lookup, profile(), approved);
+    repos.unlink('r1');
+    await expect(pending).rejects.toThrow(/cancelled/);
+  });
+
+  it('updates active metadata without ending the linked sessions', async () => {
+    await repos.link(library);
+    const linked = repos.resolve('r1');
+    writeFileSync(join(active.root, 'fresh.ts'), 'export function added(){}');
+    await repos.updatePrimary(await active.load());
+    expect(repos.list()[0].files).toBe(3);
+    expect(repos.resolve('r1')).toBe(linked);
+  });
+
+  it('saves only after native confirmation, restores to fresh aliases, forgets without unlinking', async () => {
+    await repos.link(library);
+    const decline = vi.fn(async () => false);
+    expect(await saved('save', decline)).toMatchObject({ cancelled: true });
+    expect(readdirSync(profile())).toEqual([]);
+    const confirmation = vi.fn(approved);
+    expect(await saved('save', confirmation)).toMatchObject({ saved: 1 });
+    expect(confirmation).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('shop'));
+    const file = join(profile(), readdirSync(profile())[0]);
+    if (process.getuid) expect(statSync(file).mode & 0o077).toBe(0);
+    expect(readFileSync(file, 'utf8')).not.toContain('settle');
+    await expect(saved('restore')).rejects.toThrow(/Unlink/);
+    repos.unlink('r1');
+    expect(await saved('saved')).toMatchObject({ saved: 1, repos: [{ alias: 'r0' }] });
+    expect(await saved('restore', decline)).toMatchObject({ cancelled: true });
+    expect(repos.list()).toHaveLength(1);
+    expect(await saved('restore')).toMatchObject({ saved: 1, repos: [{ alias: 'r0' }, { alias: 'r2' }] });
+    expect(await saved('forget')).toMatchObject({ saved: 0 });
+    expect(readdirSync(profile())).toEqual([]);
+    expect(repos.list()).toHaveLength(2);
+  });
+
+  it('never publishes an incomplete list when the last folder has moved', async () => {
+    const unavailable = folder('unavailable');
+    await repos.link(library);
+    await repos.link(unavailable);
+    await saved('save');
+    repos.unlink('r1');
+    repos.unlink('r2');
+    rmSync(unavailable, { recursive: true });
+    await expect(saved('restore')).rejects.toThrow(/unavailable/);
+    expect(repos.list()).toHaveLength(1);
+    expect(await saved('saved')).toMatchObject({ saved: 2 });
+  });
+
+  it('rejects invalid lists, workspace transitions and redirected roots', async () => {
+    await repos.link(library);
+    await expect(
+      saved('save', async () => {
+        repos.cancel();
+        return true;
+      }),
+    ).rejects.toThrow(/cancelled/);
+    await saved('save');
+    repos.unlink('r1');
+    const file = join(profile(), readdirSync(profile())[0]);
+    const body = JSON.parse(readFileSync(file, 'utf8'));
+    const redirected = join(home, 'redirected');
+    symlinkSync(library, redirected, 'junction');
+    writeFileSync(file, JSON.stringify({ ...body, roots: [redirected] }));
+    await expect(saved('restore')).rejects.toThrow(/moved/);
+    const ask = vi.fn(approved);
+    for (const roots of [[library, library], ['../src'], ['bad\nlink'], [home, home, home, home]]) {
+      writeFileSync(file, JSON.stringify({ ...body, roots }));
+      await expect(saved('restore', ask)).rejects.toThrow(/could not be read/);
+    }
+    expect(ask).not.toHaveBeenCalled();
+    expect(repos.list()).toHaveLength(1);
+    await saved('forget');
+    expect(readdirSync(profile())).toEqual([]);
   });
 });

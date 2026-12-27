@@ -1,0 +1,230 @@
+.fleet-nav {
+  justify-content: space-between;
+  margin: 0 0 14px;
+}
+.fleet-nav [role='group'] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.fleet-nav [role='group'] button {
+  height: 32px;
+  padding-inline: 10px;
+  gap: 6px;
+  display: flex;
+  align-items: center;
+}
+.fleet-nav button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--wash);
+}
+.fleet-saved {
+  margin: 8px 0;
+}
+.fleet-layout,
+.req-layout {
+  display: grid;
+  border-top: 1px solid var(--line);
+  grid-template-columns: minmax(150px, 18%) minmax(215px, 29%) minmax(0, 1fr);
+  align-items: start;
+}
+.fleet-layout > *,
+.req-layout > * {
+  min-width: 0;
+  font-size: 13px;
+}
+.fleet-index,
+.fleet-results {
+  border-inline-end: 1px solid var(--line);
+  padding: 10px;
+  padding-inline-start: 0;
+}
+.fleet-index + .fleet-results {
+  padding-inline-start: 10px;
+}
+.fleet-index button,
+.fleet-item,
+.fleet-match {
+  display: grid;
+  width: 100%;
+  padding: 9px;
+  text-align: left;
+  gap: 4px 8px;
+  align-items: center;
+}
+.fleet-index button {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.fleet-index button span,
+.fleet-item svg {
+  color: var(--code-function);
+}
+.fleet-index button small {
+  grid-column: 2;
+}
+.fleet-item {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.fleet-results .scroll {
+  max-height: max(250px, calc(100vh - 420px));
+}
+.fleet-results header,
+.fleet-results footer {
+  min-height: 38px;
+  padding: 5px 6px;
+  justify-content: space-between;
+}
+.fleet-results footer {
+  border-top: 1px solid var(--line);
+}
+.fleet-match {
+  grid-template-columns: minmax(0, 1fr);
+}
+.fleet-match strong,
+.fleet-item span,
+.fleet-index button span,
+.req-spans strong {
+  font: 500 12px/1.55 var(--mono);
+}
+.fleet-match small,
+.fleet-item small,
+.fleet-index small,
+.req-spans small {
+  font-size: 12px;
+  color: var(--dim);
+}
+.fleet-index [aria-pressed='true'],
+.fleet-results [aria-pressed='true'],
+.req-spans button[aria-pressed='true'] {
+  background: var(--wash);
+}
+.fleet-code,
+.req-detail {
+  padding: 14px;
+  padding-right: 0;
+}
+.fleet-code .sys-preview {
+  border-top: 0;
+  margin: 0;
+  padding: 0;
+}
+.fleet-code pre,
+.req-detail pre {
+  max-height: max(250px, calc(100vh - 445px));
+}
+.req-layout {
+  grid-template-columns: minmax(242px, 30%) minmax(0, 1fr);
+}
+.fleet-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  font-size: 13px;
+  color: var(--body);
+}
+.fleet-summary b {
+  font: 500 17px/1.5 var(--mono);
+  color: var(--ink);
+}
+.req-spans {
+  display: grid;
+  align-items: stretch;
+  grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 12px;
+}
+.req-spans svg {
+  grid-row: 1;
+  grid-column: 2;
+  align-self: center;
+  color: var(--dim);
+}
+.req-spans button {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  text-align: start;
+  padding: 12px;
+  gap: 5px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.req-spans button[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.req-spans button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.req-path {
+  margin-top: 12px;
+  font: 12px/1.7 var(--mono);
+}
+.req-map,
+.req-lookup,
+.req-links {
+  margin-top: 12px;
+}
+.req-links {
+  display: flex;
+  flex-wrap: wrap;
+  max-height: 165px;
+  gap: 8px;
+}
+.req-links button.small {
+  height: auto;
+  min-height: 30px;
+  padding-block: 4px;
+  text-align: start;
+  white-space: normal;
+}
+.req-lookup code {
+  font: 12px var(--mono);
+}
+.req-map label {
+  overflow-wrap: anywhere;
+}
+.req-map select,
+.fleet-results select {
+  max-width: 100%;
+}
+@container (max-width:930px) {
+  .fleet-layout {
+    grid-template-columns: minmax(200px, 38%) minmax(0, 1fr);
+  }
+  .fleet-index {
+    grid-column: 1/-1;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+    border-bottom: 1px solid var(--line);
+    border-inline-end: 0;
+    padding: 4px 0;
+  }
+  .fleet-index + .fleet-results {
+    padding-inline-start: 0;
+  }
+}
+@container (max-width:705px) {
+  .fleet-layout,
+  .req-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fleet-results {
+    border-inline-end: none;
+    padding: 4px 0;
+  }
+  .fleet-results .scroll {
+    max-height: 178px;
+  }
+  .fleet-code,
+  .req-detail {
+    padding: 12px 0;
+    border-top: 1px solid var(--line);
+  }
+  .req-spans button {
+    padding: 8px;
+  }
+  .fleet-nav [role='group'] button {
+    padding-inline: 6px;
+  }
+}

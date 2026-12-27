@@ -2,7 +2,8 @@ import { Play } from 'lucide-react';
 import type { Connection } from '../../shared/assistant';
 import { attemptLimit, repairMessages, type RepairLog, type Scope } from '../../shared/diagnosis';
 import { suites, type ProjectChecks, type Suite } from '../../shared/projectChecks';
-import { probeLimit } from '../../shared/verification';
+import { TestBuilder } from './TestBuilder';
+import { probeLimit, type VerificationOutcome } from '../../shared/verification';
 import { useState } from 'react';
 
 export function RepairForm({
@@ -12,6 +13,8 @@ export function RepairForm({
   change,
   connection,
   submit,
+  original,
+  test,
 }: {
   files: Scope[];
   report: string;
@@ -19,6 +22,8 @@ export function RepairForm({
   change: (probe: string) => void;
   connection: Connection;
   submit: (attempts: number) => void;
+  original?: VerificationOutcome;
+  test: () => void;
 }) {
   const [attempts, setAttempts] = useState(2);
   const reason = !report.trim()
@@ -37,6 +42,10 @@ export function RepairForm({
         Reproduce the bug locally. If an assertion fails, let Auri propose and test a fix. You review the diff
         and decide whether to apply it.
       </p>
+      <details>
+        <summary>Generate regression tests</summary>
+        <TestBuilder files={files} useProbe={change} overwrite={!!probe} />
+      </details>
       <label>
         Regression probe
         <textarea
@@ -53,6 +62,20 @@ export function RepairForm({
         Use a synchronous JS or TS assertion. Include every required module in the selection. The same probe
         runs unchanged on every attempt.
       </p>
+      <button className="small" disabled={!files.length || !probe.trim()} onClick={test}>
+        <Play size={14} /> Test original locally
+      </button>
+      <p>
+        Runs in isolation against the selected files on disk. No edits, model requests or local revisions.
+      </p>
+      {original && (
+        <div className="lab-outcome" role="status">
+          <strong>Original</strong>
+          <span className={original.status}>{original.status}</span>
+          <p className="wrap">{original.message}</p>
+          {!!original.diagnostics.length && <pre>{original.diagnostics.join('\n')}</pre>}
+        </div>
+      )}
       <label>
         Maximum model requests
         <select value={attempts} onChange={(e) => setAttempts(Number(e.target.value))}>

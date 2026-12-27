@@ -104,8 +104,18 @@ assert.equal(price(4),16);`,
   assert.equal(requests.length, 0);
   await button('Revise investigation').click();
   await page.getByText('Resolve with Auri', { exact: true }).click();
-  const fixed = "import {price} from 'r0/price'; assert(price(4)===16);";
-  await probe.fill(fixed);
+  await page.getByText('Generate regression tests', { exact: true }).click();
+  await page.getByLabel('Arguments 1 · JSON array').fill('[4]');
+  await page.getByLabel('Expected 1').fill('16');
+  await button('Generate test').click();
+  await button('Replace regression probe').click();
+  const fixed = await probe.inputValue();
+  assert.match(fixed, /assert\(subject\(4\) === 16\)/);
+  await button('Test original locally').click();
+  await page.locator('.lab-repair .lab-outcome .failed').waitFor();
+  assert.equal(requests.length, 0);
+  assert.equal(await readFile(price, 'utf8'), original);
+  await capture('generated-test');
   await run.click();
   const apply = button('Apply verified changes…');
   await apply.waitFor();
@@ -145,10 +155,30 @@ assert.equal(price(4),16);`,
   await button('Undo last edit').click();
   await button('Undo last edit').waitFor({ state: 'detached' });
   assert.equal(await readFile(price, 'utf8'), original);
+  await button('Pause automatic indexing').waitFor();
+  await button('Diagnose a bug').waitFor();
+  const discount = join(shop, 'discount.ts');
+  await writeFile(discount, 'export function discount(amount: number) { return amount / 2; }\n');
+  const summary = page.locator('.auri-changes > summary');
+  await summary.getByText('Review', { exact: true }).waitFor();
+  await summary.click();
+  const lead = page.locator('.auri-changes > details').filter({ hasText: 'discount.ts' });
+  await lead.locator('summary').click();
+  await lead.getByText('No linked test found').waitFor();
+  await capture('change-review');
+  await button('Investigate change').click();
+  await page.getByRole('checkbox', { name: 'Select discount.ts' }).waitFor();
+  assert.match(await page.getByLabel('Investigation question').inputValue(), /discount\.ts/);
+  await button('Back to Auri').click();
+  await summary.click();
+  await lead.locator('summary').click();
+  await button('Test or repair').click();
+  await page.locator('.lab-preview').getByText('r0/discount.ts', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Allow edits', { exact: true }).isChecked(), false);
   assert.equal(requests.length, 2);
   assert.deepEqual(errors, []);
   console.log(
-    'Verified local preflight, failed attempt, retry, regression proof, staged review, apply and undo.' +
+    'Verified test generation, isolated baseline, local preflight, failed attempt, retry, regression proof, staged review, apply and undo.' +
       (process.env.YGGDRASIL_TEST_IMAGE ? ' Local Docker suites passed.' : ''),
   );
 } catch (error) {

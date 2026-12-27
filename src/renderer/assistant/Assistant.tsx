@@ -1,4 +1,6 @@
 import { Investigation, type Handoff } from './Investigation';
+import type { ChangeReview, Lead } from './reviewChanges';
+import { Changes } from './Changes';
 import { DiagnosisPanel } from './Diagnosis';
 import { record } from './recording';
 import { useState, useEffect, useRef } from 'react';
@@ -30,6 +32,8 @@ const tasks = {
 type Reply = { path: string; line: number; question: string; answer: Answer };
 type Props = {
   selection: Reference;
+  linked?: Reference & { repo: string };
+  review?: ChangeReview;
   task?: keyof typeof tasks;
   workspace: Workspace;
   detail: Detail;
@@ -58,12 +62,16 @@ export default function Assistant({
   task,
   selection,
   comparison,
+  review,
+  linked,
 }: Props) {
   const bridge = api().assistant;
   const lab = api().lab;
   const [investigating, investigate] = useState(false);
   const [handoff, transfer] = useState<Handoff>();
-  const [diagnosing, setDiagnosing] = useState(false);
+  const [change, setChange] = useState<Lead>();
+  const [preview, setPreview] = useState(linked);
+  const [diagnosing, setDiagnosing] = useState(!!linked);
   const path = detail.path;
   const [history, setHistory] = useState(() => replies.get(workspace) ?? []);
   const [question, setQuestion] = useState(tasks[task ?? 'Explain']);
@@ -73,6 +81,10 @@ export default function Assistant({
   const [count, setCount] = useState(80);
   const [start, setStart] = useState(Math.max(1, Math.min(line, detail.lines) - 20));
   const [shareCode, includeCode] = useState(false);
+  useEffect(() => {
+    // A previously approved range may now include different lines.
+    includeCode(false);
+  }, [workspace]);
   const [shareGraph, includeGraph] = useState(true);
   const [approvedStack, approveStack] = useState('');
   const logs = !!stackText && approvedStack === stackText;
@@ -120,6 +132,7 @@ export default function Assistant({
   }
   const excerpt = shareCode ? lines.join('\n') : '';
   const facts = report.data;
+  const flags = facts ? facts.issues.length + facts.duplicates.length + Number(!!facts.cycle.length) : 0;
   const links = graph.data;
   const nodes = new Map(links?.nodes.map((n) => [n.id, n]));
   const selected = patch.data?.patch;
@@ -283,8 +296,8 @@ export default function Assistant({
           />
         </label>
         <p>
-          Use a local server or trusted HTTPS endpoint. Settings are in memory until refresh or workspace
-          change. Review → Activity keeps request outcomes and relative paths in memory.
+          Use a local server or trusted HTTPS endpoint. Settings are in memory until manual refresh or
+          workspace change. Review → Activity keeps request outcomes and relative paths in memory.
         </p>
         <button className="small" onClick={() => changeEndpoint(initial)}>
           Clear settings
@@ -292,12 +305,28 @@ export default function Assistant({
       </fieldset>
     </details>
   );
+  function followChange(item: Lead, mode: 'investigate' | 'diagnose') {
+    bridge?.cancel();
+    if (answer?.suggestion) show({ ...answer, suggestion: undefined });
+    expand();
+    setChange(item);
+    if (mode === 'investigate') investigate(true);
+    else {
+      setPreview({ repo: 'r0', path: item.path, line: item.line });
+      transfer({ question: item.question, samples: [] });
+      setDiagnosing(true);
+    }
+  }
   if (investigating)
     return (
       <Investigation
         {...{ workspace, go, settings, connection }}
-        pin={{ path, line }}
-        back={() => investigate(false)}
+        pin={change ?? { path, line }}
+        initialQuestion={change?.question}
+        back={() => {
+          setChange(undefined);
+          investigate(false);
+        }}
         diagnose={
           lab && bridge && workspace.id !== 'demo'
             ? (data) => {
@@ -313,9 +342,12 @@ export default function Assistant({
     return (
       <DiagnosisPanel
         initial={handoff}
+        previewTarget={preview}
         {...{ workspace, lab, bridge, path, line, settings, connection, refresh }}
         back={() => {
           setDiagnosing(false);
+          setChange(undefined);
+          setPreview(undefined);
           transfer(undefined);
           bridge.lastEdit(workspace.id).then(last, (e) => fail(message(e)));
         }}
@@ -331,8 +363,8 @@ export default function Assistant({
               {facts
                 ? number(facts.direct) +
                   ' direct · ' +
-                  number(facts.issues.length + facts.duplicates.length + Number(!!facts.cycle.length)) +
-                  ' checks flagged'
+                  number(flags) +
+                  (flags === 1 ? ' check flagged' : ' checks flagged')
                 : 'Local evidence'}{' '}
               <ChevronRight size={14} />
             </button>
@@ -368,6 +400,20 @@ export default function Assistant({
               </button>
             )}
           </div>
+          {!!workspace.changes?.total && (
+            <Changes
+              changes={workspace.changes}
+              review={review}
+              go={go}
+              locked={locked}
+              investigate={(item) => followChange(item, 'investigate')}
+              diagnose={
+                lab && bridge && workspace.id !== 'demo'
+                  ? (item) => followChange(item, 'diagnose')
+                  : undefined
+              }
+            />
+          )}
           {history.length > (answer ? 1 : 0) && (
             <details className="auri-history">
               <summary>

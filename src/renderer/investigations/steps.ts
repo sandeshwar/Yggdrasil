@@ -42,7 +42,10 @@ export function workspaceKey(workspace: Workspace, desktop: boolean) {
 export function capture(current: Location): Location {
   ensure(object(current));
   const { path, line: at, depth, root } = current;
-  const view = current.view === 'Assist' || current.view === 'Profile' ? 'Source' : current.view;
+  const view =
+    current.view === 'Overview' || current.view === 'Assist' || current.view === 'Profile'
+      ? 'Source'
+      : current.view;
   ensure(views.has(view) && validPath(path) && line(at));
   ensure(root === null || validPath(root));
   ensure(Number.isInteger(depth) && depth >= 1 && depth <= 4);

@@ -1,23 +1,29 @@
 import { posix as path } from 'node:path';
 import { ancestors } from './lookup.js';
-import { scan } from './scan.js';
+import { parser } from '@lezer/go';
+import { named, syntax } from './syntax.js';
 import type { LanguagePlugin } from './registry.js';
 
-const analyze = scan('slash', ({ symbol, dependency }) => {
-  let group = false;
-  return (text, line) => {
-    const declaration = /^(func|type|const|var)\s+(\([^)]*\)\s*)?(\w+)/.exec(text);
-    if (declaration) {
-      const kind = declaration[1] === 'func' ? (declaration[2] ? 'method' : 'function') : declaration[1];
-      symbol(declaration[3], kind, line);
-    }
-    const start = /^import\b\s*(.*)/.exec(text);
-    if (!start && !group) return;
-    const value = start?.[1] ?? text;
-    if (value.startsWith('(')) group = true;
-    for (const match of value.matchAll(/["\x60]([^"\x60]+)["\x60]/g)) dependency(match[1], line);
-    if (value.endsWith(')')) group = false;
-  };
+const analyze = syntax(parser, {
+  ImportSpec(node, facts) {
+    const path = node.getChild('String');
+    if (!path) return;
+    const literal = facts.text(path);
+    if (literal.length > 2 && literal[0] === literal[literal.length - 1] && !literal.includes('\\'))
+      facts.dependency(path, literal.slice(1, -1));
+  },
+  FunctionDecl: named('function', 'DefName'),
+  MethodDecl: named('method', 'FieldName'),
+  MethodElem: named('method', 'FieldName'),
+  TypeSpec: named('type', 'DefName'),
+  VarSpec(node, facts) {
+    for (const id of node.getChildren('DefName')) if (facts.text(id) !== '_') facts.symbol(id, 'var');
+  },
+  ConstSpec(node, facts) {
+    for (const id of node.getChildren('DefName')) if (facts.text(id) !== '_') facts.symbol(id, 'const');
+  },
+  // Locals and nested literal functions are outside the package API.
+  Block: () => false,
 });
 
 export const go: LanguagePlugin = {

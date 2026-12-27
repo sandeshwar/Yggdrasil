@@ -1,8 +1,9 @@
+import { transferCapture } from './flow/captures';
 import { transferRecording } from './assistant/recording';
 import { useState, useEffect, useRef } from 'react';
 import { FolderOpen, Folder, BookOpen } from 'lucide-react';
 import type { Project, Progress, Workspace } from '../shared/platform';
-import { api, Logo, message, Modal, number } from './ui';
+import { IndexRevision, api, Logo, message, Modal, number } from './ui';
 import { Workbench, type Snapshot } from './Workbench';
 function Workspaces({ choose, desktop }: { choose: (id: string) => void; desktop: boolean }) {
   const [recent, set] = useState<Project[]>([]);
@@ -112,6 +113,21 @@ export function App({ desktop }: { desktop: boolean }) {
       inFlight.current = false;
     }
   }
+  useEffect(
+    () =>
+      api().monitor?.subscribe((status) => {
+        const next = status.workspace;
+        if (!next) return;
+        setWorkspace((previous) => {
+          if (!previous || previous.id !== next.id || previous.summary.updated >= next.summary.updated)
+            return previous;
+          transferRecording(previous, next);
+          transferCapture(previous, next);
+          return next;
+        });
+      }),
+    [],
+  );
   useEffect(() => {
     const off = api().onProgress(report);
     void open('demo');
@@ -120,17 +136,19 @@ export function App({ desktop }: { desktop: boolean }) {
   return (
     <div className="shell">
       {workspace ? (
-        <Workbench
-          key={revision}
-          workspace={workspace}
-          desktop={desktop}
-          choose={() => showProjects(true)}
-          pick={() => open('pick')}
-          refresh={() => open('refresh')}
-          start={restore}
-          selected={selected}
-          blocked={busy || projects || !!error}
-        />
+        <IndexRevision.Provider value={workspace.summary.updated}>
+          <Workbench
+            key={revision}
+            workspace={workspace}
+            desktop={desktop}
+            choose={() => showProjects(true)}
+            pick={() => open('pick')}
+            refresh={() => open('refresh')}
+            start={restore}
+            selected={selected}
+            blocked={busy || projects || !!error}
+          />
+        </IndexRevision.Provider>
       ) : (
         <div className="empty">
           <Logo />

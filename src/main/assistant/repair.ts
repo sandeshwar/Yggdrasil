@@ -19,6 +19,41 @@ import { completion } from './provider.js';
 import type { Repositories } from './repositories.js';
 import { baseline, verify } from './verify.js';
 
+// A developer may test unchanged selected files without granting edit access,
+// configuring a model, staging a proposal or authorizing a future verification.
+export async function testOriginal(
+  repos: Repositories,
+  request: DiagnosisRequest,
+  signal: AbortSignal,
+): Promise<StagingResult> {
+  const probe = request.baselineProbe;
+  if (
+    request.connection !== undefined ||
+    request.repair !== undefined ||
+    request.replacements !== undefined ||
+    typeof probe !== 'string' ||
+    !probe.trim() ||
+    probe.length > probeLimit
+  )
+    throw new Error('Choose just a local regression probe.');
+  const { snapshots, packages } = await prepareDiagnosis(repos, { ...request, replacements: [] }, signal);
+  const files = snapshots.map(({ scope, original }) => ({
+    path: scopeKey(scope),
+    before: original,
+    after: original,
+  }));
+  const outcome = await baseline(
+    files,
+    probe,
+    signal,
+    packages,
+    files.map((f) => f.path),
+  );
+  signal.throwIfAborted();
+  unchanged(repos, snapshots);
+  return { response: { summary: outcome.message, evidence: [], checks: [], baseline: outcome } };
+}
+
 // The model never selects verification code, test commands, targets or a new
 // scope. Every proposal is applied to the same local, immutable originals.
 export async function repair(

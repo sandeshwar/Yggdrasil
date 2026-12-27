@@ -306,6 +306,7 @@ export class MemoryIndex implements GraphSource {
           },
           q,
         );
+      case 'overview':
       case 'evolution':
       case 'timeline':
       case 'review':

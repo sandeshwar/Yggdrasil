@@ -14,7 +14,7 @@ import {
 } from '../../shared/diagnosis';
 import type { Workspace } from '../../shared/platform';
 import type { RepoInfo, RepoSearch } from '../../shared/repositories';
-import { probeLimit, type VerificationResult } from '../../shared/verification';
+import { probeLimit, type VerificationOutcome, type VerificationResult } from '../../shared/verification';
 import { message, download, number } from '../ui';
 import { record } from './recording';
 import type { ProjectChecks } from '../../shared/projectChecks';
@@ -23,6 +23,7 @@ import './diagnosis.css';
 
 type Props = {
   initial?: Handoff;
+  previewTarget?: { repo: string; path: string; line: number };
   workspace: Workspace;
   lab: LabBridge;
   bridge: AssistantBridge;
@@ -108,6 +109,7 @@ function Outcomes({ results }: { results: VerificationResult }) {
 }
 export function DiagnosisPanel({
   initial,
+  previewTarget,
   workspace,
   lab,
   bridge,
@@ -133,6 +135,10 @@ export function DiagnosisPanel({
   const [result, review] = useState<Diagnosis>();
   const [probe, setProbe] = useState('');
   const [repairProbe, setRepairProbe] = useState('');
+  const [original, setOriginal] = useState<VerificationOutcome>();
+  useEffect(() => {
+    setOriginal(undefined);
+  }, [workspace, drafts, repairProbe]);
   const [project, showProject] = useState<ProjectChecks>();
   const [results, outcomes] = useState<VerificationResult>();
   const [error, fail] = useState('');
@@ -145,6 +151,7 @@ export function DiagnosisPanel({
     if (destination.current !== connection.endpoint) {
       destination.current = connection.endpoint;
       setRepairProbe('');
+      setProbe('');
       select([]);
       show(undefined);
     }
@@ -215,6 +222,9 @@ export function DiagnosisPanel({
       },
     );
   }
+  useEffect(() => {
+    if (previewTarget) inspect(previewTarget.repo, previewTarget.path, previewTarget.line);
+  }, [previewTarget]);
   function manage(alias?: string) {
     run(
       alias ? 'Unlinking' : 'Linking',
@@ -241,7 +251,7 @@ export function DiagnosisPanel({
       (data) => {
         record(workspace, data.plan ? 'suggested' : 'answered', '');
         review(data);
-        if (data.repair) setProbe(repairProbe);
+        if (data.repair || repairProbe) setProbe(repairProbe);
         outcomes(data.repair?.verified);
         showProject(undefined);
         top();
@@ -709,7 +719,25 @@ export function DiagnosisPanel({
                 files={files}
                 report={report}
                 probe={repairProbe}
-                change={setRepairProbe}
+                change={(value) => {
+                  setRepairProbe(value);
+                  setProbe(value);
+                }}
+                original={original}
+                test={() => {
+                  setOriginal(undefined);
+                  run(
+                    'Testing original',
+                    () =>
+                      lab.diagnose({
+                        workspace: id,
+                        files,
+                        report: report.trim() || 'Check the original behavior locally.',
+                        baselineProbe: repairProbe,
+                      }),
+                    (data) => setOriginal(data.baseline),
+                  );
+                }}
                 connection={connection}
                 submit={(attempts) => submit(false, attempts)}
               />

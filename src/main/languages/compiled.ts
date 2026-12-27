@@ -1,4 +1,6 @@
 import { posix as path } from 'node:path';
+import { cpp } from './cpp.js';
+import { java } from './java.js';
 import { UniquePaths } from './lookup.js';
 import { scan } from './scan.js';
 import type { LanguagePlugin, Workspace } from './registry.js';
@@ -81,7 +83,10 @@ function resolveQualified({ paths }: Workspace) {
       packages.add(path.dirname(name).replaceAll('/', '.'), file);
     }
   }
-  return (_from: string, specifier: string) => {
+  return (_from: string, specifier: string, member?: string) => {
+    // A package wildcard does not name a particular source file. A static
+    // wildcard imports the members of a type whose path we can resolve.
+    if (specifier.endsWith('.*') && member !== 'static') return;
     let id = specifier;
     while (id) {
       const file = packages.get(id);
@@ -123,16 +128,16 @@ function resolveHeader({ paths, files }: Workspace) {
 }
 
 export const compiledPlugins: LanguagePlugin[] = [
-  { name: 'Java', extensions: ['.java'], analyze: managed, createResolver: resolveQualified },
+  { name: 'Java', extensions: ['.java'], analyze: java, createResolver: resolveQualified },
   { name: 'Kotlin', extensions: ['.kt', '.kts'], analyze: managed, createResolver: resolveQualified },
   { name: 'Scala', extensions: ['.scala'], analyze: managed, createResolver: resolveQualified },
   { name: 'C#', extensions: ['.cs', '.csx'], analyze: managed, createResolver: resolveQualified },
   { name: 'Swift', extensions: ['.swift'], analyze: managed },
-  { name: 'C', extensions: ['.c', '.h'], analyze: native, createResolver: resolveHeader },
+  { name: 'C', extensions: ['.c', '.h'], analyze: cpp, createResolver: resolveHeader },
   {
     name: 'C++',
     extensions: ['.cpp', '.hpp', '.cxx', '.cc', '.hh', '.hxx', '.ipp'],
-    analyze: native,
+    analyze: cpp,
     createResolver: resolveHeader,
   },
   { name: 'Objective-C', extensions: ['.m', '.mm'], analyze: native, createResolver: resolveHeader },

@@ -1,3 +1,4 @@
+import { WatchControl } from './WatchControl';
 import { useRecording, clearRecording } from './assistant/recording';
 import { AuriDock, useAuri, type AuriFocus } from './assistant/Dock';
 import { useState, useEffect, useMemo, useReducer, Suspense, lazy } from 'react';
@@ -31,6 +32,7 @@ import { folderOf, folderGraph } from './map/folders';
 import { initial, navigate, type Location } from './navigation';
 import { MapFilter } from './MapFilter';
 import { filterMap, unfiltered } from './map/filters';
+const Overview = lazy(() => import('./overview/Overview'));
 const Systems = lazy(() => import('./systems/Systems').then((m) => ({ default: m.Systems })));
 const Simulator = lazy(() => import('./simulation/Simulator').then((m) => ({ default: m.Simulator })));
 const Flow = lazy(() => import('./flow/Flow').then((m) => ({ default: m.Flow })));
@@ -70,7 +72,7 @@ export function Workbench({
   const current = history.entries[history.cursor];
   const { path, view, line, root, depth, dir, grouped = false, folder, route } = current;
   const [mode, setMode] = useState<'2d' | '3d'>(start?.mode ?? '2d');
-  const wide = view === 'Architecture' || view === 'Zoom' || view === 'Review';
+  const wide = view === 'Overview' || view === 'Architecture' || view === 'Zoom' || view === 'Review';
   const reviewTabs = {
     changes: 'Changes',
     timeline: 'Timeline',
@@ -104,8 +106,54 @@ export function Workbench({
     });
   }
   const compareReview = (base: string, head: string) => openReview('changes', { base, head });
+  useEffect(() => {
+    if (!workspace.changes) return;
+    const { added, modified, removed, total } = workspace.changes;
+    let current = true;
+    if (
+      total > added.length + modified.length + removed.length &&
+      path &&
+      workspace.entry &&
+      !removed.includes(path)
+    ) {
+      // The selected file may be outside a large rename's bounded sample.
+      api()
+        .query({ type: 'detail', path })
+        .catch((e) => {
+          if (
+            current &&
+            selected.current?.current.path === path &&
+            /not in the active workspace index/.test(String(e))
+          )
+            dispatch({
+              replace: true,
+              to: {
+                path: workspace.entry!,
+                root: workspace.entry,
+                line: 1,
+                route: undefined,
+                zoom: undefined,
+                comparison: undefined,
+              },
+            });
+        });
+    }
+    const replaced = !path || !workspace.entry || removed.includes(path);
+    const next = replaced ? (workspace.entry ?? '') : path;
+    dispatch({
+      replace: true,
+      to: {
+        ...(replaced ? { path: next, line: 1, zoom: undefined, comparison: undefined } : {}),
+        root: replaced || (root && removed.includes(root)) ? next : root,
+        route: undefined,
+      },
+    });
+    return () => {
+      current = false;
+    };
+  }, [workspace]);
   const recorded = useRecording(workspace);
-  const auri = useAuri({ path, line }, start?.auri);
+  const auri = useAuri({ path, line }, start?.auri, workspace);
   const [profileLoaded, loadProfile] = useState(view === 'Profile');
   useEffect(() => {
     if (view === 'Profile') loadProfile(true);
@@ -363,14 +411,14 @@ export function Workbench({
           <button
             className="auri-toggle"
             aria-label="Auri"
-            title="Auri (Ctrl / ⌘ J)"
+            title={auri.notice ? 'Auri · ' + auri.notice + ' changes to review' : 'Auri (Ctrl / ⌘ J)'}
             aria-keyshortcuts="Control+J Meta+J"
             aria-pressed={auri.visible}
             disabled={!path}
             onClick={auri.toggle}
           >
             <AudioLines size={17} strokeWidth={2.3} />
-            <span>Auri</span>
+            <span>Auri{auri.notice ? ' · ' + auri.notice : ''}</span>
           </button>
         </div>
       </header>
@@ -432,6 +480,17 @@ export function Workbench({
                     ) : (
                       <Pending error={graph.error} />
                     )
+                  ) : view === 'Overview' ? (
+                    <Suspense fallback={<Pending />}>
+                      <Overview
+                        workspace={workspace}
+                        go={go}
+                        recorded={recorded}
+                        ask={(file) => auri.open({ path: file, line: 1, task: 'Review' })}
+                        openReview={openReview}
+                        compare={compareReview}
+                      />
+                    </Suspense>
                   ) : view === 'Architecture' ? (
                     <Suspense fallback={<Pending />}>
                       <div className="review-hub">
@@ -455,7 +514,7 @@ export function Workbench({
                           <Systems
                             workspace={workspace}
                             go={go}
-                            ask={(path, line) => auri.open({ path, line, task: 'Debug' })}
+                            ask={(path, line, linked) => auri.open({ path, line, task: 'Debug', linked })}
                           />
                         )}
                       </div>
@@ -645,6 +704,7 @@ export function Workbench({
             Scan warnings
           </button>
         )}
+        {desktop && workspace.id !== 'demo' && api().monitor && <WatchControl id={workspace.id} />}
         {desktop && api().feed && <FeedIndicator id={workspace.id} open={() => openReview('live')} />}
         <span className="storage">
           {desktop ? <HardDrive size={13} /> : <Database size={13} />}

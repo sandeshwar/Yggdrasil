@@ -1,6 +1,18 @@
 # Investigate across repositories
 
-In the desktop app, open a local workspace and choose **Diagnose a bug** in Auri. Link up to three additional folders with the native folder picker. Choose separate checkouts. A parent directory, a nested repository, and a symlink to an already linked checkout all count as overlaps.
+In the desktop app, open a local workspace and choose **Architecture → Systems → Repositories** or **Diagnose a bug** in Auri. Link up to three additional folders with the native folder picker. Choose separate checkouts. A parent directory, a nested repository, and a symlink to an already linked checkout all count as overlaps.
+
+## Browse or search linked folders
+
+Choose **Link repository** in Systems, then select **Repositories**. Choose a repository on the left to browse its folders. Directory pages include up to 100 entries. Use the arrows to move between pages or return to the parent folder.
+
+Search all open repositories at once by symbol, filename or literal source text. Text searches require at least three characters. Results are grouped by repository and capped at 80 per checkout. Narrow the query or use the repository filter when names overlap. Select a result to inspect its source. In the main workspace, choose **Open source** or **Ask Auri**. Linked sources support paging and **Inspect with Auri** when the primary workspace has an indexed entry file. Auri opens a read-only diagnosis preview. Review any selected excerpts before sending a model request.
+
+**Save linked folders** stores an optional list of absolute folder paths in the application profile for this main workspace. The native confirmation shows every path. The list survives unlinking, workspace changes and app restarts. **Forget saved links** removes the saved list and leaves currently open folders alone.
+
+When the primary folder has no linked repositories, **Reopen saved links** asks you to review each path again. Reopening builds each linked index in memory and publishes all links together. Missing folders, redirected paths, overlaps and inaccessible checkouts can prevent the whole list from reopening. Link the desired folders manually and choose **Replace saved links** if their paths have changed. Never reopen untrusted paths. A path could now contain different files.
+
+Use [Requests](requests.md) to follow recorded calls between checkouts.
 
 ## Follow an import into another project
 
@@ -23,4 +35,4 @@ Search is bounded. For each package containing matches, Auri also checks up to t
 
 Each additional checkout uses a separate in-memory index and worker. Unlinking closes its worker. Opening a different workspace or closing the window drops the linked set. A new link receives a fresh alias so an old excerpt cannot silently point to a different checkout.
 
-Refresh the workspace after external edits. The desktop app refreshes additional indexes one at a time, retaining their aliases. If a refresh fails, the previous index may still show old results. Source previews check the indexed version and reject files that have changed or disappeared. Retry the refresh or unlink the unavailable folder and select it again.
+Use the manual workspace refresh after external edits in linked folders. Background indexing covers the primary checkout. The desktop app refreshes additional indexes one at a time, retaining their aliases. If a refresh fails, the previous index may still show old results. Source previews check the indexed version and reject files that have changed or disappeared. Retry the refresh or unlink the unavailable folder and select it again.

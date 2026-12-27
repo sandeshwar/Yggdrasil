@@ -44,7 +44,7 @@ function Investigation({ detail, go, line, workspace }: Props) {
   const bridge = workspace && workspace.id !== 'demo' ? api()?.debugger : undefined;
   const [live, setLive] = useState(false);
   const [recorded, setRecorded] = useState(() => recordedActive(session));
-  const [values, setValues] = useState(() => activeValues.has(session));
+  const [values, setValues] = useState(() => !recorded && activeValues.has(session));
   function showValues(show: boolean) {
     setLive(false);
     if (show) {
@@ -76,7 +76,7 @@ function Investigation({ detail, go, line, workspace }: Props) {
   const root = snapshot && nodes.get(snapshot.root);
   const calls = snapshot
     ? snapshot.mode === 'calls'
-    : ['JavaScript', 'TypeScript', 'Python'].includes(detail.language);
+    : ['JavaScript', 'TypeScript', 'Python', 'Go'].includes(detail.language);
   const choices =
     snapshot?.nodes.filter((item) => item.path === path && (item.kind === 'file' || item.callable)) ?? [];
   function focus(node: Entity) {
@@ -189,7 +189,7 @@ function Investigation({ detail, go, line, workspace }: Props) {
                 {snapshot.notice ??
                   (calls
                     ? 'Static links in source order. Runtime order, conditional branches and dynamic dispatch may differ.'
-                    : 'Indexed file dependencies. Symbol-level call tracing is available for JavaScript, TypeScript and Python implementations.')}
+                    : 'Indexed file dependencies. Symbol-level call tracing is available for JavaScript, TypeScript, Python and Go implementations.')}
               </p>
               {snapshot.truncated && (
                 <p className="flow-note warning">

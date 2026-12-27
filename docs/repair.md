@@ -2,6 +2,15 @@
 
 Desktop users can let Auri try a bounded series of fixes against a reproducible bug. Auri first runs a check you provide, then asks your configured model for edits and tests each proposal in memory. Only a passing proposal reaches review. Saving always requires your approval.
 
+## Generate and run a test locally
+
+1. Open **Auri → Diagnose a bug** on desktop. Inspect a JS or TS file and choose **Add excerpt**. Include a named synchronous function export and any dependencies needed at runtime. You can leave the file read-only and the model unconfigured for this check.
+2. Open **Resolve with Auri → Generate regression tests**. Choose the export. Auri reads the syntax of the selected excerpts locally and suggests example arguments. Adjust the JSON argument array and provide the correct result as a JSON number, string, boolean or null. For a function named `price`, try `[4]` and `16`. **Add case** offers another example, up to eight cases.
+3. Choose **Generate test**, inspect the assertions, then choose **Use regression probe** or **Replace regression probe**. The generator supports simple parameter lists with up to twelve arguments and direct named exports, including arrow functions. For other synchronous APIs write the probe by hand. Inputs are examples. Confirm the expected behavior from the requirements.
+4. Choose **Test original locally** to run in QuickJS against the selected files on disk. This ignores draft revisions and does not grant permission to edit. A failed assertion identifies a difference from your expectation. An error can indicate missing dependencies or unsupported syntax. You can reuse the probe when reviewing a local revision or in the model-assisted loop below.
+
+**Node test file** previews a separate `node:test` file. Save it at the root of the checkout identified by the repository alias in the export picker. Running it outside Auri executes project code with normal user permissions. Only do so for trusted projects with the appropriate Node version and loader.
+
 ## Reproduce the problem
 
 1. Open a local checkout. Choose **Auri → Diagnose a bug**. You can also [start with an investigation](intelligence.md) and choose **Continue in diagnosis**.

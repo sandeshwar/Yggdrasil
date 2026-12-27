@@ -2,22 +2,26 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Download,
-  FileCode2,
+  Boxes,
   FolderPlus,
-  MessageSquareText,
+  Route,
   Search,
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import type { Workspace } from '../../shared/platform';
+import { Evidence, type SystemsProps as Props } from './Evidence';
+import { Repositories, SavedLinks } from './Repositories';
+import { Requests } from './Requests';
+import './fleet.css';
 import type { RepoInfo } from '../../shared/repositories';
 import type { SystemLink, SystemNode, SystemsResult } from '../../shared/systems';
-import { api, download, message, number, Pending, useQuery, type Go } from '../ui';
+import { api, download, message, number, Pending, useQuery } from '../ui';
 import { Diagram, SymbolIcon, caption, roles, group, location } from './Diagram';
 import { Connections } from './Connections';
 import './systems.css';
 
-type Props = { workspace: Workspace; go: Go; ask: (path: string, line: number) => void };
+type Section = 'contracts' | 'repositories' | 'requests';
+const pages = new WeakMap<object, Section>();
 type Site = { id: number; line: number };
 const perPage = 32;
 function quantity(count: number, label: string) {
@@ -27,6 +31,15 @@ function quantity(count: number, label: string) {
 export function Systems(props: Props) {
   const id = props.workspace.id;
   const lab = id === 'demo' ? undefined : api().lab;
+  const fleet = lab ? api().fleet : undefined;
+  const [page, open] = useState<Section>(() => pages.get(props.workspace) ?? 'contracts');
+  function choose(next: Section) {
+    pages.set(props.workspace, next);
+    open(next);
+  }
+  useEffect(() => {
+    pages.set(props.workspace, page);
+  }, [props.workspace, page]);
   const [input, edit] = useState('');
   const [dir, setDir] = useState('');
   const [epoch, refresh] = useState(0);
@@ -48,17 +61,20 @@ export function Systems(props: Props) {
     return () => {
       active = false;
     };
-  }, [id, lab]);
+  }, [id, lab, props.workspace]);
+  function update(updated: RepoInfo[]) {
+    list(updated);
+    include(updated.length > 1);
+    refresh((n) => n + 1);
+    request('');
+  }
   async function manage(alias?: string) {
     if (!lab || loading) return;
     busy(true);
     warn('');
     try {
       const updated = await (alias ? lab.unlink(id, alias) : lab.link(id));
-      list(updated);
-      include(updated.length > 1);
-      refresh((n) => n + 1);
-      request('');
+      update(updated);
     } catch (error) {
       warn(message(error));
     } finally {
@@ -68,30 +84,22 @@ export function Systems(props: Props) {
   return (
     <section className="systems scroll" aria-label="Systems">
       <div className="sys-inner">
-        <form
-          className="sys-bar"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setDir(input.trim().replace(/\/+$/, ''));
-            refresh((n) => n + 1);
-          }}
-        >
-          <label className="sys-folder">
-            Folder
-            <input
-              aria-label="Systems folder"
-              value={input}
-              onChange={(e) => edit(e.target.value)}
-              maxLength={4096}
-              placeholder="Entire workspace"
-            />
-          </label>
-          <button className="small" disabled={loading}>
-            Scan folder
-          </button>
+        <div className="sys-bar fleet-nav">
+          <div role="group" aria-label="Systems views">
+            <button aria-pressed={page === 'contracts'} onClick={() => choose('contracts')}>
+              <Boxes size={15} /> Contracts
+            </button>
+            {fleet && (
+              <button aria-pressed={page === 'repositories'} onClick={() => choose('repositories')}>
+                <Search size={15} /> Repositories
+              </button>
+            )}
+            <button aria-pressed={page === 'requests'} onClick={() => choose('requests')}>
+              <Route size={15} /> Requests
+            </button>
+          </div>
           {lab && (
             <button
-              type="button"
               className="small"
               aria-label="Link repository to systems"
               disabled={loading || repos.length >= 4}
@@ -100,18 +108,45 @@ export function Systems(props: Props) {
               <FolderPlus size={15} /> {loading ? 'Updating…' : 'Link repository'}
             </button>
           )}
-          {repos.length > 1 && (
-            <label>
+        </div>
+        {page === 'repositories' && fleet && (
+          <SavedLinks bridge={fleet} busy={loading} setBusy={busy} repos={repos} id={id} update={update} />
+        )}
+        {page === 'contracts' && (
+          <form
+            className="sys-bar"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setDir(input.trim().replace(/\/+$/, ''));
+              refresh((n) => n + 1);
+            }}
+          >
+            <label className="sys-folder">
+              Folder
               <input
-                type="checkbox"
-                disabled={loading}
-                checked={linked}
-                onChange={(e) => include(e.target.checked)}
-              />{' '}
-              Include linked repositories
+                aria-label="Systems folder"
+                value={input}
+                onChange={(e) => edit(e.target.value)}
+                maxLength={4096}
+                placeholder="Entire workspace"
+              />
             </label>
-          )}
-        </form>
+            <button className="small" disabled={loading}>
+              Scan folder
+            </button>
+            {repos.length > 1 && (
+              <label>
+                <input
+                  type="checkbox"
+                  disabled={loading}
+                  checked={linked}
+                  onChange={(e) => include(e.target.checked)}
+                />{' '}
+                Include linked repositories
+              </label>
+            )}
+          </form>
+        )}
         {notice && (
           <p role="alert" className="wrap warning">
             {notice}
@@ -121,11 +156,15 @@ export function Systems(props: Props) {
           <details className="sys-repos">
             <summary>
               {repos.length} repositories ·{' '}
-              {linked ? 'Same folder in every checkout' : 'Scanning this checkout only'}
+              {page !== 'contracts'
+                ? 'Manage links'
+                : linked
+                  ? 'Same folder in every checkout'
+                  : 'Scanning this checkout only'}
             </summary>
             {repos.map((r) => (
               <div key={r.alias} className="wrap">
-                <b>{r.alias}</b> {r.name} · {number(r.files)} files
+                <b>{r.alias}</b> {r.name} · {number(r.files)} {r.files === 1 ? 'file' : 'files'}
                 {r.alias !== 'r0' &&
                   (confirm === r.alias ? (
                     <>
@@ -146,7 +185,13 @@ export function Systems(props: Props) {
             ))}
           </details>
         )}
-        <Scan {...props} key={id + '/' + epoch + '/' + linked} linked={linked} dir={dir} />
+        {page === 'repositories' && fleet ? (
+          <Repositories {...props} key={id + '/' + epoch} bridge={fleet} repos={repos} />
+        ) : page === 'requests' ? (
+          <Requests {...props} key={id + '/' + epoch} repos={repos} />
+        ) : (
+          <Scan {...props} key={id + '/' + epoch + '/' + linked} linked={linked} dir={dir} />
+        )}
       </div>
     </section>
   );
@@ -427,14 +472,13 @@ function Explorer({
                 {focus.kind === 'table' && (
                   <Schema item={focus} line={site.line} choose={(line) => visit(focus, line)} />
                 )}
-                <Preview
-                  key={focus.id + '/' + site.line}
+                <Evidence
                   workspace={workspace}
                   go={go}
                   ask={ask}
-                  item={focus}
-                  line={site.line}
+                  point={{ repo: focus.repo, path: focus.path, line: site.line }}
                   linked={linked}
+                  compact
                 />
               </div>
             </div>
@@ -494,69 +538,5 @@ function Schema({ item, line, choose }: { item: SystemNode; line: number; choose
         ))}
       </div>
     </div>
-  );
-}
-
-function Preview({
-  workspace,
-  go,
-  ask,
-  item,
-  line,
-  linked,
-}: Props & { item: SystemNode; line: number; linked: boolean }) {
-  const [lines, show] = useState<string[]>();
-  const [error, warn] = useState('');
-  const start = Math.max(1, line - 3);
-  const local = item.repo === 'r0';
-  useEffect(() => {
-    let current = true;
-    const read = local
-      ? api().query({ type: 'source', path: item.path, start, count: 7 })
-      : api().lab?.source(workspace.id, item.repo, item.path, start, 7);
-    if (!read) warn('This repository is no longer available.');
-    else
-      read.then(
-        (text) => {
-          if (current) show(text);
-        },
-        (e) => {
-          if (current) warn(message(e));
-        },
-      );
-    return () => {
-      current = false;
-    };
-  }, [item, line, workspace.id, local, start]);
-  return (
-    <section className="sys-preview" aria-label="System evidence">
-      <header>
-        <b className="wrap">{location({ ...item, line }, linked)}</b>
-        {local ? (
-          <div>
-            <button className="small" disabled={!lines?.length} onClick={() => go(item.path, 'Source', line)}>
-              <FileCode2 size={14} /> Open source
-            </button>
-            <button className="small" disabled={!lines?.length} onClick={() => ask(item.path, line)}>
-              <MessageSquareText size={14} /> Ask Auri
-            </button>
-          </div>
-        ) : (
-          <span>Linked source · read only</span>
-        )}
-      </header>
-      {lines ? (
-        <pre className="scroll" aria-label="System source preview">
-          {lines.map((s, i) => (
-            <span key={i} data-focus={start + i === line}>
-              {String(start + i).padStart(4)} {s.length > 1200 ? s.slice(0, 1200) + '…' : s}
-              {'\n'}
-            </span>
-          ))}
-        </pre>
-      ) : (
-        <Pending error={error} />
-      )}
-    </section>
   );
 }

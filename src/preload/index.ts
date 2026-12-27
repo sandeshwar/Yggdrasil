@@ -2,6 +2,15 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { Platform, Progress } from '../shared/platform.js';
 
 const bridge: Platform = {
+  fleet: { request: (req) => ipcRenderer.invoke('fleet:request', req) },
+  monitor: {
+    status: (id, enabled) => ipcRenderer.invoke('project:monitor', id, enabled),
+    subscribe: (fn) => {
+      const listener = (_: unknown, state: Parameters<typeof fn>[0]) => fn(state);
+      ipcRenderer.on('project:update', listener);
+      return () => ipcRenderer.removeListener('project:update', listener);
+    },
+  },
   debugger: {
     request: (req) => ipcRenderer.invoke('debug:request', req),
     onChange: (fn) => {

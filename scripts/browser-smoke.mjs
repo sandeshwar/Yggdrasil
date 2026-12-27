@@ -43,7 +43,14 @@ try {
   };
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto(endpoint);
-  await page.locator('.ym-card[aria-label="src/App.tsx"]').waitFor();
+  // The first map boots the browser worker and all language parsers.
+  // Preserve renderer failures when the UI cannot finish startup on CI.
+  try {
+    await page.locator('.ym-card[aria-label="src/App.tsx"]').waitFor({ timeout: 30000 });
+  } catch (error) {
+    console.error('Demo startup failed', errors, (await page.locator('body').innerText()).slice(0, 600));
+    throw error;
+  }
   const theme = page.getByRole('combobox', { name: 'Theme' });
   const scheme = async (value) => {
     await page.waitForFunction(

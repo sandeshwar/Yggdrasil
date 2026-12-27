@@ -26,6 +26,8 @@ export type DiagnosisRequest = {
   // the target of a filesystem write, only an index in the reviewed input.
   connection?: Connection;
   repair?: RepairOptions;
+  // Read-only preflight. Incompatible with repair, replacements and providers.
+  baselineProbe?: string;
   replacements?: { index: number; text: string }[];
 };
 export type Diagnosis = {
@@ -34,6 +36,7 @@ export type Diagnosis = {
   checks: string[];
   notice?: string;
   repair?: RepairLog;
+  baseline?: VerificationOutcome;
   plan?: { id: string; changes: (Omit<Suggestion, 'id'> & { revision: string })[] };
 };
 export type LabBridge = {

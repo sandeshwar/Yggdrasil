@@ -1,25 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, ChevronLeft, ChevronRight, FileUp, MessageSquareText, X } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { captures, TRACE_PAGE_SIZE as page, type Capture } from './captures';
 import type { RecordedSpan, RecordedTrace } from '../../shared/otlp';
 import { resolveLocation } from '../Search';
 import { number, type Go } from '../ui';
 import './recorded.css';
 
-type Capture = {
-  filename: string;
-  traces: RecordedTrace[];
-  index: number;
-  service: string;
-  selected: string;
-  offset: number;
-  active: boolean;
-};
 type Job = { worker: Worker; timer: number };
 type Result = { traces: RecordedTrace[] } | { error: string };
 
-// A source jump unmounts Flow. Keep a recording in memory only for the active
-// workspace object. A workspace change/refresh creates a different key.
-const captures = new WeakMap<object, Capture>();
 export function recordedActive(key: object) {
   return !!captures.get(key)?.active;
 }
@@ -28,9 +18,21 @@ export function suspendTrace(key: object) {
   if (current) captures.set(key, { ...current, active: false });
 }
 
-export function Recorded({ session, go }: { session: object; go: Go }) {
+export function Recorded({
+  session,
+  go,
+  view,
+}: {
+  session: object;
+  go: Go;
+  view?: (capture: Capture, save: (next: Capture) => void) => ReactNode;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const job = useRef<Job>();
+  // Automatic refresh replaces the workspace object while a local import
+  // can be pending. Manual workspace changes remount the viewer.
+  const currentSession = useRef(session);
+  currentSession.current = session;
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState('');
   const [capture, setCapture] = useState(() => captures.get(session));
@@ -42,13 +44,13 @@ export function Recorded({ session, go }: { session: object; go: Go }) {
   }, []);
   useEffect(() => {
     const saved = captures.get(session);
-    if (saved) captures.set(session, { ...saved, active: true });
-    return stop;
-  }, [stop, session]);
+    if (saved && !view) captures.set(session, { ...saved, active: true });
+  }, [session, !!view]);
+  useEffect(() => stop, [stop]);
 
   function save(next?: Capture) {
-    if (next) captures.set(session, next);
-    else captures.delete(session);
+    if (next) captures.set(currentSession.current, next);
+    else captures.delete(currentSession.current);
     setCapture(next);
   }
   function load(file: File) {
@@ -72,7 +74,7 @@ export function Recorded({ session, go }: { session: object; go: Go }) {
           service: '',
           offset: 0,
           selected: result.traces[0].spans[0].id,
-          active: true,
+          active: !view,
         });
       }
       job.current = {
@@ -153,7 +155,11 @@ export function Recorded({ session, go }: { session: object; go: Go }) {
         </p>
       )}
       {capture ? (
-        <Waterfall capture={capture} go={go} save={save} />
+        view ? (
+          view(capture, save)
+        ) : (
+          <Waterfall capture={capture} go={go} save={save} />
+        )
       ) : (
         <p className="flow-note">
           Choose an OTLP JSON file up to 8 MiB to inspect recorded spans, timing and service boundaries.
@@ -164,7 +170,7 @@ export function Recorded({ session, go }: { session: object; go: Go }) {
   );
 }
 
-function duration(ns: bigint) {
+export function duration(ns: bigint) {
   if (ns < 1000n) return ns + ' ns';
   if (ns < 1_000_000n) return +(Number(ns) / 1e3).toFixed(2) + ' μs';
   if (ns < 1_000_000_000n) return +(Number(ns) / 1e6).toFixed(2) + ' ms';
@@ -216,7 +222,6 @@ function Jump({ span, go }: { span: RecordedSpan; go: Go }) {
   );
 }
 
-const page = 80;
 function Waterfall({ capture, save, go }: { capture: Capture; save: (next: Capture) => void; go: Go }) {
   const { traces, index, service, selected, offset } = capture;
   const trace = traces[index];

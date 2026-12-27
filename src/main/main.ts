@@ -20,7 +20,7 @@ import { mkdir, readFile, writeFile, rename, realpath, lstat } from 'node:fs/pro
 import { basename, join, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Session } from './session.js';
-import type { Project } from '../shared/platform.js';
+import type { Project, IndexStatus } from '../shared/platform.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const demo = join(app.getAppPath(), 'demo-project');
@@ -115,6 +115,11 @@ async function open(id: unknown) {
   const owner = win;
   const request: OpenRequest = { owner, cancelled: false };
   operation = request;
+  // A manual refresh creates a replacement worker against the same database.
+  // Stop the old listener before it can consume the replacement's change set.
+  const previous = id === 'refresh' ? active : undefined;
+  const resume = previous?.status().enabled;
+  if (resume) previous?.status(false);
   const current = () =>
     !request.cancelled && win === owner && !owner.isDestroyed() && !owner.webContents.isDestroyed();
   try {
@@ -135,12 +140,31 @@ async function open(id: unknown) {
     const database = await cacheFile(location);
     if (!current()) return null;
     inspector.close();
-    const candidate = new Session(info, location, database, (p) => {
-      if (current()) owner.webContents.send('project:progress', p);
-    });
+    let duringOpen: IndexStatus['workspace'];
+    const onUpdate = (status: IndexStatus) => {
+      if (active !== candidate || win !== owner || owner.isDestroyed()) return;
+      if (operation === request) {
+        // Loading linked checkouts can outlast a second save. Return the
+        // newest committed snapshot with open() before emitting live events.
+        if (status.workspace) duringOpen = status.workspace;
+        return;
+      }
+      if (status.workspace) void repositories.updatePrimary(status.workspace).catch(() => {});
+      emit('project:update', status);
+    };
+    const candidate: Session = new Session(
+      info,
+      location,
+      database,
+      (p) => {
+        if (current()) owner.webContents.send('project:progress', p);
+      },
+      info.id === 'demo' ? undefined : onUpdate,
+    );
     request.pending = candidate;
     const workspace = await candidate.load();
     if (!current()) return null;
+    if (previous && !resume) candidate.status(false);
     closeConnections();
     assistant.reset(id === 'refresh');
     active?.close();
@@ -167,10 +191,15 @@ async function open(id: unknown) {
         console.warn('Unable to persist workspace list.');
       }
     }
+    if (duringOpen) {
+      void repositories.updatePrimary(duringOpen).catch(() => {});
+      return duringOpen;
+    }
     return workspace;
   } finally {
     request.pending?.close();
     operation = undefined;
+    if (resume && active === previous) previous?.status(true);
   }
 }
 
@@ -279,6 +308,35 @@ else
         throw new Error('Repositories changed. Scan again.');
       return combineSystems(graphs);
     }
+    ipcMain.handle('project:monitor', (e, id, enabled) => {
+      check(e);
+      if (enabled !== undefined && typeof enabled !== 'boolean') throw new Error('Invalid monitor setting.');
+      return requireWorkspace(id).status(enabled);
+    });
+    ipcMain.handle('fleet:request', (e, req) => {
+      check(e);
+      const current = requireWorkspace(req?.workspace);
+      if (req.workspace === 'demo') throw new Error('Open a local workspace first.');
+      return repositories.fleet(req, data, async (title, detail) => {
+        const owner = win;
+        if (!owner || assistant.busy) return false;
+        const result = await dialog.showMessageBox(owner, {
+          type: 'question',
+          title,
+          message: title,
+          detail,
+          buttons: ['Cancel', 'Continue'],
+          defaultId: 0,
+          cancelId: 0,
+        });
+        return (
+          owner === win &&
+          current === requireWorkspace(req.workspace) &&
+          !assistant.busy &&
+          result.response === 1
+        );
+      });
+    });
     ipcMain.handle('debug:request', (e, req) => {
       check(e);
       return inspector.request(requireWorkspace(req?.workspace), req);

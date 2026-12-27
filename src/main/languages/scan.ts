@@ -1,7 +1,7 @@
 import type { Analysis } from './registry.js';
 
 export type Line = (text: string, line: number) => void;
-type Style = 'slash' | 'hash' | 'rust';
+type Style = 'slash' | 'hash';
 
 export interface Collector {
   symbol(name: string, kind: string, line: number): void;
@@ -16,7 +16,7 @@ function* statements(source: string, style: Style) {
   const hash = style === 'hash';
   let end = '';
   let literal = false;
-  let commentDepth = 0;
+  let inComment = false;
   let number = 0;
   for (const raw of source.split(/\r\n?|\n/)) {
     number++;
@@ -25,14 +25,11 @@ function* statements(source: string, style: Style) {
     const skip = raw.length > 4096;
     let text = '';
     for (let i = 0; i < raw.length;) {
-      if (commentDepth) {
+      if (inComment) {
         if (raw.startsWith('*/', i)) {
-          commentDepth--;
+          inComment = false;
           i += 2;
           text += ' ';
-        } else if (style === 'rust' && raw.startsWith('/*', i)) {
-          commentDepth++;
-          i += 2;
         } else i++;
       } else if (end) {
         if (raw.startsWith(end, i)) {
@@ -43,35 +40,19 @@ function* statements(source: string, style: Style) {
       } else if (hash ? raw[i] === '#' : raw.startsWith('//', i)) {
         break;
       } else if (!hash && raw.startsWith('/*', i)) {
-        commentDepth++;
+        inComment = true;
         i += 2;
       } else if (raw.startsWith('"""', i) || (hash && raw.startsWith("'''", i))) {
         end = raw.slice(i, i + 3);
         literal = false;
         i += 3;
-      } else if (style === 'rust' && raw[i] === 'r' && (raw[i + 1] === '#' || raw[i + 1] === '"')) {
-        // A Rust raw string starts with r, up to 255 hashes and a quote.
-        let cursor = i + 1;
-        while (cursor - i <= 255 && raw[cursor] === '#') cursor++;
-        if (raw[cursor] === '"') {
-          end = '"' + raw.slice(i + 1, cursor);
-          literal = true;
-          i = cursor + 1;
-        } else {
-          if (!skip) text += raw[i];
-          i++;
-        }
       } else if (raw[i] === '"' || raw[i] === "'" || raw[i] === '\x60') {
         const start = i;
         const quote = raw[i++];
         while (i < raw.length && raw[i] !== quote) {
           i += raw[i] === '\\' ? 2 : 1;
         }
-        if (
-          (i === raw.length && quote === '\x60') ||
-          i > raw.length ||
-          (i === raw.length && style === 'rust' && quote === '"')
-        ) {
+        if ((i === raw.length && quote === '\x60') || i > raw.length) {
           end = quote;
           literal = quote === '\x60';
         }

@@ -115,3 +115,22 @@
 .lab .lab-outcome pre {
   width: 100%;
 }
+.lab .test-builder {
+  padding-block: 4px 12px;
+}
+.lab .test-case {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 30px;
+  gap: 6px;
+  align-items: end;
+  margin-bottom: 10px;
+}
+.lab .test-case label {
+  min-width: 0;
+}
+.lab .test-case .icon {
+  margin-bottom: 4px;
+}
+.lab .test-builder .small + .small {
+  margin-inline-start: 0;
+}
