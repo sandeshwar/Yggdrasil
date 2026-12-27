@@ -100,11 +100,16 @@ describe('time machine controls', () => {
       go = vi.fn(),
       query = vi.fn().mockResolvedValue(result);
     window.yggdrasil = { query } as unknown as Platform;
+    // Drive the initial deferred query and playback on the same clock. A
+    // stalled event loop must not race a real-time DOM polling deadline.
+    vi.useFakeTimers();
     render(<Evolution workspace={{ name: 'repo' } as Workspace} compare={compare} go={go} />);
-    await screen.findByText('Second step');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText('Second step')).toBeInTheDocument();
     const slider = screen.getByLabelText('Revision snapshot');
     expect(slider).toHaveValue('2');
-    vi.useFakeTimers();
     fireEvent.click(screen.getByLabelText('Play history'));
     expect(slider).toHaveValue('0');
     act(() => vi.advanceTimersByTime(1200));
