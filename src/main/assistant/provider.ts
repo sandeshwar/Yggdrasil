@@ -3,6 +3,7 @@ import {
   attachmentSize,
   maxAttachments,
   systemPrompt,
+  type Connection,
   type ModelRequest,
   type Observation,
 } from '../../shared/assistant.js';
@@ -159,6 +160,14 @@ export async function askProvider(req: ModelRequest, signal: AbortSignal) {
       }),
     },
   ];
+  return parseAnswer(await completion(url, req, messages, signal));
+}
+export async function completion(
+  url: URL,
+  req: Connection,
+  messages: { role: string; content: string }[],
+  signal: AbortSignal,
+) {
   let response: Response;
   try {
     response = await fetch(url, {
@@ -207,5 +216,5 @@ export async function askProvider(req: ModelRequest, signal: AbortSignal) {
     /* fail closed below */
   }
   if (typeof content !== 'string') throw new Error('Expected a Chat Completions response with text content.');
-  return parseAnswer(content);
+  return content;
 }

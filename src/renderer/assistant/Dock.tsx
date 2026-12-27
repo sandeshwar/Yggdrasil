@@ -118,6 +118,7 @@ export function AuriDock({
             task={target.task}
             stackText={stackText}
             go={go}
+            expand={() => expand(true)}
             refresh={refresh}
             connection={connection}
             configure={configure}

@@ -1,3 +1,4 @@
+import { DiagnosisPanel } from './Diagnosis';
 import { record } from './recording';
 import { useState, useEffect, useRef } from 'react';
 import { ArrowUpRight, ChevronRight, Undo2, Send, Square, FileCode2 } from 'lucide-react';
@@ -34,6 +35,7 @@ type Props = {
   line: number;
   go: Go;
   stackText: string;
+  expand: () => void;
   refresh: () => void;
   connection: Connection;
   configure: (value: Connection) => void;
@@ -48,6 +50,7 @@ export default function Assistant({
   line,
   go,
   stackText,
+  expand,
   refresh,
   connection,
   configure,
@@ -56,6 +59,8 @@ export default function Assistant({
   comparison,
 }: Props) {
   const bridge = api().assistant;
+  const lab = api().lab;
+  const [diagnosing, setDiagnosing] = useState(false);
   const path = detail.path;
   const [history, setHistory] = useState(() => replies.get(workspace) ?? []);
   const [question, setQuestion] = useState(tasks[task ?? 'Explain']);
@@ -238,6 +243,63 @@ export default function Assistant({
     includeDiff(false);
   }
   const locked = busy || saving;
+  const settings = (
+    <details className="auri-connect">
+      <summary>
+        Model connection <em className="clip">{connection.model || 'Optional'}</em>
+      </summary>
+      <fieldset disabled={locked}>
+        <label>
+          Chat Completions endpoint
+          <input
+            aria-label="Chat Completions endpoint"
+            autoComplete="off"
+            value={connection.endpoint}
+            maxLength={2048}
+            onChange={(e) => changeEndpoint({ ...connection, endpoint: e.target.value, key: '' })}
+          />
+        </label>
+        <label>
+          Model
+          <input
+            placeholder="Model identifier"
+            autoComplete="off"
+            maxLength={256}
+            value={connection.model}
+            onChange={(e) => configure({ ...connection, model: e.target.value })}
+          />
+        </label>
+        <label>
+          API key · optional
+          <input
+            type="password"
+            autoComplete="off"
+            maxLength={8192}
+            value={connection.key}
+            onChange={(e) => configure({ ...connection, key: e.target.value })}
+          />
+        </label>
+        <p>
+          Use a local server or trusted HTTPS endpoint. Settings are in memory until refresh or workspace
+          change. Review → Activity keeps request outcomes and relative paths in memory.
+        </p>
+        <button className="small" onClick={() => changeEndpoint(initial)}>
+          Clear settings
+        </button>
+      </fieldset>
+    </details>
+  );
+  if (diagnosing && lab && bridge)
+    return (
+      <DiagnosisPanel
+        {...{ workspace, lab, bridge, path, line, settings, connection, refresh }}
+        back={() => {
+          setDiagnosing(false);
+          bridge.lastEdit(workspace.id).then(last, (e) => fail(message(e)));
+        }}
+      />
+    );
+
   return (
     <div className="auri scroll">
       <div className="auri-layout">
@@ -256,6 +318,20 @@ export default function Assistant({
               {busy ? 'Request in progress' : answer ? 'Model response available' : 'Local analysis'}
             </span>
           </div>
+          {lab && bridge && workspace.id !== 'demo' && (
+            <button
+              className="small diagnose-trigger"
+              disabled={locked}
+              onClick={() => {
+                bridge.cancel();
+                if (answer?.suggestion) show({ ...answer, suggestion: undefined });
+                expand();
+                setDiagnosing(true);
+              }}
+            >
+              Diagnose a bug <ArrowUpRight size={14} />
+            </button>
+          )}
           {history.length > (answer ? 1 : 0) && (
             <details className="auri-history">
               <summary>
@@ -315,50 +391,7 @@ export default function Assistant({
             </p>
           ) : (
             <>
-              <details className="auri-connect">
-                <summary>
-                  Model connection <em className="clip">{connection.model || 'Optional'}</em>
-                </summary>
-                <fieldset disabled={locked}>
-                  <label>
-                    Chat Completions endpoint
-                    <input
-                      aria-label="Chat Completions endpoint"
-                      autoComplete="off"
-                      value={connection.endpoint}
-                      maxLength={2048}
-                      onChange={(e) => changeEndpoint({ ...connection, endpoint: e.target.value, key: '' })}
-                    />
-                  </label>
-                  <label>
-                    Model
-                    <input
-                      placeholder="Model identifier"
-                      autoComplete="off"
-                      maxLength={256}
-                      value={connection.model}
-                      onChange={(e) => configure({ ...connection, model: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    API key · optional
-                    <input
-                      type="password"
-                      autoComplete="off"
-                      maxLength={8192}
-                      value={connection.key}
-                      onChange={(e) => configure({ ...connection, key: e.target.value })}
-                    />
-                  </label>
-                  <p>
-                    Use a local server or trusted HTTPS endpoint. Settings are in memory until refresh or
-                    workspace change. Review → Activity keeps request outcomes and relative paths in memory.
-                  </p>
-                  <button className="small" onClick={() => changeEndpoint(initial)}>
-                    Clear settings
-                  </button>
-                </fieldset>
-              </details>
+              {settings}
               <fieldset disabled={locked}>
                 <div className="auri-tasks">
                   {Object.entries(tasks).map(([name, prompt]) => (

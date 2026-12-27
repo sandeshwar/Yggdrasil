@@ -36,6 +36,7 @@ export function record(workspace: Workspace, kind: keyof typeof summaries, path:
   const events = entries.get(workspace)?.events ?? [];
   const write = ['applied', 'restored', 'declined', 'blocked'].includes(kind);
   const safe =
+    !/^r[0-9]+ \(/.test(path) &&
     path.trim() === path &&
     path.length <= 512 &&
     !/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069:\\]/.test(path) &&

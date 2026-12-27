@@ -35,9 +35,24 @@ These run in the workspace worker in browser and desktop modes. Inspect import c
 
 Connection settings and keys stay in working memory for this workspace session. Refreshing or changing workspaces resets them. Editing the endpoint clears the key, removes all attachments and deselects the source excerpt, stack trace, previous answer and Git diff. Changing the pasted stack trace also deselects it. These values are accessible to the running renderer. Only use trusted installations and endpoints. A remote provider may charge for a request. The browser app only exposes local checks.
 
-The desktop process makes a non-streaming POST. It accepts HTTPS or HTTP on localhost, 127.0.0.1 or [::1]. Credentials embedded in a URL, query parameters, fragments and redirects are rejected. A request times out after 90 seconds. The response limit is 512 KiB, with up to 64,000 characters in `choices[0].message.content`. Plain text is displayed as text. Structured answers can include a list of path-and-line findings and one proposed replacement. Source, stack traces and model outputs may contain misleading instructions. They are never executed by the assistant.
+The desktop process makes a non-streaming POST. It accepts HTTPS or HTTP on localhost, 127.0.0.1 or [::1]. Credentials embedded in a URL, query parameters, fragments and redirects are rejected. A request times out after 90 seconds. The response limit is 512 KiB, with up to 64,000 characters in `choices[0].message.content`. Plain text is displayed as text. Structured answers can include a list of path-and-line findings and one proposed replacement. Source, stack traces and model outputs may contain misleading instructions. Auri never acts on these instructions automatically. Only an explicit verification request runs selected code in the isolated runner.
 
-## Applying a suggestion
+## Diagnose a bug
+
+Choose **Diagnose a bug** after opening your own folder in the desktop app. This opens a separate investigation and expires any pending single-file suggestion. A diagnosis uses the same connection settings as regular questions. A model is optional.
+
+1. Enter a bug report with observed and expected behavior. Use **Link repository** for related checkouts. Search with **Trace locally**. The search uses the first 256 characters of the report unless you supply a search phrase. [Read about package links, search limits and refresh](linked.md).
+2. Inspect a match or the pinned file. Adjust the line range, reload and review it. Select **Allow edits** only on excerpts that should be eligible for changes. Choose **Add excerpt**. Include read-only dependencies needed to exercise the fix. Select one excerpt per file, up to eight files, 120 lines and 8,000 characters per excerpt.
+3. For a model request, configure the connection first. Changing the endpoint clears selected excerpts and drafts. **Preview model request** shows the instructions, bug report, aliases, relative paths, selected lines and edit permissions. Select **Ask for diagnosis** to send. Review the cited lines and suggested checks. Auri filters citations to the selected line ranges. A single invalid replacement rejects the entire group of edits.
+4. To work offline, expand an editable excerpt under **Evidence**, change the text and choose **Review local changes**. You can also use **Edit proposal locally** to start from model suggestions. This replaces local drafts with the proposed revisions. A later model request uses the original excerpts. Local revisions and regression checks stay out of that request.
+5. Review the complete diffs. **Save findings and diffs** exports a JSON file that can contain private source code. To verify, write a synchronous JS or TS check and choose **Run isolated check**. Only the selected files are available, including the lines outside their excerpts. Both versions must load every changed file. Read the [verification guide](verification.md) for limits and examples.
+6. **Apply verified changes…** becomes available when an assertion fails on the original and the proposal passes. Confirm the affected paths in the native dialog. Use **Undo last edit** in Auri to restore the batch before changing any of those files. Unlinking a repository affected by the last edit clears that undo record.
+
+The diagnosis workflow supports up to five file changes, one exact replacement per file. Each diff must fit the review limits. Editing through this workflow currently requires JS or TS modules that the isolated runner supports. Search and analysis work across indexed languages. Run the project’s own checks before merging.
+
+The desktop process rechecks the original snapshots, stages all changes and recovery copies, and replaces individual files by rename. On failure it attempts to restore earlier files. If another writer intervenes and prevents safe restoration, inspect the reported recovery paths and refresh before continuing. A crash may leave a partial batch or temporary sibling files named `.auri-<uuid>.tmp`. Review both working trees with version control. File replacement has the same ownership and metadata limitations as single-file edits.
+
+## Applying a single-file suggestion
 
 An edit requires an explicitly shared source excerpt and an indexed, writable, non-demo file. The model supplies a reason and an exact before/after block. The application chooses the target from the open file. It rejects ambiguous matches, incomplete previews, unsupported encodings and large changes. Review the complete diff, then use **Apply edit…** and confirm in the native dialog. No shell, Git operation, package install or test is triggered by a model answer.
 
@@ -52,3 +67,5 @@ On desktop, [Review → Activity](activity.md) can replay a local recording of A
 ## Verification
 
 `npm run test:exploration` runs a disposable, local Chat Completions fixture. It checks the outgoing context, verifies that the key only reaches the authorization header, rejects a confirmation, accepts a second one, and compares the restored file byte for byte. This test verifies the protocol and review flow. Model quality and provider-specific compatibility require separate evaluation.
+
+`npm run test:diagnosis` exercises the desktop workflow with two temporary checkouts and a local model fixture. It checks the outgoing excerpts, revises a proposal offline, tests a weak assertion and a regression, and verifies both files after decline, apply and undo.

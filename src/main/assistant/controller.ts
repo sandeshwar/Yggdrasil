@@ -3,16 +3,24 @@ import type { Answer, ModelRequest } from '../../shared/assistant.js';
 import type { Detail } from '../../shared/platform.js';
 import { readText } from '../core/files.js';
 import { askProvider, validateRequest } from './provider.js';
-import { commitEdit, prepareEdit, type Change } from './edits.js';
+import { commitBatch, prepareEdit } from './edits.js';
+import { stageDiagnosis, trialFiles, type Batch, type Trial } from './diagnosis.js';
+import type { DiagnosisRequest } from '../../shared/diagnosis.js';
+import type { Repositories } from './repositories.js';
+import { verify } from './verify.js';
 
+function isTrial(batch: Batch): batch is Trial {
+  return 'snapshots' in batch;
+}
 export class AssistantController {
   private running?: AbortController;
-  private pending?: Change;
-  private undo?: Change;
+  private pending?: Batch | Trial;
+  private undo?: Batch;
   private writing = false;
   constructor(
     private active: () => Session | undefined,
     private confirm: (file: string, undo: boolean) => Promise<boolean>,
+    private repositories?: Repositories,
   ) {}
   cancel() {
     this.running?.abort();
@@ -24,7 +32,77 @@ export class AssistantController {
   }
   last(workspace: string) {
     const session = this.active();
-    if (session?.project.id === workspace && session.root === this.undo?.root) return this.undo?.file;
+    if (this.undo && session?.project.id === workspace && session.root === this.undo.sessionRoot)
+      return this.describe(this.undo);
+  }
+  private describe(batch: Batch) {
+    return batch.changes
+      .map((change, i) => {
+        const alias = batch.aliases[i];
+        if (!alias) return change.file;
+        const project = this.repositories?.list().find((repo) => repo.alias === alias);
+        return (
+          alias +
+          ' (' +
+          (project?.name ?? 'unlinked').replace(/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/g, '�') +
+          ')/' +
+          change.file
+        );
+      })
+      .join('\n');
+  }
+  get busy() {
+    return !!this.running || this.writing;
+  }
+  forget(alias: string) {
+    if (this.busy) throw new Error('Wait for the current operation to finish.');
+    this.cancel();
+    if (this.undo?.aliases.includes(alias)) this.undo = undefined;
+  }
+  async diagnose(request: DiagnosisRequest) {
+    const session = this.active();
+    if (!this.repositories || !session || this.busy) throw new Error('Cannot start a diagnosis now.');
+    this.pending = undefined;
+    const controller = (this.running = new AbortController());
+    const timer = setTimeout(() => controller.abort(), 90000);
+    try {
+      const { response, trial } = await stageDiagnosis(this.repositories, request, controller.signal);
+      if (session !== this.active() || controller.signal.aborted)
+        throw new Error('Diagnosis cancelled or workspace changed.');
+      this.pending = trial;
+      return response;
+    } finally {
+      clearTimeout(timer);
+      this.running = undefined;
+    }
+  }
+  async verify(id: string, probe: string) {
+    const plan = this.pending;
+    const active = this.active();
+    if (
+      !active ||
+      !plan ||
+      !('snapshots' in plan) ||
+      plan.id !== id ||
+      !this.repositories ||
+      this.busy ||
+      typeof probe !== 'string' ||
+      probe.length > 8000
+    )
+      throw new Error('Invalid verification request.');
+    plan.verified = false;
+    const controller = (this.running = new AbortController());
+    try {
+      const files = trialFiles(this.repositories, plan);
+      const result = await verify(files, probe, controller.signal, plan.packages);
+      if (active !== this.active() || plan !== this.pending || controller.signal.aborted)
+        throw new Error('Verification cancelled or workspace changed.');
+      trialFiles(this.repositories, plan);
+      plan.verified = result.after.status === 'passed' && result.before.status === 'failed';
+      return result;
+    } finally {
+      this.running = undefined;
+    }
   }
   async ask(req: ModelRequest): Promise<Answer> {
     if (this.running || this.writing) throw new Error('Another request is in progress.');
@@ -89,7 +167,7 @@ export class AssistantController {
               edit,
               original,
             );
-            this.pending = change;
+            this.pending = { id: change.id, changes: [change], aliases: [], sessionRoot: session.root };
             answer.suggestion = suggestion;
           } catch (e) {
             answer.note = e instanceof Error ? e.message : 'Could not validate the edit.';
@@ -114,17 +192,32 @@ export class AssistantController {
       this.running ||
       this.writing ||
       !edit ||
-      edit.root !== current.root ||
+      edit.sessionRoot !== current.root ||
       id !== (undo ? current.project.id : edit.id)
     )
       throw new Error('No matching edit. Ask for a new suggestion.');
     this.writing = true;
     try {
-      if (!(await this.confirm(edit.file, undo))) return false;
+      const check = () => {
+        if (isTrial(edit)) {
+          if (!edit.verified || !this.repositories)
+            throw new Error('Run a successful regression check on this proposal before applying it.');
+          trialFiles(this.repositories, edit);
+        }
+        for (const [i, alias] of edit.aliases.entries()) {
+          if (this.repositories?.resolve(alias).root !== edit.changes[i].root)
+            throw new Error('Repository changed. Reopen the investigation.');
+        }
+      };
+      check();
+      if (!(await this.confirm(this.describe(edit), undo))) return false;
       if (current !== this.active() || edit !== (undo ? this.undo : this.pending))
         throw new Error('Workspace changed. No edit was applied.');
-      const reverse = commitEdit(edit);
-      this.undo = undo ? undefined : reverse;
+      check();
+      const reverse = commitBatch(edit.changes);
+      this.undo = undo
+        ? undefined
+        : { id: edit.id, sessionRoot: edit.sessionRoot, changes: reverse, aliases: edit.aliases };
       this.pending = undefined;
       return true;
     } finally {

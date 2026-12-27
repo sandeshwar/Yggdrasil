@@ -1,0 +1,678 @@
+import { useState, useEffect, useRef, type ReactNode } from 'react';
+import { ArrowLeft, ArrowRight, FolderPlus, Play, X } from 'lucide-react';
+import type { AssistantBridge, Connection } from '../../shared/assistant';
+import {
+  instructions,
+  diagnosisBody,
+  scopeKey,
+  scopeLength,
+  scopeLimit,
+  type Scope,
+  type LabBridge,
+  type Diagnosis,
+} from '../../shared/diagnosis';
+import type { Workspace } from '../../shared/platform';
+import type { RepoInfo, RepoSearch } from '../../shared/repositories';
+import { probeLimit, type VerificationResult } from '../../shared/verification';
+import { message, download, number } from '../ui';
+import { record } from './recording';
+import './diagnosis.css';
+
+type Props = {
+  workspace: Workspace;
+  lab: LabBridge;
+  bridge: AssistantBridge;
+  settings: ReactNode;
+  path: string;
+  line: number;
+  connection: Connection;
+  refresh: () => void;
+  back: () => void;
+};
+type Draft = Scope & { revision?: string };
+function numbered(text: string, start: number) {
+  return text
+    .split('\n')
+    .map((line, i) => String(start + i).padStart(4) + '  ' + line)
+    .join('\n');
+}
+function Review({ result, files }: { result: Diagnosis; files: Scope[] }) {
+  return (
+    <>
+      <h3>Diagnosis</h3>
+      <div className="auri-answer wrap">{result.summary}</div>
+      {result.notice && <p className="warning wrap">{result.notice}</p>}
+      {result.evidence.map((item, i) => {
+        const scope = files.find((f) => scopeKey(f) === item.path);
+        return (
+          <details key={i}>
+            <summary className="wrap">
+              {item.title} · {item.path} L{item.line}
+            </summary>
+            <p className="wrap">{item.detail}</p>
+            {scope && <pre>{numbered(scope.text, scope.start)}</pre>}
+          </details>
+        );
+      })}
+      {result.checks.length > 0 && (
+        <>
+          <h3>Suggested checks</h3>
+          {result.checks.map((item) => (
+            <p className="wrap" key={item}>
+              {item}
+            </p>
+          ))}
+        </>
+      )}
+      {result.plan?.changes.map(({ path, reason, diff }) => (
+        <div className="auri-change" key={path}>
+          <h3 className="wrap">{path}</h3>
+          <p className="wrap">{reason}</p>
+          <pre>
+            {diff.rows.map((row, i) => (
+              <span key={i} className={row.type}>
+                {row.type === 'add' ? '+' : row.type === 'remove' ? '-' : ' '}
+                {row.text}
+                {'\n'}
+              </span>
+            ))}
+          </pre>
+        </div>
+      ))}
+    </>
+  );
+}
+function Outcomes({ results }: { results: VerificationResult }) {
+  return (
+    <div aria-live="polite">
+      {(['before', 'after'] as const).map((key) => {
+        const outcome = results[key];
+        return (
+          <div className="lab-outcome" key={key}>
+            <strong>{key === 'before' ? 'Original' : 'Proposal'}</strong>
+            <span className={outcome.status}>{outcome.status}</span>
+            <p>{outcome.message}</p>
+            {outcome.diagnostics.length > 0 && <pre>{outcome.diagnostics.join('\n')}</pre>}
+          </div>
+        );
+      })}
+      {results.before.status === 'passed' && (
+        <p>The check already passes on the original. Write an assertion that reproduces the bug.</p>
+      )}
+    </div>
+  );
+}
+export function DiagnosisPanel({
+  workspace,
+  lab,
+  bridge,
+  settings,
+  path,
+  line,
+  connection,
+  refresh,
+  back,
+}: Props) {
+  const id = workspace.id;
+  const [repos, list] = useState<RepoInfo[]>([]);
+  const [report, describe] = useState('');
+  const [query, search] = useState('');
+  const [trace, found] = useState<RepoSearch>();
+  const [preview, show] = useState<Scope>();
+  const [first, startAt] = useState(1);
+  const [length, count] = useState(60);
+  const [loadedLength, markLoaded] = useState(60);
+  const [drafts, select] = useState<Draft[]>([]);
+  const [result, review] = useState<Diagnosis>();
+  const [probe, setProbe] = useState('');
+  const [results, outcomes] = useState<VerificationResult>();
+  const [error, fail] = useState('');
+  const [busy, setBusy] = useState('');
+  const scroll = useRef<HTMLDivElement>(null);
+  const previewPane = useRef<HTMLDivElement>(null);
+  const generation = useRef(0);
+  const destination = useRef(connection.endpoint);
+  useEffect(() => {
+    if (destination.current !== connection.endpoint) {
+      destination.current = connection.endpoint;
+      select([]);
+      show(undefined);
+    }
+  }, [connection.endpoint]);
+  useEffect(() => {
+    let alive = true;
+    lab.list(id).then(
+      (data) => {
+        if (alive) list(data);
+      },
+      (e) => {
+        if (alive) fail(message(e));
+      },
+    );
+    return () => {
+      alive = false;
+      generation.current++;
+      lab.cancel();
+    };
+  }, [id, lab]);
+  const files = drafts.map(({ repo, path, start, text, editable }) => ({
+    repo,
+    path,
+    start,
+    text,
+    editable,
+  }));
+  const revisions = drafts.flatMap(({ editable, text, revision }, index) =>
+    editable && revision !== undefined && revision !== text ? [{ index, text: revision }] : [],
+  );
+  const ready = !!report.trim() && files.length > 0;
+  const plan = result?.plan;
+  const verified = results?.before.status === 'failed' && results.after.status === 'passed';
+  const term = query.trim() || report.trim().replace(/\s+/g, ' ').slice(0, 256);
+  function top() {
+    scroll.current?.scrollTo(0, 0);
+  }
+  async function run<T>(label: string, task: () => Promise<T>, done: (data: T) => void) {
+    if (busy) return;
+    const seq = ++generation.current;
+    fail('');
+    setBusy(label);
+    try {
+      const data = await task();
+      if (seq === generation.current) done(data);
+    } catch (error) {
+      if (seq === generation.current) {
+        if (label === 'Saving') record(workspace, 'blocked', '');
+        if (label === 'Diagnosing') record(workspace, 'interrupted', '');
+        fail(message(error));
+      }
+    } finally {
+      if (seq === generation.current) setBusy('');
+    }
+  }
+  function inspect(repo: string, path: string, line: number, start = Math.max(1, line - 8)) {
+    run(
+      'Reading',
+      () => lab.source(id, repo, path, start, length),
+      (lines) => {
+        if (!lines.length) throw new Error('No lines here. Try an earlier line.');
+        startAt(start);
+        markLoaded(length);
+        show({ repo, path, start, text: lines.join('\n'), editable: false });
+        requestAnimationFrame(() => previewPane.current?.scrollIntoView({ block: 'nearest' }));
+      },
+    );
+  }
+  function manage(alias?: string) {
+    run(
+      alias ? 'Unlinking' : 'Linking',
+      () => (alias ? lab.unlink(id, alias) : lab.link(id)),
+      (items) => {
+        list(items);
+        found(undefined);
+        show(undefined);
+        if (alias) select(drafts.filter((f) => f.repo !== alias));
+      },
+    );
+  }
+  function submit(local: boolean) {
+    run(
+      local ? 'Preparing' : 'Diagnosing',
+      () =>
+        lab.diagnose({
+          workspace: id,
+          report,
+          files,
+          ...(local ? { replacements: revisions } : { connection }),
+        }),
+      (data) => {
+        record(workspace, data.plan ? 'suggested' : 'answered', '');
+        review(data);
+        outcomes(undefined);
+        top();
+      },
+    );
+  }
+  function revise() {
+    bridge.cancel();
+    review(undefined);
+    outcomes(undefined);
+    fail('');
+    top();
+  }
+  function add(file: Scope) {
+    const keep = drafts.filter((f) => scopeKey(f) !== scopeKey(file));
+    select([...keep, file]);
+    show(undefined);
+  }
+  const already = preview && files.some((f) => scopeKey(f) === scopeKey(preview));
+  return (
+    <div className="auri scroll lab" ref={scroll}>
+      <div className="lab-bar">
+        <button className="auri-link" disabled={!!busy} onClick={result ? revise : back}>
+          <ArrowLeft size={14} />
+          {result ? 'Revise investigation' : 'Back to Auri'}
+        </button>
+        {busy && (
+          <span role="status">
+            {busy}…{' '}
+            {busy !== 'Saving' && busy !== 'Unlinking' && (
+              <button
+                className="small"
+                onClick={() => {
+                  generation.current++;
+                  lab.cancel();
+                  setBusy('');
+                  lab.list(id).then(list, () => {});
+                }}
+              >
+                Cancel
+              </button>
+            )}
+          </span>
+        )}
+        {error && (
+          <span role="alert" className="wrap warning">
+            {error}
+          </span>
+        )}
+      </div>
+      {result ? (
+        <div className="auri-layout">
+          <section>
+            <Review result={result} files={files} />
+            {plan && (
+              <button
+                className="small"
+                disabled={!!busy}
+                onClick={() => {
+                  select(
+                    drafts.map((file) => {
+                      const edit = plan.changes.find((change) => change.path === scopeKey(file));
+                      return { ...file, revision: edit?.revision };
+                    }),
+                  );
+                  revise();
+                }}
+              >
+                Edit proposal locally
+              </button>
+            )}
+            <button
+              className="small"
+              onClick={() =>
+                download(
+                  'auri-diagnosis.json',
+                  JSON.stringify(
+                    {
+                      ...result,
+                      plan: undefined,
+                      changes: plan?.changes.map(({ path, diff, reason }) => ({ path, diff, reason })),
+                      results,
+                    },
+                    null,
+                    2,
+                  ),
+                )
+              }
+            >
+              Save findings and diffs
+            </button>
+          </section>
+          <section>
+            <h3>{plan ? 'Regression check' : 'Bug report'}</h3>
+            <p className="wrap">{report}</p>
+            {plan && (
+              <>
+                <p>
+                  Import every changed module directly or through a caller. Test the expected behavior with a
+                  synchronous assertion. Both runs use only selected JS or TS files in an isolated runtime.
+                </p>
+                <label>
+                  Local check
+                  <textarea
+                    className="lab-code"
+                    spellCheck={false}
+                    disabled={!!busy}
+                    rows={6}
+                    maxLength={probeLimit}
+                    placeholder={"import { total } from 'r0/cart';\nassert(total(4) === 16);"}
+                    value={probe}
+                    onChange={(e) => {
+                      setProbe(e.target.value);
+                      outcomes(undefined);
+                    }}
+                  />
+                </label>
+                <p>No network, shell or disk access. Leave blank to check syntax only.</p>
+                <button
+                  className="small"
+                  disabled={!!busy}
+                  onClick={() => {
+                    outcomes(undefined);
+                    run('Verifying', () => lab.verify(plan.id, probe), outcomes);
+                  }}
+                >
+                  <Play size={13} />
+                  Run isolated check
+                </button>
+                {results && <Outcomes results={results} />}
+                <p>
+                  {verified
+                    ? 'The check reproduced the bug and passed on the proposal. Review every diff before saving. Run your full project tests separately.'
+                    : 'To enable saving, an assertion must fail on the original and pass on the proposal.'}
+                </p>
+                <button
+                  className="primary"
+                  disabled={!!busy || !verified}
+                  onClick={() =>
+                    run(
+                      'Saving',
+                      () => bridge.apply(plan.id),
+                      (saved) => {
+                        record(workspace, saved ? 'applied' : 'declined', '');
+                        if (saved) {
+                          revise();
+                          back();
+                          refresh();
+                        }
+                      },
+                    )
+                  }
+                >
+                  Apply verified changes…
+                </button>
+              </>
+            )}
+            <h3>Selected files</h3>
+            {files.map((f) => (
+              <details key={scopeKey(f)}>
+                <summary className="wrap">
+                  {scopeKey(f)} · L{f.start}
+                </summary>
+                <pre>{numbered(f.text, f.start)}</pre>
+              </details>
+            ))}
+          </section>
+        </div>
+      ) : (
+        <div className="auri-layout">
+          <section>
+            <h3>Diagnose a bug</h3>
+            <fieldset disabled={!!busy}>
+              <label>
+                Bug report
+                <textarea
+                  rows={3}
+                  placeholder="What happened? What did you expect instead?"
+                  value={report}
+                  maxLength={8000}
+                  onChange={(e) => describe(e.target.value)}
+                />
+              </label>
+              <div className="spread">
+                <h3>Local repositories</h3>
+                <button className="small" disabled={repos.length >= 4} onClick={() => manage()}>
+                  <FolderPlus size={15} /> Link repository
+                </button>
+              </div>
+              {repos.map((r) => (
+                <div className="lab-repo" key={r.alias}>
+                  <code>{r.alias}</code>
+                  <strong className="clip" title={r.name}>
+                    {r.name}
+                  </strong>
+                  <span className="clip">{r.packageName}</span>
+                  <small>
+                    {number(r.files)} {r.files === 1 ? 'file' : 'files'}
+                  </small>
+                  {r.alias !== 'r0' && (
+                    <button
+                      title={'Unlink ' + r.name + ' and discard its undo history'}
+                      aria-label={'Unlink ' + r.alias}
+                      onClick={() => manage(r.alias)}
+                    >
+                      <X size={15} />
+                    </button>
+                  )}
+                </div>
+              ))}
+              <label>
+                Trace a symbol or phrase
+                <input
+                  maxLength={256}
+                  value={query}
+                  placeholder="Use the bug report"
+                  onChange={(e) => search(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && term) run('Tracing', () => lab.search(id, term), found);
+                  }}
+                />
+              </label>
+              <div className="spread">
+                <button
+                  className="small"
+                  disabled={!term}
+                  onClick={() => run('Tracing', () => lab.search(id, term), found)}
+                >
+                  Trace locally <ArrowRight size={14} />
+                </button>
+                <button className="auri-link" onClick={() => inspect('r0', path, line)}>
+                  Inspect pinned file
+                </button>
+              </div>
+              {trace && (
+                <div>
+                  {trace.partial && <p>Showing a limited sample. Narrow the search to focus the trace.</p>}
+                  {trace.links.length > 0 && <h3>Package imports</h3>}
+                  {trace.links.map((link, i) => (
+                    <div key={i} className="lab-chain">
+                      <button className="auri-link" onClick={() => inspect(link.from, link.path, link.line)}>
+                        {link.from}/{link.path} L{link.line}
+                      </button>
+                      <ArrowRight size={14} />
+                      {link.target ? (
+                        <button className="auri-link" onClick={() => inspect(link.to, link.target!, 1)}>
+                          {link.to}/{link.target}
+                        </button>
+                      ) : (
+                        <span>{link.to}</span>
+                      )}
+                      <small className="wrap">{link.specifier}</small>
+                    </div>
+                  ))}
+                  {trace.results.map(({ repo, data }) => (
+                    <details key={repo.alias} open>
+                      <summary>
+                        {repo.alias} · {repo.name}{' '}
+                        <em>
+                          {data.matches.length + data.related.length}{' '}
+                          {data.matches.length + data.related.length === 1 ? 'lead' : 'leads'}
+                        </em>
+                      </summary>
+                      {[...data.matches, ...data.related].map((hit, i) => (
+                        <button
+                          key={i}
+                          className="auri-metric"
+                          aria-label={'Inspect ' + repo.alias + '/' + hit.path + ' line ' + hit.line}
+                          onClick={() => inspect(repo.alias, hit.path, hit.line)}
+                        >
+                          <span>
+                            {hit.path} · L{hit.line}
+                          </span>
+                          <small>{hit.reason}</small>
+                        </button>
+                      ))}
+                    </details>
+                  ))}
+                </div>
+              )}
+              {preview && (
+                <div ref={previewPane} className="lab-preview">
+                  <h3 className="wrap">{scopeKey(preview)}</h3>
+                  <div className="auri-lines">
+                    <label>
+                      Start
+                      <input
+                        type="number"
+                        min={1}
+                        value={first}
+                        onChange={(e) => startAt(Number(e.target.value))}
+                      />
+                    </label>
+                    <label>
+                      Lines
+                      <input
+                        type="number"
+                        min={1}
+                        max={120}
+                        value={length}
+                        onChange={(e) => count(Number(e.target.value))}
+                      />
+                    </label>
+                    <button
+                      className="small"
+                      disabled={length < 1 || length > 120 || first < 1}
+                      onClick={() => inspect(preview.repo, preview.path, first, first)}
+                    >
+                      Reload
+                    </button>
+                  </div>
+                  {(first !== preview.start || loadedLength !== length) && (
+                    <p role="status">Reload to preview this range.</p>
+                  )}
+                  <pre>{numbered(preview.text, preview.start)}</pre>
+                  {preview.text.length > scopeLength && (
+                    <p className="warning">Reduce the excerpt to 8,000 characters and reload.</p>
+                  )}
+                  <div className="spread">
+                    <div className="auri-options">
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={preview.editable}
+                          onChange={(e) => show({ ...preview, editable: e.target.checked })}
+                        />
+                        Allow edits
+                      </label>
+                    </div>
+                    <button
+                      className="small"
+                      disabled={
+                        first !== preview.start ||
+                        loadedLength !== length ||
+                        !preview.text.trim() ||
+                        preview.text.length > scopeLength ||
+                        (!already && files.length >= scopeLimit)
+                      }
+                      onClick={() => add(preview)}
+                    >
+                      {already ? 'Replace excerpt' : 'Add excerpt'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </fieldset>
+          </section>
+          <section>
+            <h3>
+              Evidence · {files.length} of {scopeLimit}
+            </h3>
+            <p>
+              Inspect a file, then add the lines Auri can read. Files are read-only unless you allow edits.
+              Review up to five changes together. Saving requires a local JS or TS regression check.
+            </p>
+            <fieldset disabled={!!busy}>
+              {drafts.map((file, i) => {
+                const key = scopeKey(file);
+                const update = (changes: Partial<Draft>) =>
+                  select(drafts.map((f, index) => (i === index ? { ...file, ...changes } : f)));
+                return (
+                  <div key={key}>
+                    <div className="spread">
+                      <strong className="wrap">{key}</strong>
+                      <button
+                        aria-label={'Remove ' + key}
+                        onClick={() => select(drafts.filter((f) => f !== file))}
+                      >
+                        <X size={15} />
+                      </button>
+                    </div>
+                    <details open={file.revision !== undefined}>
+                      <summary>
+                        L{file.start}–{file.start + file.text.split('\n').length - 1} ·{' '}
+                        {file.editable ? 'Editable' : 'Read-only'}
+                      </summary>
+                      <pre>{numbered(file.text, file.start)}</pre>
+                      <div className="auri-options">
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={file.editable}
+                            onChange={(e) => update({ editable: e.target.checked })}
+                          />
+                          Allow edits in {key}
+                        </label>
+                      </div>
+                      {file.editable && (
+                        <label>
+                          Local revision for {key}
+                          <textarea
+                            spellCheck={false}
+                            className="lab-code"
+                            maxLength={24000}
+                            value={file.revision ?? file.text}
+                            onChange={(e) => update({ revision: e.target.value })}
+                          />
+                        </label>
+                      )}
+                    </details>
+                  </div>
+                );
+              })}
+              {settings}
+              <details>
+                <summary>Preview model request</summary>
+                <pre>
+                  {JSON.stringify(
+                    {
+                      model: connection.model,
+                      stream: false,
+                      messages: [
+                        { role: 'system', content: instructions },
+                        { role: 'user', content: JSON.stringify(diagnosisBody(report, files)) },
+                      ],
+                    },
+                    null,
+                    2,
+                  )}
+                </pre>
+              </details>
+              <p className="wrap">
+                Send the report and selected excerpts to{' '}
+                <b>{connection.endpoint || 'the configured endpoint'}</b>. Remove secrets before sending.
+                Changing the endpoint clears selections.
+              </p>
+              <button
+                className="primary"
+                disabled={!ready || !connection.model.trim() || !connection.endpoint.trim()}
+                onClick={() => submit(false)}
+              >
+                Ask for diagnosis
+              </button>
+              <h3>Work offline</h3>
+              <p>Open an editable excerpt above and revise it locally. Your revisions stay on this device.</p>
+              <button
+                className="small"
+                disabled={!ready || !revisions.length || revisions.length > 5}
+                onClick={() => submit(true)}
+              >
+                Review local changes{revisions.length ? ' (' + revisions.length + ')' : ''}
+              </button>
+            </fieldset>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}

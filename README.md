@@ -26,6 +26,12 @@ Open **Auri** in the workspace header or press **⌘ J** on macOS or **Ctrl J** 
 
 Try it without an account. In the demo, open `src/format.ts` and choose **Ask Auri**. Inspect linked tests, incoming dependencies and repeated code. Desktop users can connect a local or hosted model to diagnose a failure, review a change or propose an edit. [Connect a model and review how edits work](docs/auri.md).
 
+### Diagnose a bug across repositories
+
+In a local desktop workspace, choose **Auri → Diagnose a bug**. Describe the failure and [link the other checkouts](docs/linked.md) involved. Trace a symbol locally, inspect package imports, then select the exact excerpts to share. Auri can propose coordinated changes through a model, or you can draft them offline.
+
+Review the diffs and [run an isolated check](docs/verification.md) against the original and proposed JavaScript or TypeScript. Auri enables saving when the check reproduces the failure and passes with the fix. Confirm the batch in the native dialog. **Undo last edit** restores the batch while the saved files still match.
+
 ### Trace a feature across files
 
 Open **Auri → Investigate a feature** in the demo and search for `useCounter`. Inspect the matching definition and its callers. **Save brief** downloads the paths, line numbers, import links and checks to perform. On desktop you can select exact read-only excerpts from multiple files for a model request.
@@ -75,6 +81,7 @@ Read [CLI commands and cache controls](docs/cli.md) for more options. Pass `--no
 | `npm run check` | Type-check the renderer, main process and preload, run Vitest, rebuild all targets and exercise real CLI and worker processes |
 | `npm start` | Run the built application without Vite |
 | `npm run test:desktop` | Build and run Playwright against Electron with an isolated user profile and the checkout as a Git fixture |
+| `npm run test:diagnosis` | Verify linked search, local drafts, regression checks, confirmation and undo in two temporary repositories |
 | `npm run test:exploration` | Verify the new views and Auri's reviewed edit workflow with a temporary Git checkout and a loopback model fixture |
 | `npm run test:browser` | Build and test in Chromium. Set `CHROMIUM_PATH` if the executable is outside `/usr/bin/chromium` |
 | `npm run package` | Build an unsigned application directory for the current platform under `release/` |

@@ -22,6 +22,9 @@ try {
     'node_modules/@lezer/lr',
     'node_modules/@lezer/python',
     'node_modules/typescript',
+    'node_modules/quickjs-emscripten-core',
+    'node_modules/@jitl/quickjs-ffi-types',
+    'node_modules/@jitl/quickjs-wasmfile-release-sync',
     'node_modules/diff',
   ]) {
     await cp(item, join(dir, item), {

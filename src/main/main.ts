@@ -1,3 +1,4 @@
+import { Repositories } from './assistant/repositories.js';
 import { AssistantController } from './assistant/controller.js';
 import {
   app,
@@ -26,6 +27,7 @@ let win: BrowserWindow | undefined;
 let active: Session | undefined;
 type OpenRequest = { owner: BrowserWindow; pending?: Session; cancelled: boolean };
 let operation: OpenRequest | undefined;
+const repositories = new Repositories(() => active, [app.getPath('userData')]);
 const assistant = new AssistantController(
   () => (operation ? undefined : active),
   async (file, undo) => {
@@ -36,13 +38,17 @@ const assistant = new AssistantController(
       buttons: ['Cancel', verb + ' edit'],
       defaultId: 0,
       cancelId: 0,
-      message: verb + ' the reviewed edit to ' + file + '?',
-      detail: undo
-        ? 'Restore the contents immediately before Auri’s last edit.'
-        : 'Review every changed line before saving. This updates your working copy. No tests or commands will run.',
+      message: verb + ' the reviewed changes?',
+      detail:
+        file +
+        '\n\n' +
+        (undo
+          ? 'Restore the contents immediately before Auri’s last edit.'
+          : 'Review every changed line before saving. This updates your working copy. No tests or commands will run.'),
     });
     return response === 1;
   },
+  repositories,
 );
 let recent: Project[] = [];
 const data = app.getPath('userData');
@@ -122,6 +128,16 @@ async function open(id: unknown) {
     active?.close();
     active = candidate;
     request.pending = undefined;
+    if (id !== 'refresh') repositories.reset();
+    try {
+      await repositories.bind(workspace);
+      if (id === 'refresh') await repositories.refreshAll();
+    } catch (error) {
+      (workspace.summary.warnings ??= []).push(
+        error instanceof Error ? error.message : 'Linked repositories unavailable.',
+      );
+    }
+    if (win !== owner || owner.isDestroyed()) return null;
     if (info.id !== 'demo') {
       recent = [info, ...recent.filter((row) => row.id !== info.id)].slice(0, 10);
       try {
@@ -167,6 +183,7 @@ function show() {
   window.on('closed', () => {
     cancel();
     assistant.reset();
+    repositories.reset();
     active?.close();
     active = undefined;
     win = undefined;
@@ -216,6 +233,60 @@ else
       check(e);
       if (!active) throw new Error('Open a workspace first.');
       return active.query(q);
+    });
+    function requireWorkspace(id: string) {
+      if (!active || operation || active.project.id !== id) throw new Error('Reopen your workspace.');
+      return active;
+    }
+    ipcMain.handle('lab:list', (e, id) => {
+      check(e);
+      requireWorkspace(id);
+      return repositories.list();
+    });
+    ipcMain.handle('lab:link', async (e, id) => {
+      check(e);
+      const current = requireWorkspace(id);
+      if (!win || assistant.busy || id === 'demo') throw new Error('Cannot link a repository now.');
+      const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+        title: 'Link a local repository',
+        properties: ['openDirectory'],
+      });
+      if (current !== requireWorkspace(id) || assistant.busy)
+        throw new Error('Retry after the current operation.');
+      if (!canceled && filePaths[0]) await repositories.link(filePaths[0]);
+      return repositories.list();
+    });
+    ipcMain.handle('lab:unlink', (e, id, alias) => {
+      check(e);
+      requireWorkspace(id);
+      if (assistant.busy) throw new Error('Wait for the current operation.');
+      const remaining = repositories.unlink(alias);
+      assistant.forget(alias);
+      return remaining;
+    });
+    ipcMain.handle('lab:source', (e, id, repo, path, start, count) => {
+      check(e);
+      requireWorkspace(id);
+      return repositories.source(repo, path, start, count);
+    });
+    ipcMain.handle('lab:search', (e, id, term) => {
+      check(e);
+      requireWorkspace(id);
+      return repositories.search(term);
+    });
+    ipcMain.handle('lab:diagnose', (e, req) => {
+      check(e);
+      return assistant.diagnose(req);
+    });
+    ipcMain.handle('lab:verify', (e, id, probe) => {
+      check(e);
+      return assistant.verify(id, probe);
+    });
+    ipcMain.on('lab:cancel', (e) => {
+      if (trusted(e)) {
+        if (!operation) repositories.cancel();
+        assistant.cancel();
+      }
     });
     ipcMain.handle('assistant:ask', (e, req) => {
       check(e);

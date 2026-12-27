@@ -1,0 +1,98 @@
+.diagnose-trigger {
+  margin: 6px 0 12px;
+}
+.lab .auri-layout {
+  padding-top: 12px;
+  grid-template-columns: minmax(0, 1.25fr) minmax(300px, 1fr);
+}
+.lab-bar,
+.lab-repo,
+.lab-chain,
+.lab-outcome {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.lab-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--canvas);
+  padding: 5px clamp(18px, 3vw, 48px);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.lab-bar .auri-link {
+  margin-right: auto;
+}
+.lab-repo {
+  border-bottom: 1px solid var(--line);
+  flex-wrap: nowrap;
+}
+.lab-repo code {
+  font: 12px var(--mono);
+  color: var(--accent);
+}
+.lab .lab-repo small {
+  white-space: nowrap;
+  margin-left: auto;
+}
+.lab-repo span {
+  color: var(--dim);
+  font-size: 13px;
+}
+.lab .spread h3 {
+  margin: 6px 0;
+}
+.lab .lab-code,
+.lab pre {
+  font: 12px/1.6 var(--mono);
+  tab-size: 2;
+}
+.lab .lab-code {
+  min-height: 138px;
+}
+.lab-preview {
+  scroll-margin-top: 72px;
+}
+.lab-preview pre {
+  white-space: pre;
+}
+.lab .auri-metric small {
+  margin: 0;
+  max-width: 55%;
+  text-align: right;
+}
+.lab-outcome {
+  border-block-end: 1px solid var(--line);
+  padding: 12px 0;
+}
+.lab .lab-outcome p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.lab-outcome span {
+  font: 12px var(--mono);
+  padding: 2px 6px;
+  background: var(--panel);
+}
+.lab-outcome .passed {
+  background: var(--added);
+}
+.lab-outcome .failed,
+.lab-outcome .error {
+  background: var(--deleted);
+}
+@container (max-width:730px) {
+  .lab .auri-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lab-bar {
+    padding-inline: 18px;
+  }
+}
+
+.lab .small + .small {
+  margin-inline-start: 8px;
+}

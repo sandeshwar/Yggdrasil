@@ -1,0 +1,229 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WorkspaceIndex } from '../main/core/index.js';
+import { validate } from '../main/validation.js';
+import { investigate } from '../shared/investigate.js';
+import type { Project } from '../shared/platform.js';
+import { Session } from '../main/session.js';
+import { Repositories } from '../main/assistant/repositories.js';
+
+// Skip the worker transport so source-tree tests use real SQLite, extraction,
+// query validation and stamp-checked source without requiring a desktop build.
+vi.mock('../main/session.js', () => ({
+  Session: class {
+    db: WorkspaceIndex;
+    constructor(
+      readonly project: Project,
+      readonly root: string,
+      dbPath: string,
+    ) {
+      if (dbPath !== ':memory:') throw new Error('Disk index');
+      this.db = new WorkspaceIndex(root, dbPath);
+    }
+    async load() {
+      return { ...this.project, summary: this.db.refresh(), entry: null };
+    }
+    async query(q: unknown) {
+      validate(q);
+      switch (q.type) {
+        case 'investigate':
+          return investigate(this.db, q.query);
+        case 'search':
+          return this.db.search(q.mode, q.query, 80);
+        case 'source':
+          return this.db.source(q.path, q.start, q.count);
+        case 'detail':
+          return this.db.detail(q.path);
+        default:
+          throw new Error('Unsupported test query');
+      }
+    }
+    close = vi.fn(() => this.db.close());
+  },
+}));
+
+let home: string;
+let active: Session;
+let repos: Repositories;
+let library: string;
+
+function folder(dir: string, files: Record<string, string> = {}) {
+  const root = join(home, dir);
+  mkdirSync(root, { recursive: true });
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, name)), { recursive: true });
+    writeFileSync(join(root, name), text);
+  }
+  return root;
+}
+
+function open(root: string, id = 'local') {
+  return new Session({ id, name: basename(root), location: root }, root, ':memory:', () => {});
+}
+
+beforeEach(async () => {
+  home = realpathSync(mkdtempSync(join(tmpdir(), 'linked-case-')));
+  active = open(
+    folder('ui/shop', {
+      'package.json': '{"name":"shopping-cart"}',
+      'src/index.ts': [
+        "import { settle } from '@org/ledger';",
+        "import type { Item } from '@org/ledger/types';",
+        "import { legacy } from '@org/ledger-old';",
+        '// @org/ledger',
+        'export const checkout = (item:Item) => settle(item);',
+      ].join('\n'),
+    }),
+  );
+  library = folder('api/shop', {
+    'package.json': JSON.stringify({ name: '@org/ledger', exports: { '.': { import: './src/bill.ts' } } }),
+    'src/bill.ts': '// internal\r\nexport function settle(item) {\r\n  return chargeBalance(item);\r\n}',
+    '.gitignore': 'ignored.ts\n',
+    'ignored.ts': 'export const chargeBalance=0;',
+  });
+  repos = new Repositories(() => active, [folder('profile')]);
+  await repos.bind(await active.load());
+});
+afterEach(() => {
+  repos.reset();
+  active.close();
+  rmSync(home, { recursive: true, force: true });
+});
+
+describe('linked repository investigations', () => {
+  it('returns qualified imports and exact previews even with identical folder names', async () => {
+    const list = await repos.link(library);
+    expect(list).toMatchObject([
+      { alias: 'r0', name: 'shop', packageName: 'shopping-cart', entry: 'src/index.ts' },
+      { alias: 'r1', name: 'shop', packageName: '@org/ledger', entry: 'src/bill.ts' },
+    ]);
+    const result = await repos.search('chargeBalance');
+    expect(result.results[0].data.matches).toEqual([]);
+    expect(result.results[1].data.matches[0]).toMatchObject({ path: 'src/bill.ts', line: 3 });
+    expect(result.links).toEqual([
+      {
+        from: 'r0',
+        path: 'src/index.ts',
+        line: 1,
+        specifier: '@org/ledger',
+        to: 'r1',
+        target: 'src/bill.ts',
+      },
+      { from: 'r0', path: 'src/index.ts', line: 2, specifier: '@org/ledger/types', to: 'r1' },
+    ]);
+    expect(JSON.stringify(result)).not.toContain(home);
+    expect(JSON.stringify(result)).not.toContain('return chargeBalance(item)');
+    expect(await repos.source('r1', 'src/bill.ts', 2, 2)).toEqual([
+      'export function settle(item) {',
+      '  return chargeBalance(item);',
+    ]);
+    expect((await repos.detail('r1', 'src/bill.ts')).symbols[0].name).toBe('settle');
+    await expect(repos.source('r1', 'ignored.ts', 1, 1)).rejects.toThrow(/index/);
+    await expect(repos.source('r1', '../shop/src/index.ts', 1, 1)).rejects.toThrow(/Invalid/);
+    await expect(repos.source('r1', 'src/bill.ts', 1, 501)).rejects.toThrow(/Invalid/);
+  });
+
+  it('requires unambiguous indexed package metadata and ignores manifest path escapes', async () => {
+    await repos.link(library);
+    await repos.link(
+      folder('duplicate', { 'package.json': '{"name":"@org/ledger","main":"../api/shop/src/bill.ts"}' }),
+    );
+    expect(repos.list()[2].entry).toBeUndefined();
+    expect((await repos.search('checkout')).links).toEqual([]);
+    repos.unlink('r2');
+    await repos.link(folder('shop', { 'package.json': 'not json' }));
+    expect(repos.list()[2].packageName).toBeUndefined();
+    expect((await repos.search('checkout')).links).toHaveLength(2);
+  });
+
+  it('finds short package names, limits consumer lookup and omits unrelated imports', async () => {
+    await repos.link(library);
+    await repos.link(
+      folder('network', {
+        'package.json': '{"name":"ws"}',
+        'index.js': 'export function negotiateConnection() {}',
+      }),
+    );
+    const files = Object.fromEntries(
+      Array.from({ length: 12 }, (_, i) => [
+        'client' + i + '.js',
+        'import WebSocket from "ws";\nimport {settle} from "@org/ledger";',
+      ]),
+    );
+    await repos.link(folder('clients', files));
+    const result = await repos.search('negotiateConnection');
+    expect(result.partial).toBe(true);
+    expect(result.links).toHaveLength(10);
+    for (const link of result.links)
+      expect(link).toMatchObject({ from: 'r3', to: 'r2', specifier: 'ws', line: 1, target: 'index.js' });
+  });
+
+  it('rejects nested, overlapping, protected, duplicate and excess roots', async () => {
+    await repos.link(library);
+    const duplicate = join(home, 'duplicate');
+    symlinkSync(library, duplicate, 'junction');
+    for (const root of [
+      library,
+      duplicate,
+      join(home, 'api'),
+      join(library, 'src'),
+      active.root,
+      join(home, 'ui'),
+      join(home, 'profile'),
+    ])
+      await expect(repos.link(root)).rejects.toThrow(/overlap/);
+    await repos.link(folder('a'));
+    await repos.link(folder('b'));
+    await expect(repos.link(folder('c'))).rejects.toThrow(/three/);
+    expect(() => repos.unlink('r0')).toThrow(/active/);
+    expect(() => repos.resolve('__proto__')).toThrow(/no longer linked/);
+    const old = repos.resolve('r1');
+    repos.unlink('r1');
+    expect(old.close).toHaveBeenCalledOnce();
+    expect((await repos.link(library))[3].alias).toBe('r4');
+    await expect(repos.source('r1', 'src/bill.ts', 1, 1)).rejects.toThrow(/no longer linked/);
+  });
+
+  it('discards stale results and never publishes a cancelled index', async () => {
+    const pending = repos.link(library);
+    await expect(repos.link(library)).rejects.toThrow(/already/);
+    repos.cancel();
+    await expect(pending).rejects.toThrow(/cancelled/);
+    expect(repos.list()).toHaveLength(1);
+    await repos.link(library);
+    const linked = repos.resolve('r1');
+    const search = repos.search('settle');
+    const preview = repos.source('r0', 'src/index.ts', 1, 1);
+    repos.reset();
+    await expect(search).rejects.toThrow(/cancelled/);
+    await expect(preview).rejects.toThrow(/cancelled/);
+    expect(linked.close).toHaveBeenCalledOnce();
+    expect(active.close).not.toHaveBeenCalled();
+  });
+
+  it('keeps aliases on refresh, reports failures, and drops all links on a workspace switch', async () => {
+    const removed = folder('remove');
+    await repos.link(removed);
+    await repos.link(library);
+    const old = repos.resolve('r2');
+    writeFileSync(join(library, 'src/bill.ts'), 'export const fixed = true;');
+    await expect(repos.source('r2', 'src/bill.ts', 1, 1)).rejects.toThrow(/changed/);
+    active.close();
+    active = open(active.root);
+    await repos.bind(await active.load());
+    rmSync(removed, { recursive: true });
+    await expect(repos.refreshAll()).rejects.toThrow(/r1/);
+    expect(old.close).toHaveBeenCalledOnce();
+    expect(await repos.source('r2', 'src/bill.ts', 1, 1)).toEqual(['export const fixed = true;']);
+    const replacement = repos.resolve('r2');
+    active.close();
+    active = open(folder('other'), 'other');
+    expect(() => repos.resolve('r2')).toThrow(/changed/);
+    await repos.bind(await active.load());
+    expect(replacement.close).toHaveBeenCalledOnce();
+    expect(repos.list()).toHaveLength(1);
+    expect((await repos.link(library))[1].alias).toBe('r3');
+  });
+});

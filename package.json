@@ -31,8 +31,9 @@
     "benchmark:polyglot": "npm run build:main && node scripts/benchmark-polyglot.mjs",
     "test:exploration": "npm run build && node scripts/exploration-smoke.mjs",
     "test:browser": "npm run build:renderer && node scripts/browser-smoke.mjs",
-    "test:integration": "node --test scripts/cli.test.mjs scripts/session.test.mjs",
-    "test:scale": "npm run build && node scripts/desktop-scale.mjs"
+    "test:integration": "node --test scripts/cli.test.mjs scripts/session.test.mjs scripts/verification.test.mjs",
+    "test:scale": "npm run build && node scripts/desktop-scale.mjs",
+    "test:diagnosis": "npm run build && node scripts/diagnosis-smoke.mjs"
   },
   "dependencies": {
     "@codemirror/language": "^6.13.1",
@@ -42,6 +43,7 @@
     "@codemirror/view": "^6.44.5",
     "@fontsource-variable/hanken-grotesk": "^6.0.1",
     "@fontsource/ibm-plex-mono": "^6.0.1",
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@lezer/common": "^1.5.7",
     "@lezer/highlight": "^1.2.5",
     "@lezer/python": "^1.1.22",
@@ -49,6 +51,7 @@
     "ignore": "^7.0.18",
     "lucide-react": "^0.468.0",
     "path-browserify": "^1.0.1",
+    "quickjs-emscripten-core": "0.32.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "typescript": "^5.8.3"

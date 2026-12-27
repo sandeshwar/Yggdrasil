@@ -60,3 +60,11 @@ The index schema changed from version 2 to version 3 to retain Python member nam
 ## Rollout limits
 
 Before an organizational rollout, qualify signed builds on the supported operating systems, audit handling of local source and index data, and compare results against ground truth on representative internal repositories. Include build-generated sources, mixed languages, dynamic imports, very high fan-out and renames. The current Git view follows the selected path only. Map limits and search budgets are documented in [the index notes](index.md).
+
+## Auri diagnosis on Vue 3.5.13
+
+Run `node scripts/diagnosis-vue.mjs ../vue-core` after building, using the clean Vue checkout above. This optional check indexes two sibling package directories as separate workspaces and runs a single selected TypeScript module in the isolated verifier.
+
+Searching for `hasChanged` found the import in `packages/reactivity/src/ref.ts` at line 7 and the definition in `packages/shared/src/general.ts` at line 143. The search reported 11 package links and marked the results partial. The manifest entry `packages/shared/index.js` is a CommonJS wrapper for built files. Follow the definition lead for the implementation. A package link alone cannot identify the code running in a deployed app.
+
+For a reproducible regression check, the script substitutes a pipe for the comma delimiter in Vue’s `makeMap` function in memory. The first membership assertion failed on that seeded fault. All three assertions passed against the original Vue module. The checkout stayed clean. This exercise tests the verifier with real source and a controlled change. It does not identify a Vue defect or evaluate a model.

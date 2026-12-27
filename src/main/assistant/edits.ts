@@ -16,10 +16,16 @@ export interface Change {
   mode: number;
   inode: number;
   device: number;
+  absolute: string;
+  stamp: string;
+  uid: number;
+  gid: number;
 }
 
 function snapshot(root: string, file: string) {
   if (
+    !path.isAbsolute(root) ||
+    /[\x00-\x1f\x7f:\u202a-\u202e\u2066-\u2069]/.test(file) ||
     file.split('/').some((name) => EXCLUDED_DIRS.has(name.toLowerCase())) ||
     EXCLUDED_FILE.test(path.basename(file))
   )
@@ -37,9 +43,21 @@ function snapshot(root: string, file: string) {
     throw new Error('Only ordinary, unlinked files owned by you can be edited.');
   fs.accessSync(absolute, fs.constants.W_OK);
   const text = readText(root, file, signature(stat));
-  if (signature(fs.lstatSync(absolute)) !== signature(stat)) throw new Error('File changed while reading.');
+  const last = fs.lstatSync(absolute);
+  if (signature(last) !== signature(stat) || stat.dev !== last.dev || last.nlink !== 1)
+    throw new Error('File changed while reading.');
   const bom = stat.size === Buffer.byteLength(text) + 3;
-  return { absolute, text, bom, mode: stat.mode & 0o777, inode: stat.ino, device: stat.dev, gid: stat.gid };
+  return {
+    text,
+    bom,
+    absolute,
+    stamp: signature(stat),
+    mode: stat.mode & 0o777,
+    inode: stat.ino,
+    device: stat.dev,
+    uid: stat.uid,
+    gid: stat.gid,
+  };
 }
 export function prepareEdit(
   root: string,
@@ -49,7 +67,7 @@ export function prepareEdit(
   proposal: Proposal,
   expected: string,
 ) {
-  const { text, bom, mode, inode, device } = snapshot(root, file);
+  const { text, bom, ...identity } = snapshot(root, file);
   if (text !== expected) throw new Error('The file changed. Refresh before requesting a new fix.');
   if (
     !excerpt ||
@@ -72,6 +90,7 @@ export function prepareEdit(
   const prefix = bom ? '\uFEFF' : '';
   if (
     !changed.trim() ||
+    changed.includes('\0') ||
     Buffer.byteLength(prefix + changed) > MAX_BYTES ||
     Buffer.from(changed).toString() !== changed
   )
@@ -86,59 +105,209 @@ export function prepareEdit(
     before: prefix + text,
     after: prefix + changed,
     id,
-    mode,
-    inode,
-    device,
+    ...identity,
   };
   const suggestion: Suggestion = { id, path: file, reason: proposal.reason, diff };
   return { change, suggestion };
 }
-// Only a previously reviewed, main-process-owned snapshot can be committed.
-// Use an exclusive sibling file so a failed write never truncates the original.
-export function commitEdit(change: Change): Change {
-  const { root, file, before, after, mode } = change;
-  function verify() {
-    const current = snapshot(root, file);
-    if (
-      (current.bom ? '\uFEFF' : '') + current.text !== before ||
-      current.mode !== mode ||
-      current.inode !== change.inode ||
-      current.device !== change.device
-    )
-      throw new Error('The file changed on disk. No edit was applied.');
-    return current;
+
+function verify(change: Change) {
+  const current = snapshot(change.root, change.file);
+  if (
+    (current.bom ? '\uFEFF' : '') + current.text !== change.before ||
+    current.absolute !== change.absolute ||
+    current.stamp !== change.stamp ||
+    current.mode !== change.mode ||
+    current.inode !== change.inode ||
+    current.device !== change.device ||
+    current.uid !== change.uid ||
+    current.gid !== change.gid
+  )
+    throw new Error('The file changed on disk. Refresh before applying edits.');
+}
+
+// Only main-process-owned proposals can reach this module. Paths may be
+// relative to different roots, including nested checkouts of the same files.
+export function verifyChanges(changes: Change[]) {
+  if (changes.length < 1 || changes.length > 5) throw new Error('Choose between one and five files.');
+  const files = new Set<string>();
+  for (const change of changes) {
+    verify(change);
+    const identity = change.device + ':' + change.inode;
+    if (files.has(identity)) throw new Error('The same file appears more than once.');
+    files.add(identity);
   }
-  const { absolute, gid } = verify();
-  const temp = path.join(path.dirname(absolute), '.auri-' + randomUUID() + '.tmp');
-  const fd = fs.openSync(temp, 'wx', 0o600);
-  let moved = false;
-  let staged: fs.Stats;
+}
+
+type Copy = { name: string; stat: fs.Stats; consumed: boolean };
+type Target = { change: Change; proposed: Copy; recovery: Copy; reverse?: Change };
+
+function checkCopy(copy: Copy) {
+  const current = fs.lstatSync(copy.name);
+  if (
+    !current.isFile() ||
+    current.nlink !== 1 ||
+    current.dev !== copy.stat.dev ||
+    signature(current) !== signature(copy.stat) ||
+    current.mode !== copy.stat.mode ||
+    current.uid !== copy.stat.uid ||
+    current.gid !== copy.stat.gid ||
+    fs.realpathSync.native(copy.name) !== copy.name
+  )
+    throw new Error('A staged file changed.');
+}
+
+// Never follow a renamed parent or delete an unrelated replacement on cleanup.
+function discard(copy: Copy) {
+  if (copy.consumed) return;
+  try {
+    const current = fs.lstatSync(copy.name);
+    if (
+      current.dev === copy.stat.dev &&
+      current.ino === copy.stat.ino &&
+      fs.realpathSync.native(copy.name) === copy.name
+    )
+      fs.unlinkSync(copy.name);
+  } catch {
+    // Cleanup cannot invalidate an already committed edit and its undo record.
+  }
+}
+
+function stage(change: Change, recovery: boolean): Copy {
+  const name = path.join(path.dirname(change.absolute), '.auri-' + randomUUID() + '.tmp');
+  const fd = fs.openSync(name, 'wx', 0o600);
+  let copy: Copy | undefined;
   try {
     try {
-      if (process.platform === 'linux' && fs.readlinkSync('/proc/self/fd/' + fd) !== temp)
+      copy = { name, stat: fs.fstatSync(fd), consumed: false };
+      if (
+        fs.realpathSync.native(name) !== name ||
+        (process.platform === 'linux' && fs.readlinkSync('/proc/self/fd/' + fd) !== name)
+      )
         throw new Error('Directory moved.');
-      fs.writeFileSync(fd, after, 'utf8');
-      if (process.platform !== 'win32' && fs.fstatSync(fd).gid !== gid)
-        throw new Error('Cannot preserve the file group.');
+      if (copy.stat.dev !== change.device || copy.stat.gid !== change.gid || copy.stat.uid !== change.uid)
+        throw new Error('Cannot preserve file ownership.');
+      const contents = recovery ? change.before : change.after;
+      fs.writeFileSync(fd, contents, 'utf8');
+      const mode = recovery && process.platform !== 'win32' ? 0o600 : change.mode;
       fs.fchmodSync(fd, mode);
       fs.fsyncSync(fd);
-      staged = fs.fstatSync(fd);
+      copy.stat = fs.fstatSync(fd);
+      if ((copy.stat.mode & 0o7777) !== mode || copy.stat.size !== Buffer.byteLength(contents))
+        throw new Error('Could not stage the full file with the required permissions.');
     } finally {
       fs.closeSync(fd);
     }
-    verify();
-    const replacement = fs.lstatSync(temp);
-    if (
-      !replacement.isFile() ||
-      replacement.nlink !== 1 ||
-      replacement.dev !== staged.dev ||
-      signature(staged) !== signature(replacement)
-    )
-      throw new Error('Staged edit changed. No edit applied.');
-    fs.renameSync(temp, absolute);
-    moved = true;
-  } finally {
-    if (!moved) fs.unlinkSync(temp);
+    checkCopy(copy);
+    return copy;
+  } catch (e) {
+    if (copy) discard(copy);
+    throw e;
   }
-  return { ...change, before: after, after: before, inode: staged.ino, device: staged.dev };
+}
+
+function stageTarget(change: Change): Target {
+  const proposed = stage(change, false);
+  try {
+    return { change, proposed, recovery: stage(change, true) };
+  } catch (e) {
+    discard(proposed);
+    throw e;
+  }
+}
+
+function restore({ recovery, reverse }: Target) {
+  if (!reverse) throw new Error('Cannot verify replacement.');
+  verify(reverse);
+  checkCopy(recovery);
+  const fd = fs.openSync(recovery.name, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  let changedMode = false;
+  try {
+    const opened = fs.fstatSync(fd);
+    if (opened.dev !== recovery.stat.dev || signature(opened) !== signature(recovery.stat))
+      throw new Error('Recovery copy changed.');
+    if ((opened.mode & 0o777) !== reverse.mode) {
+      fs.fchmodSync(fd, reverse.mode);
+      changedMode = true;
+      fs.fsyncSync(fd);
+      recovery.stat = fs.fstatSync(fd);
+      if ((recovery.stat.mode & 0o7777) !== reverse.mode)
+        throw new Error('Cannot restore original permissions.');
+    }
+    verify(reverse);
+    checkCopy(recovery);
+    fs.renameSync(recovery.name, reverse.absolute);
+    recovery.consumed = true;
+  } finally {
+    try {
+      if (!recovery.consumed && changedMode) fs.fchmodSync(fd, 0o600);
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+}
+
+// Every file is staged beside its destination. Each rename is atomic within
+// one filesystem. A batch spanning directories or devices cannot be crash-atomic.
+export function commitBatch(changes: Change[]): Change[] {
+  verifyChanges(changes);
+  const targets: Target[] = [];
+  try {
+    for (const change of changes) targets.push(stageTarget(change));
+    // A late failure during staging must never modify even the first file.
+    verifyChanges(changes);
+    for (const { proposed, recovery } of targets) {
+      checkCopy(proposed);
+      checkCopy(recovery);
+    }
+    const undo: Change[] = [];
+    for (const target of targets) {
+      const { change, proposed } = target;
+      verify(change);
+      checkCopy(proposed);
+      fs.renameSync(proposed.name, change.absolute);
+      proposed.consumed = true;
+      // Rename can update ctime. Match the installed object to the staged
+      // inode and original permissions before issuing an undo snapshot.
+      target.reverse = {
+        ...change,
+        before: change.after,
+        after: change.before,
+        inode: proposed.stat.ino,
+        device: proposed.stat.dev,
+        stamp: signature(fs.lstatSync(change.absolute)),
+      };
+      undo.push(target.reverse);
+    }
+    verifyChanges(undo);
+    return undo;
+  } catch (error) {
+    const failed: string[] = [];
+    for (const target of targets.slice().reverse()) {
+      if (!target.proposed.consumed) continue;
+      try {
+        restore(target);
+      } catch {
+        const copy = target.recovery;
+        copy.consumed = true; // Keep for manual recovery.
+        failed.push(target.change.absolute + ' (recovery path ' + copy.name + ')');
+      }
+    }
+    if (failed.length)
+      throw new Error(
+        'Rollback incomplete. Review the affected files before continuing. ' + failed.join(', '),
+      );
+    if (targets.some((t) => t.proposed.consumed))
+      throw new Error('Batch failed. Prior replacements were restored. Refresh the workspace.');
+    throw error;
+  } finally {
+    for (const { proposed, recovery } of targets) {
+      discard(proposed);
+      discard(recovery);
+    }
+  }
+}
+
+export function commitEdit(change: Change): Change {
+  return commitBatch([change])[0];
 }

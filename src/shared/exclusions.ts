@@ -24,4 +24,4 @@ export const EXCLUDED_DIRS = new Set([
   '.yarn',
 ]);
 export const EXCLUDED_FILE =
-  /^(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|id_rsa|id_ed25519|.*\.(?:pem|key|p12|pfx|lock|map|min\.[cm]?js|png|jpe?g|gif|ico|woff2?|ttf|pdf|zip|bin|db|sqlite3?|wasm|class|jar))$/i;
+  /^(?:\.auri-[\da-f-]{36}\.tmp|\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|id_rsa|id_ed25519|.*\.(?:pem|key|p12|pfx|lock|map|min\.[cm]?js|png|jpe?g|gif|ico|woff2?|ttf|pdf|zip|bin|db|sqlite3?|wasm|class|jar))$/i;

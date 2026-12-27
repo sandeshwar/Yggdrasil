@@ -1,3 +1,4 @@
+import type { LabBridge } from './diagnosis.js';
 import type { Investigation, InvestigationQuery } from './investigate.js';
 import type { TimelineQuery, TimelineResult } from './timeline.js';
 import type { Inspection } from './inspection.js';
@@ -106,6 +107,7 @@ export interface Results {
 export type ThemePreference = 'light' | 'dark' | 'system';
 
 export interface Platform {
+  lab?: LabBridge;
   assistant?: AssistantBridge;
   setNativeTheme?(theme: ThemePreference): void;
   recent(): Promise<Project[]>;
