@@ -1,4 +1,7 @@
-import type { KnowledgeResult, KnowledgeQuery } from '../knowledge.js';
+import type { KnowledgeResult, KnowledgeQuery, Relation } from '../knowledge.js';
+
+const execution = (edge: Relation) =>
+  edge.kind === 'calls' || edge.kind === 'renders' || edge.kind === 'constructs';
 
 /** A snapshot can be refocused on any entry in its root file without re-binding sources. */
 export function focused(snapshot: KnowledgeResult, q: KnowledgeQuery): KnowledgeResult {
@@ -15,9 +18,8 @@ export function focused(snapshot: KnowledgeResult, q: KnowledgeQuery): Knowledge
       )
       .sort((a, b) => a.endLine - a.line - (b.endLine - b.line))[0];
     const topLevel =
-      result.edges.some(
-        (edge) => edge.from === result.root && edge.kind !== 'defines' && edge.kind !== 'imports',
-      ) || result.unresolved.some((site) => site.from === result.root);
+      result.edges.some((edge) => edge.from === result.root && execution(edge)) ||
+      result.unresolved.some((site) => site.from === result.root);
     if (q.symbol) {
       if (q.symbol !== result.root && !choices.some((node) => node.id === q.symbol))
         throw new Error('This symbol is unavailable. Refresh the workspace.');
@@ -32,7 +34,7 @@ export function focused(snapshot: KnowledgeResult, q: KnowledgeQuery): Knowledge
   // once so grouped imports cannot hide other branches in the flow diagram.
   const seenImports = new Set<string>();
   result.edges.forEach((edge, i) => {
-    if (edge.kind === 'defines' || (edge.kind === 'imports') !== (result.mode === 'imports')) return;
+    if (result.mode === 'imports' ? edge.kind !== 'imports' : !execution(edge)) return;
     if (edge.kind === 'imports') {
       const key = edge.from + '\0' + edge.to;
       if (seenImports.has(key)) return;

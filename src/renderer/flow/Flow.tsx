@@ -68,7 +68,14 @@ function Investigation({ detail, go, line, workspace, ask }: Props) {
   const [entry, setEntry] = useState<string>();
   const [graph, setGraph] = useState(false);
   const path = detail.path;
-  const request: KnowledgeQuery = { type: 'knowledge', path, line, depth, direction };
+  const request: KnowledgeQuery = {
+    type: 'knowledge',
+    path,
+    line,
+    depth,
+    direction,
+    semantic: detail.language === 'TypeScript' || detail.language === 'JavaScript',
+  };
   const { data, error } = useQuery(recorded || values || live ? null : request);
   const incoming = direction === 'in';
   const snapshot = useMemo(() => {
@@ -379,22 +386,43 @@ function Site({ relation, go }: { relation: Relation; go: Go }) {
       onClick={() => go(relation.path, 'Source', relation.line)}
       title={'Open ' + relation.label + ' in ' + relation.path + ' at line ' + relation.line}
     >
-      <span>{relation.typeOnly ? 'type import' : relation.kind}</span> L{relation.line}
+      <span>
+        {relation.kind === 'imports' && relation.typeOnly
+          ? 'type import'
+          : relation.kind === 'types'
+            ? 'uses type'
+            : relation.kind}
+      </span>{' '}
+      L{relation.line}
     </button>
   );
+}
+
+function symbolName(node: Entity) {
+  if (!node.container) return node.label;
+  return node.container + '.' + (node.category === 'constructor' ? 'constructor' : node.label);
 }
 
 function Relations({ snapshot, nodes, go }: ViewProps) {
   const [filter, setFilter] = useState('');
   const [kind, setKind] = useState('');
+  const [selection, select] = useState('');
+  const focused = nodes.get(selection);
+  function follow(id: string) {
+    select(id);
+    setKind('');
+    setFilter('');
+    setPage(80);
+  }
   const [page, setPage] = useState(80);
   const needle = filter.trim().toLowerCase();
   const shown = snapshot.edges.filter((relation) => {
+    if (focused && focused.id !== relation.from && focused.id !== relation.to) return false;
     if (kind && relation.kind !== kind) return false;
     if (!needle) return true;
     const from = nodes.get(relation.from)!;
     const to = nodes.get(relation.to)!;
-    return [from.label, to.label, relation.label, from.path, to.path].some((s) =>
+    return [symbolName(from), symbolName(to), relation.label, from.path, to.path].some((s) =>
       s.toLowerCase().includes(needle),
     );
   });
@@ -406,7 +434,7 @@ function Relations({ snapshot, nodes, go }: ViewProps) {
         title={node.path + ' · L' + node.line}
         onClick={() => go(node.path, 'Source', node.line)}
       >
-        <span className="clip">{node.label}</span>
+        <span className="clip">{symbolName(node)}</span>
         <small className="clip">{node.kind === 'file' ? node.path : node.path + ' · L' + node.line}</small>
       </button>
     );
@@ -422,6 +450,23 @@ function Relations({ snapshot, nodes, go }: ViewProps) {
         {number(snapshot.nodes.filter((n) => n.kind === 'symbol').length)} symbols ·{' '}
         {number(snapshot.edges.length)} relationships
       </p>
+      {snapshot.compiler && (
+        <p className="flow-note">
+          TypeScript {snapshot.compiler.version} · {number(snapshot.compiler.files)} source{' '}
+          {snapshot.compiler.files === 1 ? 'file' : 'files'}
+          {snapshot.compiler.cache === 'reused' && ' · Reused verified index entries'}
+          {snapshot.compiler.cache === 'stored' && ' · Saved to the local index'}
+        </p>
+      )}
+      {focused && (
+        <div className="flow-picked">
+          <span>Links for</span>
+          {label(focused.id)}
+          <button className="small" onClick={() => follow('')}>
+            Show all links
+          </button>
+        </div>
+      )}
       <div className="flow-controls">
         <input
           type="search"
@@ -447,20 +492,38 @@ function Relations({ snapshot, nodes, go }: ViewProps) {
               {k}
             </option>
           ))}
+          {snapshot.compiler && (
+            <optgroup label="TypeScript">
+              {['extends', 'implements', 'overrides', 'contains', 'types', 'references', 'writes'].map(
+                (k) => (
+                  <option key={k} value={k}>
+                    {k === 'types' ? 'uses type' : k}
+                  </option>
+                ),
+              )}
+            </optgroup>
+          )}
         </select>
       </div>
       <p className="flow-note" role="status">
         {number(shown.length)} matching links
       </p>
-      {shown.slice(0, page).map((relation, i) => (
-        <div key={i} className="flow-relation">
-          {label(relation.from)}
-          <Site relation={relation} go={go} />
-          <ArrowRight size={14} />
-          {label(relation.to)}
-          <AskAt site={relation} go={go} />
-        </div>
-      ))}
+      {shown.slice(0, page).map((relation, i) => {
+        const next = nodes.get(relation.to === focused?.id ? relation.from : relation.to)!;
+        const title = 'Show links for ' + symbolName(next) + ' at ' + next.path + ':' + next.line;
+        return (
+          <div key={i} className="flow-relation">
+            {label(relation.from)}
+            <Site relation={relation} go={go} />
+            <ArrowRight size={14} />
+            {label(relation.to)}
+            <button className="icon" aria-label={title} title={title} onClick={() => follow(next.id)}>
+              <Focus size={15} />
+            </button>
+            <AskAt site={relation} go={go} />
+          </div>
+        );
+      })}
       {shown.length > page && (
         <button className="small" onClick={() => setPage(page + 80)}>
           Show more

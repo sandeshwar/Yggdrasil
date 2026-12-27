@@ -62,6 +62,30 @@ try {
   assert.equal(await theme.inputValue(), 'system');
   await scheme('light');
   await checkSurfaces();
+  // Exercise Chromium's native dialog and focus behavior, absent in jsdom.
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  assert.equal(
+    await page
+      .locator('.ym-card')
+      .first()
+      .evaluate((el) => getComputedStyle(el).transitionDuration),
+    '0s',
+  );
+  await button('Skip to workspace').focus();
+  await page.keyboard.press('Enter');
+  await page.locator('main:focus').waitFor();
+  await page.keyboard.press('Control+k');
+  const finder = page.getByRole('dialog', { name: 'Search workspace' });
+  await finder.locator('input:focus').waitFor();
+  await finder.locator('.hits button').nth(1).waitFor();
+  await page.locator('main').evaluate((main) => main.focus());
+  assert.equal(await finder.locator('input:focus').count(), 1, 'The background must remain inert');
+  await page.keyboard.press('ArrowDown');
+  await finder.locator('.hits button:nth-child(2)[aria-current="true"]').waitFor();
+  assert.match(await finder.getByRole('status').textContent(), /^2 of /);
+  await page.keyboard.press('Escape');
+  await page.locator('main:focus').waitFor();
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
   await page.locator('.quick').click();
   await button('Semantic').click();
   await page.getByPlaceholder('Describe what the code does…').fill('fetchData');
@@ -69,6 +93,7 @@ try {
   await page.getByPlaceholder('Describe what the code does…').fill('in:src formatCount');
   await page.locator('.hits').getByText('formatCount', { exact: true }).first().waitFor();
   await page.keyboard.press('Escape');
+  await page.locator('.quick:focus').waitFor();
   await button('Zoom in').click();
   const zoom = await page.getByTitle('Actual size').innerText();
   const lines = await canvas();
@@ -236,7 +261,7 @@ try {
   await page.keyboard.press('Escape');
   assert.deepEqual(errors, []);
   console.log(
-    'Browser check passed for themes, demo, 3D, export, CPU profile, keyboard, responsive navigation, folder, exclusions and Python impact.',
+    'Browser check passed for themes, demo, 3D, export, CPU profile, keyboard, dialog focus, reduced motion, responsive navigation, folder, exclusions and Python impact.',
   );
 } finally {
   await browser?.close();

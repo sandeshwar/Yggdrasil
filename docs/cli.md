@@ -1,5 +1,7 @@
 # Headless workspace queries
 
+For policy enforcement, use the [offline architecture boundaries check](boundaries.md#ci) with its dedicated exit statuses.
+
 The [catalog command](catalog.md) exports package metadata and a definition sample for desktop team search. Use a unique ID per repository.
 
 Build the Node entry point once with `npm run build:main` after installation. Run it again after changes to the main or shared TypeScript sources. Use Node 24.12 or newer with SQLite FTS5.
@@ -17,7 +19,7 @@ Use a directory for the workspace and exact workspace-relative paths with forwar
 
 | Command | JSON result |
 | --- | --- |
-| `knowledge <file> [line]` | [Versioned symbol and relationship graph](knowledge.md), including a static flow. Use `--depth 1` through `--depth 4` and `--callers` for incoming links. |
+| `knowledge <file> [line]` | [Versioned symbol and relationship graph](knowledge.md), including a static flow. Use `--depth 1` through `--depth 4`, `--callers` for incoming links and `--semantic` for [JS and TS compiler evidence](knowledge.md#compiler-evidence). |
 | `inspect <file>` | Local Auri checks, limited duplicate block matches, import cycles, reachability and test candidates. No model request. |
 | `review [base] [head] [file]` | Local Git merge-base comparison with changed paths and optional patch. Defaults to `HEAD~1` and `HEAD`. |
 | `review-architecture [base] [head] [directory]` | [Committed import changes and affected callers](review.md#compare-committed-architecture) from the merge base, optionally scoped to a folder. Check `partial` before interpreting counts. |

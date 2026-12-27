@@ -108,8 +108,13 @@ assert.equal(price(4),16);`,
   await page.getByText('Generate regression tests', { exact: true }).click();
   await page.getByLabel('Arguments 1 · JSON array').fill('[4]');
   await page.getByLabel('Expected 1').fill('16');
+  await page.getByLabel('Keep a passing case private').check();
+  await page.getByLabel('Private arguments · JSON array').fill('[0]');
+  await page.getByLabel('Private expected value').fill('0');
   await button('Generate test').click();
-  await button('Replace regression probe').click();
+  await button('Use regression probe and private check').click();
+  const guard = await page.getByLabel('Known-good behavior').inputValue();
+  assert.match(guard, /assert\(subject\(0\) === 0\)/);
   const fixed = await probe.inputValue();
   assert.match(fixed, /assert\(subject\(4\) === 16\)/);
   await button('Test original locally').click();
@@ -127,9 +132,17 @@ assert.equal(price(4),16);`,
     'failed',
     'passed',
   ]);
+  await page.getByText('Private check · original passed · proposal passed').waitFor();
   assert.equal(requests.length, 2);
   for (const [i, raw] of requests.entries()) {
-    for (const hidden of ['privateSentinel', 'fixture-only', 'price.test.js', dir, 'assert(true)'])
+    for (const hidden of [
+      'assert(subject(0) === 0)',
+      'privateSentinel',
+      'fixture-only',
+      'price.test.js',
+      dir,
+      'assert(true)',
+    ])
       assert(!raw.includes(hidden));
     const body = JSON.parse(JSON.parse(raw).messages[1].content);
     assert.equal(body.probe, fixed);
@@ -179,7 +192,7 @@ assert.equal(price(4),16);`,
   assert.equal(requests.length, 2);
   assert.deepEqual(errors, []);
   console.log(
-    'Verified test generation, isolated baseline, local preflight, failed attempt, retry, regression proof, staged review, apply and undo.' +
+    'Verified paired test generation, private checks, isolated baseline, local preflight, failed attempt, retry, regression proof, staged review, apply and undo.' +
       (process.env.YGGDRASIL_TEST_IMAGE ? ' Local Docker suites passed.' : ''),
   );
 } catch (error) {

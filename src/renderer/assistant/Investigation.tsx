@@ -1,3 +1,4 @@
+import { Protection } from '../Protection';
 import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { ArrowLeft, ArrowUpRight, Route, NotebookPen, ChevronRight, FlaskConical } from 'lucide-react';
 import type { Workspace } from '../../shared/platform';
@@ -12,7 +13,9 @@ import { FailureInput, FailureFindings } from './FailureView';
 import { traceFailure, type FailureReport, type Incident } from './failure';
 import './investigation.css';
 
-export type Handoff = { question: string; samples: Attachment[]; reproduce?: boolean };
+// Deliberately exclude logs, trail and unselected source from the handoff.
+export type RepairLead = Reference & { claim: string; challenge: string };
+export type Handoff = { question: string; samples: Attachment[]; reproduce?: boolean; lead?: RepairLead };
 type Props = {
   workspace: Workspace;
   pin: Reference;
@@ -73,6 +76,9 @@ export function Investigation({
   const busy = !!status || saving;
   const excerpts =
     results?.evidence.filter((item) => selected.includes(item.path)).map((item) => item.sample) ?? [];
+  const lead = results?.incident?.hypotheses.find(
+    (h) => selected.includes(h.path) && /\.[cm]?[jt]sx?$/i.test(h.path) && !/\.d\.[cm]?ts$/i.test(h.path),
+  );
   useEffect(() => {
     let alive = true;
     if (bridge && !incident)
@@ -150,7 +156,12 @@ export function Investigation({
       );
     }
   }, [workspace.summary?.updated]);
-  function trace(log: string, history: boolean, resume?: { title: string; refs: Reference[] }) {
+  function trace(
+    log: string,
+    history: boolean,
+    compiler = false,
+    resume?: { title: string; refs: Reference[] },
+  ) {
     if (!incident && !resume) return;
     run(async (signal) => {
       clearEvidence();
@@ -159,6 +170,7 @@ export function Investigation({
         {
           log,
           history,
+          compiler,
           resume,
           runtime: !resume && incident?.runtime ? pin : undefined,
           ci: !resume && incident?.ci ? pin : undefined,
@@ -388,7 +400,7 @@ export function Investigation({
               onBusy={save}
               checkpoint={checkpoint}
               onMemory={setMemories}
-              onResume={(entry) => trace('', false, entry)}
+              onResume={(entry) => trace('', false, false, entry)}
             />
           )}
           {results && (
@@ -457,11 +469,26 @@ export function Investigation({
                         className="small"
                         disabled={busy || !results.question.trim() || !excerpts.length}
                         onClick={() =>
-                          diagnose({ question: results.question, samples: excerpts, reproduce: true })
+                          diagnose({
+                            question: results.question,
+                            samples: excerpts,
+                            reproduce: true,
+                            lead: lead && {
+                              path: lead.path,
+                              line: lead.line,
+                              claim: lead.claim,
+                              challenge: lead.challenge,
+                            },
+                          })
                         }
                       >
                         <FlaskConical size={15} /> Build regression test
                       </button>
+                      {lead && (
+                        <p className="wrap">
+                          Regression focus · {lead.path} L{lead.line}
+                        </p>
+                      )}
                       <p>Opening the builder runs no code and sends no model request.</p>
                     </div>
                   )}
@@ -659,7 +686,8 @@ export function Investigation({
               </h3>
               <p>
                 Save an architecture decision or investigation in this checkout’s desktop index. Notes persist
-                between sessions. Links reflect the last index refresh. Remove any secrets before saving.
+                between sessions. Links reflect the last index refresh. Remove any secrets before saving.{' '}
+                <Protection label="Saved notes" />
               </p>
               <fieldset disabled={busy}>
                 <label>

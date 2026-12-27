@@ -1,5 +1,7 @@
 # Verified team reviews
 
+For server-managed membership, project roles and synchronized boards, see [team service](hub.md).
+
 Use **Overview → Review board → Verified reviews** when assignments should be tied to a known signing identity. Ordinary [folder reviews](board.md) continue to use self-reported names and a separate journal. The verified mode uses the same trusted filesystem requirements and poll interval.
 
 ## Enroll a project
@@ -22,7 +24,7 @@ In the review form, choose **Add from Auri history**. The list loads on demand a
 
 ## Trust, rotation and retention
 
-The desktop process generates a per-profile Ed25519 signing key in `review-identity.pem` under the application profile. It uses owner-only permissions on POSIX and relies on the user profile's ACL on Windows. The file is unencrypted. Protect the profile with your account and disk security. Never send the private key to teammates or commit it. The renderer receives only the public key.
+The desktop process generates a per-profile Ed25519 signing key in `review-identity.pem` under the application profile. It uses owner-only permissions on POSIX and relies on the user profile's ACL on Windows. When the operating system provides a supported credential store, the app encrypts the file and upgrades existing keys in place on next use. See [profile protection and fallback behavior](profile.md). Protect the profile with your account and disk security. Never send the private key to teammates or commit it. The renderer receives only the public key.
 
 Each signature covers the project, previous signature, sequence, timestamp, source fingerprint, file and optional line, author, reviewer, status and note. The application checks signatures when reading new records and rejects invalid updates. This provides a chain within a project. It does not provide a central audit log, trusted time or protection against deletion of the last records. A previously loaded entry may remain cached until reconnect. Folder permissions control access to the records and backups, including for users without a roster.
 

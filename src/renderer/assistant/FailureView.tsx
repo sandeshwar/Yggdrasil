@@ -18,10 +18,11 @@ export function FailureInput({
   desktop: boolean;
   busy: boolean;
   reset: () => void;
-  run: (log: string, history: boolean) => void;
+  run: (log: string, history: boolean, compiler: boolean) => void;
 }) {
   const [input, write] = useState(incident.debuggerStack?.slice(0, incidentLimit) ?? '');
   const [history, compare] = useState(desktop);
+  const [compiler, compile] = useState(false);
   const change = (text: string) => {
     reset();
     write(text);
@@ -39,12 +40,24 @@ export function FailureInput({
             {incident.runtime.self} estimated self time
             {incident.runtime.longest ? ' · longest in selection' : ''}
           </p>
+          {incident.runtime.compared && (
+            <p className="wrap">
+              Baseline · {incident.runtime.compared.status} · {incident.runtime.compared.baseline} elapsed.
+              Change in elapsed time {incident.runtime.compared.delta}, self time{' '}
+              {incident.runtime.compared.selfDelta}.
+            </p>
+          )}
+          {incident.runtime.sourceChecked && (
+            <p>Source matched the recorded deployment revision at handoff.</p>
+          )}
           {incident.runtime.uncertain && (
             <p className="warning">Missing links or inconsistent child timing may affect this estimate.</p>
           )}
           <p>
-            Check that the local revision matches the deployment. Timing and status stay local. Span names,
-            identifiers and attributes are excluded.
+            {incident.runtime.sourceChecked
+              ? 'Verify other frames independently.'
+              : 'Check that the local revision matches the deployment.'}{' '}
+            Timing and status stay local. Span names, identifiers and attributes are excluded.
           </p>
         </>
       ) : incident.debuggerStack ? (
@@ -111,12 +124,23 @@ export function FailureInput({
               />
               Compare recent Git changes
             </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={compiler}
+                onChange={(event) => {
+                  reset();
+                  compile(event.target.checked);
+                }}
+              />
+              Check JS and TS compiler links
+            </label>
           </div>
         )}
         <button
           className="primary"
           disabled={!incident.ci && !incident.runtime && !input.trim()}
-          onClick={() => run(input, history)}
+          onClick={() => run(input, history, compiler)}
         >
           <Route size={15} />
           Trace locally
@@ -192,6 +216,31 @@ export function FailureFindings({
             </article>
           ))}
         </>
+      )}
+      {report.route.length > 0 && (
+        <details open>
+          <summary>
+            Candidate call path · {report.route.length} {report.route.length === 1 ? 'link' : 'links'}
+          </summary>
+          <p>
+            One possible route through the lead. Check argument values at each boundary. Static links cannot
+            establish runtime execution.
+          </p>
+          <ol className="failure-route">
+            {report.route.map((entry, i) => (
+              <li key={i}>
+                <div className="wrap">{entry.text}</div>
+                {source(entry)}
+                <small>
+                  {entry.call.compiler ? 'TypeScript' : 'Static call'}
+                  {locations.frames.some((frame) => frame.path === entry.path && frame.line === entry.line)
+                    ? ' · reported line'
+                    : ''}
+                </small>
+              </li>
+            ))}
+          </ol>
+        </details>
       )}
       {total > 0 && (
         <details open>

@@ -1,11 +1,12 @@
 import { validPackage } from '../shared/reach.js';
 import { validPlan } from '../shared/simulation.js';
+import { validBoundaries } from '../shared/boundaries.js';
 import { isRecall } from '../shared/recall.js';
 import { isEvolutionQuery } from '../shared/evolution.js';
 import { isDataflowQuery } from '../shared/dataflow/validate.js';
 import { isTimelineQuery } from '../shared/timeline.js';
 import { isKnowledgeQuery } from '../shared/knowledge/validate.js';
-import { isReviewProofQuery } from '../shared/reviewProof.js';
+import { fullRevision, isReviewProofQuery } from '../shared/reviewProof.js';
 import { isWorkingQuery } from '../shared/working.js';
 import { isReviewQuery } from '../shared/review.js';
 import type { Query } from '../shared/platform.js';
@@ -34,6 +35,15 @@ export function validate(value: unknown): asserts value is Query {
         )
           return;
         break;
+      case 'traceSource':
+        if (
+          validPath(q.path) &&
+          integer(q.line, 1, 2000000) &&
+          fullRevision(q.revision) &&
+          !/^0+$/.test(q.revision)
+        )
+          return;
+        break;
       case 'fileVersion':
         if (validPath(q.path)) return;
         break;
@@ -42,6 +52,9 @@ export function validate(value: unknown): asserts value is Query {
         break;
       case 'simulation':
         if (validPlan(q)) return;
+        break;
+      case 'boundaries':
+        if (validBoundaries(q.policy)) return;
         break;
       case 'systems':
         if ((q.dir === '' || validPath(q.dir)) && q.linked === undefined) return;

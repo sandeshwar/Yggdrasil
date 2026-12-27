@@ -90,3 +90,15 @@
 .inquiry .failure-lead > p {
   margin-bottom: 0;
 }
+
+.inquiry .failure-route {
+  padding-inline-start: 22px;
+  margin: 8px 0;
+}
+.inquiry .failure-route li {
+  padding-block: 5px;
+}
+.inquiry .failure-route small {
+  display: block;
+  margin: 0;
+}

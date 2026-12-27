@@ -1,3 +1,4 @@
+import { commitSource } from './trace-fixture.mjs';
 import { displayFlags } from './display.mjs';
 // Exercise native IPC in isolated checkouts. Never uses private repositories,
 // live telemetry, a model endpoint or a real application profile.
@@ -17,10 +18,16 @@ async function shot(name) {
 }
 const hex = (number, size = 16) => number.toString(16).padStart(size, '0');
 const trace = hex(345, 32);
+let revision;
 const attr = (key, stringValue) => ({ key, value: { stringValue } });
 function span(service, id, parent, start, end, name, path, error) {
   return {
-    resource: { attributes: [attr('service.name', service)] },
+    resource: {
+      attributes: [
+        attr('service.name', service),
+        ...(service === 'catalog' ? [attr('vcs.ref.head.revision', revision)] : []),
+      ],
+    },
     scopeSpans: [
       {
         spans: [
@@ -53,6 +60,7 @@ try {
     join(catalog, 'catalog.ts'),
     'export function getOrder(request) {\n  return store.find(request.params.id);\n}',
   );
+  revision = commitSource(catalog);
   const recording = join(temp, 'orders.json');
   await writeFile(
     recording,
@@ -180,6 +188,8 @@ try {
   await page.getByLabel('Service repository').selectOption('r2');
   await button('Match recorded file').click();
   await page.locator('.sys-preview pre').filter({ hasText: 'app.get' }).waitFor();
+  await button('Check revision').click();
+  await page.getByText('File and line match the reported revision.').waitFor();
   await button('Find HTTP handlers').click();
   await page.getByText(/1 inferred handler/).waitFor();
   await shot('requests');
@@ -193,6 +203,12 @@ try {
   await page.getByText(/0 inferred handler/).waitFor();
   await page.locator('.sys-preview pre').filter({ hasText: '/api/invoices/' }).waitFor();
   assert.equal(await page.getByLabel('Service repository').inputValue(), 'r2');
+  await button('Check revision').click();
+  await page.getByText(/This file differs from the reported revision/).waitFor();
+  await button('Inspect with Auri').click();
+  await page.getByText(/This file differs from the reported revision/).waitFor();
+  assert.equal(await page.locator('.lab-preview:visible').count(), 0);
+  await shot('deployment-mismatch');
   await button('Caller · storefront').click();
   await button('Match recorded file').click();
   await page.locator('.sys-preview pre').filter({ hasText: 'fetch' }).waitFor();
@@ -205,7 +221,7 @@ try {
   await page.getByText('Saved paths removed.').waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    'Verified linked browsing and search, live updates, pause and resume, saved paths, Auri handoff, OTLP parentage, mapped source, inferred routes and waterfall navigation.',
+    'Verified linked browsing and search, live updates, pause and resume, saved paths, Auri handoff, OTLP parentage, linked revision checks, mismatch rejection, mapped source, inferred routes and waterfall navigation.',
   );
 } catch (error) {
   await shot('fleet-error').catch(() => {});

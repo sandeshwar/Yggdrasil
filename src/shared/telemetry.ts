@@ -1,5 +1,12 @@
 import type { RecordedTrace } from './otlp.js';
 
+export type TraceSource = { path: string; line: number; revision: string };
+export type SourceCheck = {
+  kind: 'deployment';
+  outcome: 'match' | 'changed' | 'missing' | 'unavailable' | 'line' | 'stale';
+  head?: string;
+};
+
 export type TraceAction =
   { kind: 'start' | 'rotate' | 'stop' | 'clear' | 'status' | 'list' } | { kind: 'capture'; trace?: string };
 export type TraceRequest = TraceAction & { workspace: string };

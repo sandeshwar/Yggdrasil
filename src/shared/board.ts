@@ -4,7 +4,7 @@ export const boardLimit = 512;
 export const reviewStates = ['Requested', 'In review', 'Blocked', 'Reviewed'] as const;
 export type ReviewState = (typeof reviewStates)[number];
 export type BoardMember = { name: string; role: 'reviewer' | 'contributor' | 'viewer' };
-export type TeamAccess = BoardMember & { project: string; members: BoardMember[] };
+export type TeamAccess = BoardMember & { central?: boolean; project: string; members: BoardMember[] };
 export type ReviewNote = {
   line?: number;
   path: string;
@@ -16,7 +16,7 @@ export type ReviewNote = {
 };
 export type BoardEvent = ReviewNote & { at: number; sequence: number; proof?: string };
 export type BoardRequest = { workspace: string } & (
-  | { kind: 'read' | 'connect' | 'managed' | 'leave' }
+  | { kind: 'service' | 'read' | 'connect' | 'managed' | 'leave' }
   | { kind: 'publish'; room: string; previous: number; change: ReviewNote }
 );
 export type BoardSnapshot = { room?: string; name?: string; team?: TeamAccess; events: BoardEvent[] };

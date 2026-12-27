@@ -169,7 +169,7 @@ export class EditJournal {
     for (const row of rows) {
       if (restore && state(row)) {
         const original = row.original.name;
-        const fd = fs.openSync(original, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+        const fd = fs.openSync(original, fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW ?? 0));
         try {
           const staged = fs.fstatSync(fd);
           if (
@@ -179,8 +179,13 @@ export class EditJournal {
             staged.nlink !== 1
           )
             throw new Error(unsafe);
-          fs.fchmodSync(fd, row.mode);
-          fs.fsyncSync(fd);
+          // Staging already synced the contents. Windows preserves the final
+          // mode during staging and cannot flush a read-only handle.
+          if ((staged.mode & 0o7777) !== row.mode) {
+            fs.fchmodSync(fd, row.mode);
+            fs.fsyncSync(fd);
+            if ((fs.fstatSync(fd).mode & 0o7777) !== row.mode) throw new Error(unsafe);
+          }
         } finally {
           fs.closeSync(fd);
         }

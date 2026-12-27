@@ -13,6 +13,7 @@ import {
 } from '../../shared/platform.js';
 import type { Investigation } from '../../shared/investigate.js';
 import type { RepoInfo, RepoLink, RepoSearch } from '../../shared/repositories.js';
+import type { SourceCheck } from '../../shared/telemetry.js';
 import type { FleetRequest, FleetResponse } from '../../shared/fleet.js';
 import { linkedCache } from './linkedCache.js';
 import { savedLinks } from './savedLinks.js';
@@ -359,6 +360,17 @@ export class Repositories {
     const version = this.version;
     const invalid = new Error('Invalid repository request.');
     if (!req || req.workspace !== primary.session.project.id || req.workspace === 'demo') throw invalid;
+    if (req.kind === 'deployment') {
+      const session = this.resolve(req.alias);
+      const result = (await session.query({
+        type: 'traceSource',
+        revision: req.revision,
+        path: req.path,
+        line: req.line,
+      })) as SourceCheck;
+      this.check(version);
+      return result;
+    }
     if (req.kind === 'impact') {
       const revisions = [primary, ...this.linked.values()].map((item) => [item, item.revision] as const);
       return linkedImpact(this.list(), req.alias, req.path, async (alias, q) => {

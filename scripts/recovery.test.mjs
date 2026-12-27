@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import fs from 'node:fs';
 import {
   mkdtempSync,
   mkdirSync,
@@ -32,8 +33,8 @@ fs.renameSync=(from,to)=>{
 };
 commitBatch(changes,new EditJournal(profile));
 `;
-for (const mode of ['restore', 'keep', 'conflict'])
-  test('interrupted Auri edit · ' + mode, () => {
+for (const mode of ['restore', 'restore with matching permissions', 'keep', 'conflict'])
+  test('interrupted Auri edit · ' + mode, (t) => {
     const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'recovery-')));
     const root = join(tmp, 'checkout'),
       profile = join(tmp, 'profile');
@@ -45,6 +46,9 @@ for (const mode of ['restore', 'keep', 'conflict'])
       const text = 'export const value=0;';
       writeFileSync(a, text);
       writeFileSync(b, text);
+      const matching = mode === 'restore with matching permissions';
+      if (process.platform !== 'win32') fs.chmodSync(a, matching ? 0o600 : 0o640);
+      const permissions = fs.statSync(a).mode & 0o777;
       const proc = spawnSync(process.execPath, ['--input-type=module', '-e', child, root, profile], {
         encoding: 'utf8',
         timeout: 20000,
@@ -62,8 +66,18 @@ for (const mode of ['restore', 'keep', 'conflict'])
         assert.equal(readFileSync(a, 'utf8'), 'export const changed=0;');
         assert.equal(journal.read().length, 2);
       } else {
-        journal.recover(mode === 'restore');
-        assert.equal(readFileSync(a, 'utf8'), mode === 'restore' ? text : 'export const changed=0;');
+        if (matching) {
+          // Exercise the Windows staging path on every OS. An unchanged
+          // backup is already durable. Directory sync still runs on POSIX.
+          const sync = fs.fsyncSync;
+          t.mock.method(fs, 'fsyncSync', (fd) => {
+            assert(!fs.fstatSync(fd).isFile(), 'unexpected flush of an unchanged backup');
+            sync(fd);
+          });
+        }
+        journal.recover(mode !== 'keep');
+        assert.equal(readFileSync(a, 'utf8'), mode !== 'keep' ? text : 'export const changed=0;');
+        assert.equal(fs.statSync(a).mode & 0o777, permissions);
         assert.equal(readFileSync(b, 'utf8'), text);
         assert.deepEqual(readdirSync(root).sort(), ['a.ts', 'b.ts']);
         assert.equal(journal.read(), undefined);

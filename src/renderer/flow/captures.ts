@@ -5,6 +5,7 @@ export type Capture = {
   live?: boolean;
   traces: RecordedTrace[];
   index: number;
+  baseline?: number;
   service: string;
   selected: string;
   offset: number;

@@ -174,3 +174,9 @@
     grid-template-columns: 1fr;
   }
 }
+
+.board-intro hr {
+  margin: 22px 0;
+  border: 0;
+  border-top: 1px solid var(--rule);
+}

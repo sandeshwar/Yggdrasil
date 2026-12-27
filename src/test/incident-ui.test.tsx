@@ -236,6 +236,7 @@ it('prefills debugger coordinates for a local trace and hands selected read-only
   expect(diagnose).toHaveBeenCalledWith(
     expect.objectContaining({
       reproduce: true,
+      lead: expect.objectContaining({ path: 'cart.ts', line: 2 }),
       samples: [
         { path: 'cart.ts', start: 1, text: 'export function checkout(order){\n  return order.id;\n}' },
       ],
@@ -251,22 +252,28 @@ it('keeps captured timing and status out of approved model requests and the save
     self: '219 ms',
     longest: true,
     uncertain: true,
+    sourceChecked: true,
+    compared: { status: 'OK', baseline: '52 ms', delta: '+365 ms', selfDelta: '+201 ms' },
   });
   expect(screen.getByText(/Recorded span · Error/)).toHaveTextContent('417 ms elapsed');
   expect(screen.getByText(/Missing links or inconsistent/)).toBeInTheDocument();
+  expect(screen.getByText(/Source matched the recorded deployment/)).toBeInTheDocument();
+  expect(screen.getByText(/Baseline · OK/)).toHaveTextContent('52 ms');
   expect(query).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('Trace locally'));
   await screen.findByText('Runtime investigation · local lead');
   fireEvent.click(screen.getByLabelText('Select cart.ts'));
   fireEvent.click(screen.getByText('Investigate with model'));
   await screen.findByText('Check the caller');
-  expect(JSON.stringify(inquire.mock.calls)).not.toMatch(/Error|417|219|timing|span|internal-ticket/);
+  expect(JSON.stringify(inquire.mock.calls)).not.toMatch(
+    /Error|417|219|365 ms|201 ms|52 ms|timing|span|internal-ticket/,
+  );
   fireEvent.click(screen.getByText('Investigation history'));
   await screen.findByText(/No saved investigations/);
   fireEvent.click(screen.getByText('Save investigation'));
   await screen.findByText('Investigation saved locally.');
   expect(JSON.stringify(query.mock.calls)).not.toMatch(
-    /417|219|internal-ticket|Runtime investigation|privateLog|runner/,
+    /417|219|365 ms|201 ms|52 ms|internal-ticket|Runtime investigation|privateLog|runner/,
   );
 }, 15000);
 
@@ -286,3 +293,20 @@ it('requires new approval to carry an unsaved note into a different generation o
   expect(screen.getByText('Save investigation')).toBeEnabled();
   expect(query.mock.calls.some(([q]) => q.type === 'recall' && q.action === 'save')).toBe(false);
 }, 15000);
+
+it('opts into compiler links only for the selected investigation and invalidates prior approvals', async () => {
+  const { query, inquire } = setup(true);
+  const compiler = screen.getByLabelText('Check JS and TS compiler links');
+  expect(compiler).not.toBeChecked();
+  fireEvent.click(compiler);
+  fireEvent.click(screen.getByText('Trace locally'));
+  await screen.findByText('Ranked hypotheses');
+  expect(query.mock.calls.map(([item]) => item).filter((item) => item.type === 'knowledge')).toEqual([
+    expect.objectContaining({ semantic: true, direction: 'out' }),
+    expect.objectContaining({ semantic: true, direction: 'in' }),
+  ]);
+  fireEvent.click(screen.getByLabelText('Select cart.ts'));
+  fireEvent.click(compiler);
+  expect(screen.queryByText('Ranked hypotheses')).toBeNull();
+  expect(inquire).not.toHaveBeenCalled();
+}, 10000);

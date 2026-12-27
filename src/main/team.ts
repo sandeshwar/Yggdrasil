@@ -1,3 +1,4 @@
+import { protect, reveal, storePrivate, type ProfileKey } from './protection.js';
 import {
   createHash,
   createPrivateKey,
@@ -28,13 +29,16 @@ const bad = 'Invalid review roster. Verify member names, roles, project ID and p
 const invalid = 'The signed review could not be verified. Check the roster and journal.';
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 
-export function identity(profile: string): SigningIdentity {
+export function identity(profile: string, key?: ProfileKey): SigningIdentity {
+  if (key === 'locked') throw new Error('Unlock the original operating system credential store.');
+  const context = 'yggdrasil.review-identity';
   const file = join(profile, 'review-identity.pem');
   if (!lstatSync(file, { throwIfNoEntry: false })) {
     const { privateKey } = generateKeyPairSync('ed25519');
     const fd = openSync(file, 'wx', 0o600);
     try {
-      writeFileSync(fd, privateKey.export({ format: 'pem', type: 'pkcs8' }));
+      const pem = String(privateKey.export({ format: 'pem', type: 'pkcs8' }));
+      writeFileSync(fd, key ? protect(key, context, pem) : pem);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -48,10 +52,14 @@ export function identity(profile: string): SigningIdentity {
     (process.getuid && (stat.uid !== process.getuid() || stat.mode & 0o077))
   )
     throw new Error('Review identity is not private.');
-  const privateKey = createPrivateKey(
-    readFileSync(file, { flag: constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) }),
-  );
+  const raw = readFileSync(file, {
+    flag: constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+    encoding: 'utf8',
+  });
+  const encrypted = raw.startsWith('yg1.');
+  const privateKey = createPrivateKey(encrypted ? reveal(key, context, raw) : raw);
   if (privateKey.asymmetricKeyType !== 'ed25519') throw new Error('Invalid review identity.');
+  if (key && !encrypted) storePrivate(file, protect(key, context, raw));
   return {
     key: createPublicKey(privateKey).export({ format: 'der', type: 'spki' }).toString('base64'),
     privateKey,
@@ -178,13 +186,13 @@ export class Team {
   }
 }
 
-export function openTeam(profile: string, policy: string) {
+export function openTeam(profile: string, policy: string, key?: ProfileKey) {
   const file = realpathSync.native(policy);
   const stat = lstatSync(file);
   if (!stat.isFile() || stat.size > 65536 || stat.nlink !== 1) throw new Error(bad);
   const text = readText(dirname(file), basename(file), signature(stat));
   const fingerprint = hash(text);
-  return new Team(roster(text), identity(profile), () => {
+  return new Team(roster(text), identity(profile, key), () => {
     if (hash(readText(dirname(file), basename(file), signature(stat))) !== fingerprint)
       throw new Error('Review roster changed. Reconnect before continuing.');
   });

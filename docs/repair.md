@@ -11,10 +11,20 @@ Desktop users can let Auri try a bounded series of fixes against a reproducible 
 
 **Node test file** previews a separate `node:test` file. Save it at the root of the checkout identified by the repository alias in the export picker. Running it outside Auri executes project code with normal user permissions. Only do so for trusted projects with the appropriate Node version and loader.
 
+## Preserve a working example privately
+
+**Keep a passing case private** adds a separate example in the generator. For instance, if four units cost 8 instead of 16 but an empty order already costs 0, enter `[4]` and `16` as the regression. Set private arguments to `[0]` and the private expected value to `0`. Choose **Generate test**, inspect both cases, then **Use regression probe and private check**. The Node test download contains only the public cases.
+
+Alternatively, expand **Private check** and enter a separate synchronous probe under **Known-good behavior**. Import all modules that may change, directly or through a caller. Clear the field to remove the check. Keep the case out of the bug report, public probe and shared excerpts. Auri excludes the separate check from the provider message and the exported findings. The repair history records only its status.
+
+**Test original locally** runs just the public probe. **Run repair loop** requires the public probe to reproduce a failure and the private check, when provided, to pass on the original before contacting the model. After a candidate passes the public probe, Auri runs the private check in fresh isolated guests against both versions. A failure or execution error stops the loop immediately. It never retries based on a private outcome. For the price example, a constant return value of 16 would satisfy the public probe and fail this check.
+
+A successful proposal retains both fixed checks for **Run isolated check**. Only a verified proposal can reach the separate native write confirmation. Private checks apply to the repair loop. If you switch to a manual draft, review and verify that draft separately.
+
 ## Reproduce the problem
 
 1. Open a local checkout. Choose **Auri → Diagnose a bug**. You can also [start with an investigation](intelligence.md) and choose **Continue in diagnosis**.
-2. Describe the failure and the expected behavior. Configure a [trusted Chat Completions endpoint](auri.md) before choosing excerpts. Changing the endpoint clears the selected excerpts and the repair probe.
+2. Describe the failure and the expected behavior. Configure a [trusted Chat Completions endpoint](auri.md) before choosing excerpts. Changing the endpoint clears the selected excerpts, the repair probe and the private check.
 3. Use **Inspect pinned file** or **Trace locally**. Check the lines, then choose **Add excerpt**. Include dependencies needed to reproduce the problem. Allow edits only in the excerpts that may change. You can select up to eight files across [linked checkouts](linked.md) and edit up to five in one proposal.
 4. Expand **Resolve with Auri**. Write a synchronous JavaScript or TypeScript [regression probe](verification.md) that loads an editable module and fails an assertion on the original code. For example, if four units should cost 16, include `price.js` from the primary project and use the following probe.
 

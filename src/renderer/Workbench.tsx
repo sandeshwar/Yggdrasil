@@ -2,7 +2,7 @@ import { TraceIndicator } from './flow/TraceIndicator';
 import { WatchControl } from './WatchControl';
 import { useRecording, clearRecording } from './assistant/recording';
 import { AuriDock, useAuri, type AuriFocus } from './assistant/Dock';
-import { useState, useEffect, useMemo, useReducer, Suspense, lazy } from 'react';
+import { useState, useEffect, useRef, useMemo, useReducer, Suspense, lazy } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -36,6 +36,7 @@ import { filterMap, unfiltered } from './map/filters';
 const Overview = lazy(() => import('./overview/Overview'));
 const Systems = lazy(() => import('./systems/Systems').then((m) => ({ default: m.Systems })));
 const Simulator = lazy(() => import('./simulation/Simulator').then((m) => ({ default: m.Simulator })));
+const Boundaries = lazy(() => import('./simulation/Boundaries'));
 const Flow = lazy(() => import('./flow/Flow').then((m) => ({ default: m.Flow })));
 const Activity = lazy(() => import('./activity/Activity').then((m) => ({ default: m.Activity })));
 const Evolution = lazy(() => import('./evolution/Evolution').then((m) => ({ default: m.Evolution })));
@@ -67,6 +68,7 @@ export function Workbench({
   selected: { current?: Snapshot };
   blocked: boolean;
 }) {
+  const content = useRef<HTMLElement>(null);
   const [history, dispatch] = useReducer(navigate, start, (s) =>
     s ? { entries: [s.current], cursor: 0 } : initial(workspace.entry || ''),
   );
@@ -236,7 +238,7 @@ export function Workbench({
   }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (overlay) return;
+      if (overlay || e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return;
       const k = e.key.toLowerCase();
       if (
         k === 'escape' &&
@@ -266,7 +268,14 @@ export function Workbench({
           else if (k === 'b') toggleLeft();
           else find({ mode: k === 'f' ? 'text' : 'files' });
         }
-      } else if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+      } else if (
+        !e.altKey &&
+        !(
+          e.target instanceof HTMLElement &&
+          (e.target.isContentEditable ||
+            e.target.closest('input, textarea, select, [role="textbox"], [role="combobox"]'))
+        )
+      ) {
         if (k === '?') setModal('help');
         if (k === '/') {
           e.preventDefault();
@@ -348,12 +357,23 @@ export function Workbench({
   const summary = workspace.summary;
   return (
     <>
+      {path && (
+        <button className="skip-workspace" onClick={() => content.current?.focus()}>
+          Skip to workspace
+        </button>
+      )}
       <header className="top">
         <div className="brand">
           <Logo />
           <span>Yggdrasil</span>
         </div>
-        <button className="workspace" onClick={choose} title="Open workspace (Ctrl+O)">
+        <button
+          className="workspace"
+          aria-haspopup="dialog"
+          aria-keyshortcuts="Control+O Meta+O"
+          onClick={choose}
+          title="Open workspace (Ctrl+O)"
+        >
           <FolderOpen size={17} />
           <strong className="clip">{workspace.name}</strong>
           <ChevronDown size={15} />
@@ -375,7 +395,14 @@ export function Workbench({
           >
             <ArrowRight size={17} />
           </button>
-          <button className="quick" onClick={() => find({ mode: 'files' })} title="Search workspace">
+          <button
+            className="quick"
+            aria-haspopup="dialog"
+            aria-label="Search workspace"
+            aria-keyshortcuts="Control+K Meta+K Control+P Meta+P"
+            onClick={() => find({ mode: 'files' })}
+            title="Search workspace"
+          >
             <Search size={16} />
             <span className="clip">Search files, symbols, text</span>
             <kbd>{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
@@ -443,7 +470,14 @@ export function Workbench({
           </div>
         ) : (
           <>
-            <main>
+            <main ref={content} tabIndex={-1} aria-label={view + ' view'}>
+              <span className="sr-only" role="status" aria-atomic="true">
+                {view +
+                  ' · ' +
+                  (wide || view === 'Profile'
+                    ? workspace.name
+                    : path + (view === 'Source' ? ' · line ' + line : ''))}
+              </span>
               <Toolbar
                 desktop={desktop}
                 current={current}
@@ -497,19 +531,27 @@ export function Workbench({
                       <div className="review-hub">
                         <div className="review-switch">
                           <button
-                            aria-pressed={!current.simulation}
-                            onClick={() => dispatch({ to: { simulation: false } })}
+                            aria-pressed={!current.simulation && !current.boundaries}
+                            onClick={() => dispatch({ to: { simulation: false, boundaries: false } })}
                           >
                             Systems
                           </button>
                           <button
                             aria-pressed={!!current.simulation}
-                            onClick={() => dispatch({ to: { simulation: true } })}
+                            onClick={() => dispatch({ to: { simulation: true, boundaries: false } })}
                           >
                             Refactoring simulator
                           </button>
+                          <button
+                            aria-pressed={!!current.boundaries}
+                            onClick={() => dispatch({ to: { simulation: false, boundaries: true } })}
+                          >
+                            Boundaries
+                          </button>
                         </div>
-                        {current.simulation ? (
+                        {current.boundaries ? (
+                          <Boundaries workspace={workspace} go={go} />
+                        ) : current.simulation ? (
                           <Simulator workspace={workspace} path={path} go={go} />
                         ) : (
                           <Systems
@@ -776,6 +818,7 @@ export function Workbench({
                   activity: undefined,
                   live: undefined,
                   simulation: undefined,
+                  boundaries: undefined,
                   zoom: undefined,
                   route: undefined,
                   filter: undefined,

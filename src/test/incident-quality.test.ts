@@ -204,11 +204,80 @@ const flaskHeldOut = [
     'blueprints.py',
   ],
 ];
-function history(project: 'Vue' | 'Flask', clone: string | undefined, cases: string[][], sample: string) {
+// Independent replay. Titles can disclose a solution, so report this separately
+// from hand-authored symptom-only inputs. Keep all eligible misses in the sample.
+type Git = (args: string[], input?: string) => Buffer;
+const corpora = {
+  Requests: {
+    tag: '0e322af87745eff34caffe4df68456ebc20d9068', // v2.32.3
+    roots: ['requests', 'src/requests', 'tests'],
+    file: /^(?:src\/)?requests\/\w+\.py$/,
+    test: /^tests\/.*\.py$/,
+  },
+  Express: {
+    tag: 'cd7d4397c398a3f3ecadeaf9ef6ac1377bd414c4', // v5.1.0
+    roots: ['lib', 'test'],
+    file: /^lib\/[\w.-]+\.js$/,
+    test: /^test\/.*\.js$/,
+  },
+};
+function titles(git: Git, project: keyof typeof corpora) {
+  const { tag, roots, file, test } = corpora[project];
+  const revisions = git([
+    'log',
+    '--no-merges',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-color',
+    '--format=@@%H %s',
+    '--name-only',
+    tag,
+    '--',
+    ...roots,
+  ]).toString();
+  const cases: string[][] = [];
+  for (const revision of revisions.split(/^@@/m)) {
+    const [header, ...paths] = revision.split('\n');
+    const match = /^([0-9a-f]{40}) (.+)$/.exec(header);
+    if (!match || !paths.some((p) => test.test(p))) continue;
+    const title = match[2].replace(/\s*\(#\d+\)$/, '').trim();
+    if (title.split(/\s+/).length < 4 || title.length > 180) continue;
+    const files = paths.filter((p) => file.test(p));
+    if (files.length !== 1) continue;
+    if (!git(['ls-tree', match[1] + '^', '--', files[0]]).length) continue;
+    // File-mode-only changes have no source range to localize.
+    const patch = git([
+      'diff',
+      '--no-textconv',
+      '--no-ext-diff',
+      '--no-color',
+      '-U0',
+      match[1] + '^',
+      match[1],
+      '--',
+      files[0],
+    ]);
+    if (!/^@@ -\d+/m.test(patch.toString())) continue;
+    cases.push([match[1], title, files[0]]);
+    if (cases.length === 100) break;
+  }
+  expect(cases).toHaveLength(100);
+  return cases;
+}
+function history(
+  project: 'Vue' | 'Flask' | keyof typeof corpora,
+  clone: string | undefined,
+  cases: string[][] | ((git: Git) => string[][]),
+  sample: string,
+) {
   if (!clone) return;
-  const dir = project === 'Flask' ? 'src/flask' : 'packages';
+  const root = project === 'Flask' ? 'src/flask' : 'packages';
   const include =
-    project === 'Flask' ? /^src\/flask\/[\w./-]+\.py$/ : /^packages\/[\w-]+\/src\/[\w./-]+\.ts$/;
+    project === 'Requests' || project === 'Express'
+      ? corpora[project].file
+      : project === 'Flask'
+        ? /^src\/flask\/[\w./-]+\.py$/
+        : /^packages\/[\w-]+\/src\/[\w./-]+\.ts$/;
   it(
     'ranks pre-fix ' + project + ' source on ' + sample + ' samples',
     async () => {
@@ -219,9 +288,10 @@ function history(project: 'Vue' | 'Flask', clone: string | undefined, cases: str
           env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
         });
       const rows = [];
-      for (const [fix, symptom, expected] of cases) {
+      for (const [fix, symptom, expected] of typeof cases === 'function' ? cases(git) : cases) {
         const parent = fix + '^';
-        const label = dir + '/' + expected;
+        const dir = typeof cases === 'function' ? expected.split('/').slice(0, -1).join('/') : root;
+        const label = typeof cases === 'function' ? expected : dir + '/' + expected;
         const patch = git([
           'diff',
           '--no-ext-diff',
@@ -279,9 +349,12 @@ function history(project: 'Vue' | 'Flask', clone: string | undefined, cases: str
         }),
       );
     },
-    300000,
+    900000,
   );
 }
 history('Vue', process.env.YGGDRASIL_VUE, development, 'development');
 history('Vue', process.env.YGGDRASIL_VUE_HOLDOUT, vueHeldOut, 'held-out');
 history('Flask', process.env.YGGDRASIL_FLASK_HOLDOUT, flaskHeldOut, 'held-out');
+
+history('Requests', process.env.YGGDRASIL_REQUESTS_HOLDOUT, (git) => titles(git, 'Requests'), 'commit title');
+history('Express', process.env.YGGDRASIL_EXPRESS_HOLDOUT, (git) => titles(git, 'Express'), 'commit title');

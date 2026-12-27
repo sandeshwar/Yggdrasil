@@ -277,6 +277,24 @@ describe('local regression generator', () => {
       expect(() => generate({ ...target, name }, [{ args: '[12]', expected: '24' }])).toThrow();
     }
   });
+  it('keeps the control case out of the outgoing regression probe', () => {
+    const useGuard = vi.fn(),
+      useProbe = vi.fn();
+    render(<TestBuilder files={[file]} useProbe={useProbe} overwrite={false} useGuard={useGuard} />);
+    fireEvent.change(screen.getByLabelText('Expected 1'), { target: { value: '9' } });
+    fireEvent.click(screen.getByLabelText('Keep a passing case private'));
+    fireEvent.change(screen.getByLabelText('Private arguments · JSON array'), {
+      target: { value: '[6193]' },
+    });
+    fireEvent.change(screen.getByLabelText('Private expected value'), { target: { value: '12386' } });
+    fireEvent.click(screen.getByText('Generate test'));
+    expect(useGuard).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Use regression probe and private check'));
+    expect(useProbe.mock.calls[0][0]).not.toMatch(/6193|12386/);
+    expect(useGuard.mock.calls[0][0]).toContain('assert(subject(6193) === 12386);');
+    fireEvent.change(screen.getByLabelText('Private expected value'), { target: { value: '1' } });
+    expect(screen.queryByText('Use regression probe and private check')).toBeNull();
+  });
   it('requires expected values, invalidates edited examples and copies a test only on request', () => {
     const useProbe = vi.fn();
     render(<TestBuilder files={[file]} useProbe={useProbe} overwrite={false} />);

@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from 'vitest';
 import { mapFrames, parseIncident, classifyFailure, frameLimit, incidentLimit } from '../shared/incident';
+import { failureRoute, type CallTarget, type RouteStep } from '../renderer/assistant/route';
+import { localize } from '../renderer/assistant/localize';
 import { traceFailure } from '../renderer/assistant/failure';
 import type { Platform, Query } from '../shared/platform';
 import { MemoryIndex } from '../renderer/browser/memory';
@@ -124,9 +126,97 @@ describe('local failure evidence', () => {
       report.incident.values.some((item) => item.path === 'cart.ts' && item.text.includes('Possible input')),
     ).toBe(true);
     expect(report.incident.hypotheses[0].path).toBe('tax.ts');
+    expect(report.incident.route).toContainEqual(
+      expect.objectContaining({
+        path: 'cart.ts',
+        line: 2,
+        to: 'tax.ts',
+      }),
+    );
     expect(report.incident.checks.some((check) => check.path === 'tests/cart.test.ts')).toBe(true);
     expect(report.trail.some((item) => item.text.includes('charge calls tax'))).toBe(true);
     expect(JSON.stringify(report)).not.toContain('8276-PRIVATE');
     expect(controller.mock.calls.length).toBeLessThanOrEqual(45);
+    const semantic = await traceFailure(
+      api(controller),
+      { log, history: false, compiler: true },
+      signal,
+      () => {},
+    );
+    expect(semantic.steps.some((item) => item.includes('Checking TypeScript bindings across'))).toBe(true);
+    expect(semantic.incident.route.some((link) => link.call.compiler && link.path === 'cart.ts')).toBe(true);
   }, 30000);
+});
+
+it('localizes a specific statement from a distant declaration and bounds wide scans', () => {
+  const lines = [
+    'export function invoiceTotal(invoice) {',
+    '// posting a deferred discount should reduce debit',
+    ...Array(45).fill(''),
+    ' if (invoice.deferred) {',
+    '  return debit - invoice.discount;',
+    ' }',
+    '}',
+  ];
+  const hint = localize('Invoice missing deferred discount on debit', lines, 202, 202);
+  expect(hint?.line).toBe(250);
+  expect(hint?.kind).toBe('Return statement');
+  expect(JSON.stringify(hint)).not.toMatch(/discount|debit/);
+  expect(localize('debit', Array(500).fill('').concat('return debit'), 1, 1)).toBeUndefined();
+  expect(localize('debit', ['// debit', 'import debit from "./debit"'], 1, 1)).toBeUndefined();
+});
+
+it('keeps inferred lines inside a precise excerpt and preserves explicit coordinates over guesses', async () => {
+  const memory = await MemoryIndex.build({
+    name: 'demo',
+    skipped: 0,
+    files: new Map([
+      [
+        'discount.ts',
+        new Blob([
+          [
+            'export function discount(invoice) {',
+            ' // unrelated-marker',
+            ...Array(30).fill(''),
+            ' return invoice.discounts - invoice.deposit;',
+            '}',
+          ].join('\n'),
+        ]),
+      ],
+    ]),
+  });
+  await memory.loadMeanings();
+  const index = api(async (q: Query) => memory.execute(q));
+  const input = 'Missing deposit on discount';
+  const inferred = await traceFailure(index, { log: input, history: false }, signal, () => {});
+  expect(inferred.incident.hypotheses[0]).toMatchObject({ path: 'discount.ts', line: 33 });
+  expect(inferred.evidence[0].sample.text).not.toContain('unrelated-marker');
+  expect(inferred.evidence[0].sample.text).toContain('return invoice.discounts');
+  const pinned = await traceFailure(
+    index,
+    { log: input + '\\n at checkout (discount.ts:1)', history: false },
+    signal,
+    () => {},
+  );
+  expect(pinned.incident.hypotheses[0].line).toBe(1);
+  expect(pinned.evidence[0].statement).toBeUndefined();
+}, 30000);
+
+it('builds a connected route without jumping between functions in a file or repeating a cycle', () => {
+  const node = (id: string, line: number): CallTarget => ({ id, path: 'lib.ts', line, end: line + 3 });
+  const link = (from: CallTarget, to: CallTarget): RouteStep => ({
+    path: from.path,
+    line: from.line + 1,
+    call: { from, to, compiler: false },
+    text: from.id + ' to ' + to.id,
+  });
+  const root = node('root', 8),
+    unrelated = node('other', 13),
+    caller = node('caller', 20),
+    child = node('child', 25);
+  const trail = [link(unrelated, child), link(root, child), link(child, root), link(caller, root)];
+  expect(
+    failureRoute({ path: 'lib.ts', line: 10 }, [{ path: 'lib.ts', line: 21 }], trail).map((e) => e.text),
+  ).toEqual(['caller to root', 'root to child']);
+  expect(failureRoute({ path: 'lib.ts', line: 4 }, [], trail)).toEqual([]);
 });

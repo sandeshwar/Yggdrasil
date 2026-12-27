@@ -1,3 +1,4 @@
+import { Protection } from '../Protection';
 import { useState } from 'react';
 import { ShieldCheck, Download } from 'lucide-react';
 import type { BoardBridge, BoardEvent, TeamAccess } from '../../shared/board';
@@ -45,7 +46,8 @@ export function TeamSetup({
         <summary>Set up a team or join one</summary>
         <p>
           Generate a signing identity in this private application profile. Share only your public key with the
-          administrator over a trusted channel. Access to your local account allows someone to post as you.
+          administrator over a trusted channel. Access to your local account allows someone to post as you.{' '}
+          <Protection label="Signing key" />
         </p>
         {!key ? (
           <button className="small" disabled={busy} onClick={showKey}>
@@ -99,8 +101,8 @@ export function ReviewSummary({
     <div className="team-summary">
       {team && (
         <p>
-          <ShieldCheck size={15} /> Signed as <b>{team.name}</b> · {team.role} · {team.members.length}{' '}
-          {team.members.length === 1 ? 'member' : 'members'}
+          <ShieldCheck size={15} /> {team.central ? 'Connected as' : 'Signed as'} <b>{team.name}</b> ·{' '}
+          {team.role} · {team.members.length} {team.members.length === 1 ? 'member' : 'members'}
         </p>
       )}
       {latest.length > 0 && (

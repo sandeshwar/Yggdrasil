@@ -6,6 +6,7 @@ import { dataflow } from '../../shared/dataflow.js';
 import { investigate } from '../../shared/investigate.js';
 import { inspect } from '../../shared/inspection.js';
 import { knowledge } from '../../shared/knowledge.js';
+import { checkBoundaries } from '../../shared/boundaries.js';
 import { symbolPathRank } from '../../shared/search.js';
 import { detectFrameworks } from '../../shared/frameworks.js';
 import { analyze, createResolver, languageFor } from '../../main/languages/index.js';
@@ -264,6 +265,8 @@ export class MemoryIndex implements GraphSource {
         return systems(this.sources(q.dir), q);
       case 'simulation':
         return simulate(this.files(), this.edges(), q);
+      case 'boundaries':
+        return checkBoundaries(this.files(), this.edges(), q.policy, this.summary().warnings?.length);
       case 'semantic':
         if (!this.model) throw new Error('Load the local search model first.');
         if (this.meaningDir !== (q.dir ?? '')) {
@@ -307,6 +310,7 @@ export class MemoryIndex implements GraphSource {
           q,
         );
       case 'reach':
+      case 'traceSource':
       case 'fileVersion':
         throw new Error('This operation requires a desktop workspace.');
       case 'overview':

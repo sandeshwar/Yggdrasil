@@ -3,7 +3,7 @@ import { transferRecording } from './assistant/recording';
 import { useState, useEffect, useRef } from 'react';
 import { FolderOpen, Folder, BookOpen } from 'lucide-react';
 import type { Project, Progress, Workspace } from '../shared/platform';
-import { IndexRevision, api, Logo, message, Modal, number } from './ui';
+import { IndexRevision, api, Logo, message, Modal, NativeDialog, number } from './ui';
 import { Workbench, type Snapshot } from './Workbench';
 function Workspaces({ choose, desktop }: { choose: (id: string) => void; desktop: boolean }) {
   const [recent, set] = useState<Project[]>([]);
@@ -164,19 +164,25 @@ export function App({ desktop }: { desktop: boolean }) {
         </Modal>
       )}
       {busy && (
-        <div className="overlay" role="dialog" aria-modal="true" aria-label="Opening workspace">
-          <div className="loading" role="status">
+        <NativeDialog className="overlay" title="Opening workspace" cancel={() => api().cancel()}>
+          <div className="loading">
             <Logo />
-            <h3>{progress?.phase || 'Opening workspace…'}</h3>
-            <progress max={progress?.total || 1} value={progress?.total ? progress.done : undefined} />
+            <h3 role="status" aria-atomic="true">
+              {progress?.phase || 'Opening workspace…'}
+            </h3>
+            <progress
+              aria-label="Workspace indexing"
+              max={progress?.total || 1}
+              value={progress?.total ? progress.done : undefined}
+            />
             <p className="muted">
               {progress && number(progress.done) + (progress.total ? ' / ' + number(progress.total) : '')}
             </p>
-            <button autoFocus className="small" onClick={() => api().cancel()}>
+            <button className="small" onClick={() => api().cancel()}>
               Cancel
             </button>
           </div>
-        </div>
+        </NativeDialog>
       )}
       {error && (
         <Modal title="Unable to open workspace" close={() => fail('')}>

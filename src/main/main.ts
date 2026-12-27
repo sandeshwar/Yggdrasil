@@ -1,3 +1,7 @@
+import { profileKey, type ProfileKey } from './protection.js';
+import { connection } from './hub/client.js';
+import { TeamConnections } from './hub/desktop.js';
+import type { HubRequest } from '../shared/hub.js';
 import { identity, openTeam } from './team.js';
 import { Worker } from 'node:worker_threads';
 import type { CatalogShard } from '../shared/catalog.js';
@@ -18,6 +22,7 @@ import {
   ipcMain,
   Menu,
   nativeTheme,
+  safeStorage,
   session,
   type IpcMainInvokeEvent,
   type IpcMainEvent,
@@ -35,6 +40,7 @@ const entry = join(app.getAppPath(), 'dist', 'index.html');
 const dev = !app.isPackaged && process.argv.includes('--dev');
 const origin = dev ? 'http://127.0.0.1:5173/' : pathToFileURL(entry).href;
 let win: BrowserWindow | undefined;
+let rendererExits = 0;
 let active: Session | undefined;
 type OpenRequest = { owner: BrowserWindow; pending?: Session; cancelled: boolean; linkedChanged?: boolean };
 let operation: OpenRequest | undefined;
@@ -45,8 +51,11 @@ function emit(channel: string, data: unknown) {
 const inspector = new NodeDebugger((state) => emit('debug:state', state));
 const feed = new AgentFeed((id) => emit('feed:change', id));
 const telemetry = new TraceReceiver((id) => emit('telemetry:change', id));
+let profileSecret: ProfileKey;
 const board = new ReviewBoard();
+const connections = new TeamConnections();
 function closeConnections() {
+  connections.close();
   board.close();
   telemetry.close();
   inspector.close();
@@ -210,6 +219,7 @@ async function open(id: unknown) {
         if (current()) owner.webContents.send('project:progress', p);
       },
       info.id === 'demo' ? undefined : onUpdate,
+      profileSecret,
     );
     request.pending = candidate;
     if (previous && !resume) candidate.status(false);
@@ -277,7 +287,26 @@ function show() {
     },
   });
   win = window;
-  window.webContents.on('render-process-gone', closeConnections);
+  window.webContents.on('render-process-gone', async (_, details) => {
+    closeConnections();
+    if (details.reason === 'clean-exit' || window.isDestroyed() || win !== window) return;
+    rendererExits++;
+    cancel();
+    assistant.reset();
+    const choice = await dialog.showMessageBox(window, {
+      type: 'warning',
+      title: 'Workspace stopped',
+      message: 'The workspace window closed unexpectedly.',
+      detail:
+        'The application disconnected active sessions. Unsaved drafts may be lost. Reopen Yggdrasil and check your files before retrying any edits.',
+      buttons: ['Close', 'Reopen'],
+      defaultId: 1,
+      cancelId: 0,
+    });
+    if (window.isDestroyed() || win !== window) return;
+    if (choice.response === 1) window.webContents.reload();
+    else window.close();
+  });
   window.webContents.on('did-start-loading', closeConnections);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
@@ -305,6 +334,11 @@ function show() {
 if (!app.requestSingleInstanceLock()) app.quit();
 else
   app.whenReady().then(async () => {
+    profileSecret = profileKey(data, safeStorage);
+    ipcMain.handle('profile:protection', (e) => {
+      check(e);
+      return profileSecret === 'locked' ? 'locked' : profileSecret ? 'protected' : 'local';
+    });
     try {
       const paths: unknown = JSON.parse(await readFile(recentPath, 'utf8'));
       if (Array.isArray(paths))
@@ -342,6 +376,23 @@ else
       if (!active || operation || active.project.id !== id) throw new Error('Reopen your workspace.');
       return active;
     }
+    ipcMain.handle('project:diagnostics', (e, id) => {
+      check(e);
+      const current = requireWorkspace(id);
+      const { enabled, watching, limited, updating } = current.status();
+      return {
+        schema: 1,
+        version: app.getVersion(),
+        runtime: process.versions.electron,
+        platform: process.platform,
+        arch: process.arch,
+        packaged: app.isPackaged,
+        rendererExits,
+        mainMiB: Math.ceil(process.memoryUsage().rss / 1048576),
+        monitor: { enabled, watching, limited, updating },
+        index: current.metrics.summary(),
+      };
+    });
     async function linkedSystems(id: string, dir: string) {
       const current = requireWorkspace(id);
       const sessions = repositories
@@ -367,6 +418,49 @@ else
       const current = requireWorkspace(id);
       if (enabled !== undefined) repositories.monitor(enabled);
       return repositories.status(current.status(enabled));
+    });
+    async function chooseService(id: string, reviews: boolean) {
+      const owner = win;
+      const original = requireWorkspace(id);
+      if (!owner || id === 'demo') throw new Error('Open a local checkout first.');
+      const picker = await dialog.showOpenDialog(owner, {
+        title: 'Choose a private team connection',
+        properties: ['openFile'],
+        filters: [{ name: 'Team connection', extensions: ['json'] }],
+      });
+      if (picker.canceled || !picker.filePaths[0]) return;
+      if (win !== owner || requireWorkspace(id) !== original) throw new Error('Workspace changed.');
+      const config = connection(
+        picker.filePaths[0],
+        repositories.list().map((r) => repositories.resolve(r.alias).root),
+      );
+      const result = await dialog.showMessageBox(owner, {
+        type: 'question',
+        title: 'Connect to team service',
+        message: reviews ? 'Use this team review board?' : 'Search these team indexes?',
+        detail:
+          config.endpoint +
+          '\n\n' +
+          (reviews
+            ? 'Review project ' +
+              config.project +
+              '. Posted notes, paths, line numbers and file fingerprints will be shared with project members.'
+            : 'Your submitted symbol searches and filters go to this service. No source files are uploaded.') +
+          ' The access token stays in this session. Verify the address before connecting.',
+        buttons: ['Cancel', 'Connect'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (win !== owner || requireWorkspace(id) !== original) throw new Error('Workspace changed.');
+      if (result.response === 1) return config;
+    }
+    ipcMain.handle('hub:request', async (e, req: HubRequest) => {
+      check(e);
+      const original = requireWorkspace(req?.workspace);
+      if (req.workspace === 'demo') throw new Error('Open a local checkout first.');
+      const result = await connections.request(req, () => chooseService(req.workspace, false));
+      if (requireWorkspace(req.workspace) !== original) throw new Error('Workspace changed.');
+      return result;
     });
     let loadingCatalog = false;
     ipcMain.handle('catalog:open', async (e, id) => {
@@ -443,7 +537,7 @@ else
       check(e);
       requireWorkspace(id);
       if (id === 'demo') throw new Error('Open a local workspace first.');
-      return identity(data).key;
+      return identity(data, profileSecret).key;
     });
     ipcMain.handle('board:request', (e, req: BoardRequest) => {
       check(e);
@@ -454,70 +548,82 @@ else
         if (win !== owner || requireWorkspace(req.workspace) !== session)
           throw new Error('Reopen the review board.');
       }
-      return board.request(req, {
+      const version = async (path: string) => {
+        if (
+          req.kind === 'publish' &&
+          req.change.line &&
+          !((await session.query({ type: 'source', path, start: req.change.line, count: 1 })) as string[])
+            .length
+        )
+          throw new Error('Choose a line within the current file.');
+        return (await session.query({ type: 'fileVersion', path })) as string;
+      };
+      return connections.review(
+        req,
+        () => chooseService(req.workspace, true),
         current,
-        team: async () => {
-          const result = await dialog.showOpenDialog(owner, {
-            title: 'Choose a trusted local team roster',
-            properties: ['openFile'],
-            filters: [{ name: 'Team roster', extensions: ['json'] }],
-          });
-          current();
-          if (result.canceled || !result.filePaths[0]) return;
-          const team = openTeam(data, result.filePaths[0]);
-          const answer = await dialog.showMessageBox(owner, {
-            type: 'question',
-            title: 'Verify project access',
-            message: 'Use this trusted roster?',
-            detail:
-              result.filePaths[0] +
-              '\n\nProject ' +
-              team.access.project +
-              '\n' +
-              team.access.name +
-              ' · ' +
-              team.access.role +
-              ' · ' +
-              team.access.members.length +
-              ' members\n\nChoose a roster supplied independently by a trusted administrator. Anyone who controls it can assign names and roles.',
-            buttons: ['Cancel', 'Choose board folder'],
-            defaultId: 0,
-            cancelId: 0,
-          });
-          if (answer.response === 1) return team;
-        },
-        protectedRoots: () => [data, ...repositories.list().map((r) => repositories.resolve(r.alias).root)],
-        version: async (path) => {
-          if (
-            req.kind === 'publish' &&
-            req.change.line &&
-            !((await session.query({ type: 'source', path, start: req.change.line, count: 1 })) as string[])
-              .length
-          )
-            throw new Error('Choose a line within the current file.');
-          return (await session.query({ type: 'fileVersion', path })) as string;
-        },
-        choose: async () => {
-          const { filePaths, canceled } = await dialog.showOpenDialog(owner, {
-            title: 'Select a trusted review folder',
-            properties: ['openDirectory'],
-          });
-          if (canceled || !filePaths[0]) return;
-          current();
-          const answer = await dialog.showMessageBox(owner, {
-            type: 'question',
-            title: 'Connect review board?',
-            message: 'Use a review board in this folder?',
-            detail:
-              'Yggdrasil reads and creates records inside “Yggdrasil reviews”. Anyone with folder access may read or change names, file paths, revision fingerprints and notes. Use a trusted shared folder.\n\n' +
-              filePaths[0],
-            buttons: ['Cancel', 'Connect'],
-            defaultId: 0,
-            cancelId: 0,
-          });
-          if (answer.response === 1) return filePaths[0];
-        },
-      });
+        version,
+        () =>
+          board.request(req, {
+            current,
+            team: async () => {
+              const result = await dialog.showOpenDialog(owner, {
+                title: 'Choose a trusted local team roster',
+                properties: ['openFile'],
+                filters: [{ name: 'Team roster', extensions: ['json'] }],
+              });
+              current();
+              if (result.canceled || !result.filePaths[0]) return;
+              const team = openTeam(data, result.filePaths[0], profileSecret);
+              const answer = await dialog.showMessageBox(owner, {
+                type: 'question',
+                title: 'Verify project access',
+                message: 'Use this trusted roster?',
+                detail:
+                  result.filePaths[0] +
+                  '\n\nProject ' +
+                  team.access.project +
+                  '\n' +
+                  team.access.name +
+                  ' · ' +
+                  team.access.role +
+                  ' · ' +
+                  team.access.members.length +
+                  ' members\n\nChoose a roster supplied independently by a trusted administrator. Anyone who controls it can assign names and roles.',
+                buttons: ['Cancel', 'Choose board folder'],
+                defaultId: 0,
+                cancelId: 0,
+              });
+              if (answer.response === 1) return team;
+            },
+            protectedRoots: () => [
+              data,
+              ...repositories.list().map((r) => repositories.resolve(r.alias).root),
+            ],
+            version,
+            choose: async () => {
+              const { filePaths, canceled } = await dialog.showOpenDialog(owner, {
+                title: 'Select a trusted review folder',
+                properties: ['openDirectory'],
+              });
+              if (canceled || !filePaths[0]) return;
+              current();
+              const answer = await dialog.showMessageBox(owner, {
+                type: 'question',
+                title: 'Connect review board?',
+                message: 'Use a review board in this folder?',
+                detail:
+                  'Yggdrasil reads and creates records inside “Yggdrasil reviews”. Anyone with folder access may read or change names, file paths, revision fingerprints and notes. Use a trusted shared folder.\n\n' +
+                  filePaths[0],
+                buttons: ['Cancel', 'Connect'],
+                defaultId: 0,
+                cancelId: 0,
+              });
+              if (answer.response === 1) return filePaths[0];
+            },
+          }),
+        () => board.close(),
+      );
     });
     ipcMain.handle('telemetry:request', (e, req) => {
       check(e);

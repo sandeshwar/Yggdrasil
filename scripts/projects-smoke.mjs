@@ -1,6 +1,10 @@
 import { displayFlags } from './display.mjs';
 // Exercise all operations inside disposable project, profile and share directories.
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { hubServer } from '../dist-electron/main/main/hub/server.js';
+import { hashed } from '../dist-electron/main/main/hub/access.js';
+import { Client } from '../dist-electron/main/main/hub/client.js';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
@@ -16,12 +20,49 @@ const root = join(dir, 'web'),
   provider = join(dir, 'billing'),
   policy = join(dir, 'team.json');
 const project = randomUUID();
+const connection = join(dir, 'connection.json');
+const ci = randomUUID(),
+  account = randomUUID();
+const server = hubServer(':memory:', () =>
+  JSON.stringify({
+    retentionDays: 10,
+    members: [
+      { name: 'qa', tokenHash: hashed(account), projects: { cart: 'reviewer' } },
+      { name: 'ci', tokenHash: hashed(ci), projects: { cart: 'publisher' } },
+    ],
+  }),
+);
 let app, page;
 async function shot(name) {
   if (page && process.env.YGGDRASIL_SCREENSHOTS)
-    await page.screenshot({ path: join(process.env.YGGDRASIL_SCREENSHOTS, name + '.png') });
+    await page.screenshot({
+      animations: 'disabled',
+      path: join(process.env.YGGDRASIL_SCREENSHOTS, name + '.png'),
+    });
 }
 try {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const endpoint = 'http://127.0.0.1:' + server.address().port;
+  const worker = new Client({ endpoint, project: 'cart', token: ci });
+  await writeFile(connection, JSON.stringify({ endpoint, project: 'cart', token: account }), { mode: 0o600 });
+  const { generation } = await worker.send({
+    kind: 'begin',
+    project: 'cart',
+    revision: 'd'.repeat(40),
+    files: 12,
+    expected: 1,
+    partial: false,
+  });
+  await worker.send({
+    kind: 'append',
+    project: 'cart',
+    generation,
+    offset: 0,
+    definitions: [{ name: 'calculateDelivery', path: 'checkout/delivery.ts', line: 27 }],
+  });
+  await worker.send({ kind: 'commit', project: 'cart', generation });
+  worker.close();
   for (const folder of [root, shared, catalog, provider]) await mkdir(folder);
   await writeFile(
     join(root, 'package.json'),
@@ -58,12 +99,13 @@ try {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [paths.shift()] });
       dialog.showMessageBox = async (_, opts) => ({
         response:
-          opts.defaultId === 0 && ['Verify project access', 'Connect review board?'].includes(opts.title)
+          opts.defaultId === 0 &&
+          ['Verify project access', 'Connect review board?', 'Connect to team service'].includes(opts.title)
             ? 1
             : 0,
       });
     },
-    [root, policy, shared, catalog],
+    [root, policy, shared, connection, catalog, connection],
   );
   await page.locator('.workspace').click();
   await page.locator('.choice').first().click();
@@ -92,6 +134,15 @@ try {
   await page.locator('.team-summary summary').click();
   await page.getByText('1 open · 0 blocked · 0 reviewed', { exact: true }).waitFor();
   await shot('signed-reviews');
+  await button('Disconnect').click();
+  await button('Connect team board').click();
+  await page.getByText(/Connected as/).waitFor();
+  await page.getByRole('textbox', { name: 'Review note' }).fill('Check the published delivery rate.');
+  await button('Request review').click();
+  await page.getByText('Check the published delivery rate.', { exact: true }).waitFor();
+  await page.getByText('1 open · 0 reviewed · 1 recent update', { exact: true }).waitFor();
+  await page.locator('.board h2').first().scrollIntoViewIfNeeded();
+  await shot('central-board');
   await tab('Architecture');
   await button('Catalog').click();
   await button('Import folder').click();
@@ -109,14 +160,28 @@ try {
   await button('Clear imports').click();
   await page.getByRole('searchbox', { name: 'Search catalog' }).fill('price');
   await page.getByText('No symbol matches in this sample.').waitFor();
+  await button('Team search').click();
+  await button('Connect team search').click();
+  await page.getByLabel('Team symbol prefix').fill('calc');
+  await button('Search team').click();
+  await page.getByText('calculateDelivery', { exact: true }).waitFor();
+  await shot('team-search');
+  await page.setViewportSize({ width: 880, height: 620 });
+  await page.getByLabel('Theme', { exact: true }).selectOption('light');
+  await shot('team-search-small');
+  assert(await page.locator('.hub-search').evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  await page.locator('.hub-search').getByRole('button', { name: 'Disconnect' }).click();
+  await button('Connect team search').waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    'Verified managed review enrollment, signed annotations, reviewer workload, CLI snapshot import, version resolution and symbol search in light and dark themes.',
+    'Verified team service search and review posting, managed review enrollment, signed annotations, reviewer workload, CLI snapshot import, version resolution and symbol search in light and dark themes.',
   );
 } catch (e) {
   await shot('projects-error').catch(() => {});
   throw e;
 } finally {
   await app?.close();
+  server.closeAllConnections();
+  server.close();
   await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 }

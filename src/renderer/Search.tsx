@@ -1,5 +1,5 @@
 import { AskAuri } from './AskAuri';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { File, CodeXml, Brain, Search, Terminal, TextSearch, ArrowDownLeft } from 'lucide-react';
 import type { Hit, SearchMode } from '../shared/platform';
 import { RESULT_LIMIT } from '../shared/platform';
@@ -77,6 +77,7 @@ export function Finder({
   ask?: (hit: Hit) => void;
   close: () => void;
 }) {
+  const helpId = useId();
   const [mode, change] = useState(initial.mode);
   const [input, set] = useState(initial.mode === 'stack' ? stackText : initial.query || '');
   const [index, pick] = useState(0);
@@ -139,12 +140,19 @@ export function Finder({
       <div
         className="finder"
         onKeyDown={(e) => {
-          if (!hits?.length) return;
-          if (e.key === 'Enter' && !stack && e.target === field.current) {
+          if (
+            !hits?.length ||
+            e.nativeEvent.isComposing ||
+            e.defaultPrevented ||
+            stack ||
+            e.target !== field.current
+          )
+            return;
+          if (e.key === 'Enter') {
             e.preventDefault();
             open(hits[index] ?? hits[0]);
           }
-          if (!stack && ['ArrowDown', 'ArrowUp'].includes(e.key)) {
+          if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
             e.preventDefault();
             pick((index + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length);
           }
@@ -177,6 +185,7 @@ export function Finder({
         {stack ? (
           <textarea
             autoFocus
+            aria-label="Stack trace"
             rows={5}
             maxLength={24000}
             value={input}
@@ -195,6 +204,8 @@ export function Finder({
             <Search size={17} />
             <input
               ref={field}
+              aria-label={'Search ' + mode}
+              aria-describedby={helpId}
               maxLength={256}
               placeholder={
                 meaning
@@ -233,6 +244,7 @@ export function Finder({
               const hit = (
                 <button
                   ref={i === index ? active : null}
+                  aria-current={!stack && i === index ? 'true' : undefined}
                   key={i}
                   className={i === index ? 'current' : ''}
                   title={stack ? h.path + ' · L' + h.line : undefined}
@@ -277,7 +289,23 @@ export function Finder({
             })
           )}
         </div>
-        <footer>
+        <span className="sr-only" role="status" aria-atomic="true">
+          {hits &&
+            (hits.length
+              ? stack
+                ? hits.length + ' matching frames'
+                : index +
+                  1 +
+                  ' of ' +
+                  hits.length +
+                  ' · ' +
+                  hits[index]?.label +
+                  ' · ' +
+                  hits[index]?.path +
+                  (hits[index]?.line ? ' · line ' + hits[index].line : '')
+              : 'No matches')}
+        </span>
+        <footer id={helpId}>
           {hits?.length ?? 0}
           {hits?.length === RESULT_LIMIT ? '+' : ''} {hits?.length === 1 ? 'result' : 'results'}{' '}
           {meaning && semantic.data

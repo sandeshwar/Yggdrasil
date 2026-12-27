@@ -56,10 +56,13 @@ try {
   const failure =
     'TypeError: Cannot read properties of undefined (reading total)\n    at tax (/build/tax.ts:2:15)\n    at charge (/build/cart.ts:2:38)\n    at run (runner.js:4:7)';
   await log.fill(failure);
+  await page.getByLabel('Check JS and TS compiler links').check();
   await button('Trace locally').click();
   await page.getByText('Reported locations · 2 of 3 matched').waitFor();
   await page.getByText('Recent changes', { exact: true }).waitFor();
   await page.getByText('How to verify', { exact: true }).waitFor();
+  await page.getByText(/Candidate call path ·/).waitFor();
+  await page.getByText(/Checking TypeScript bindings across/).waitFor({ state: 'attached' });
   const select = page.getByLabel('Select tax.ts', { exact: true });
   assert(!(await select.isChecked()));
   await page.getByLabel('Select cart.test.ts', { exact: true }).waitFor();
@@ -95,6 +98,7 @@ try {
   await question.fill('Reproduce a missing order and test the fallback.');
   await button('Build regression test').click();
   await page.getByText('Evidence · 1 of 8').waitFor();
+  await page.getByText('Investigate tax.ts · L2', { exact: true }).waitFor();
   assert.equal(
     await page.getByRole('textbox', { name: 'Bug report', exact: true }).inputValue(),
     'Reproduce a missing order and test the fallback.',
@@ -109,7 +113,7 @@ try {
   await capture('incident-reproduction');
   assert.deepEqual(errors, []);
   console.log(
-    'Verified incident mapping, Git changes, redacted history, fresh approvals, stale reset and local reproduction.',
+    'Verified incident mapping, compiler call path, Git changes, redacted history, fresh approvals, stale reset and local reproduction.',
   );
 } catch (error) {
   await capture('incident-error').catch(() => {});

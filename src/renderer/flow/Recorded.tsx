@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Radio, ArrowUp, ChevronLeft, ChevronRight, FileUp, MessageSquareText, X } from 'lucide-react';
 import type { IncidentInput, RuntimeSummary } from '../assistant/failure';
 import { traceFile } from '../../shared/requests';
 import type { ReactNode } from 'react';
 import { captures, duration, TRACE_PAGE_SIZE as page, type Capture } from './captures';
 import type { RecordedSpan, RecordedTrace } from '../../shared/otlp';
+import { compareTraces } from '../../shared/traceComparison';
+import { TraceComparison, comparedSpan } from './TraceComparison';
+import { useDeployment } from './Deployment';
 import { traceTiming } from '../../shared/traceTiming';
 import { resolveLocation } from '../Search';
-import { api, number, type Go } from '../ui';
+import { api, IndexRevision, number, type Go } from '../ui';
 import './recorded.css';
 import { LiveTraces } from './LiveTraces';
 
@@ -206,7 +209,7 @@ export function Recorded({
         view ? (
           view(capture, save)
         ) : (
-          <Waterfall capture={capture} go={go} save={save} ask={ask} />
+          <Waterfall workspace={id} capture={capture} go={go} save={save} ask={ask} />
         )
       ) : (
         <p className="flow-note">
@@ -225,7 +228,9 @@ function Jump({
   go,
   ask,
   runtime,
+  workspace,
 }: {
+  workspace: string;
   span: RecordedSpan;
   go: Go;
   ask?: Ask;
@@ -233,13 +238,26 @@ function Jump({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState('');
-  if (!span.source) return <small>No recorded source location</small>;
+  const { verify, blocked, note } = useDeployment(workspace, span.revision);
+  if (!span.source)
+    return (
+      <>
+        {span.revision !== undefined && (
+          <small>
+            {span.revision
+              ? 'Reported commit ' + span.revision.slice(0, 10)
+              : 'Invalid or conflicting revision'}
+          </small>
+        )}
+        <small>No recorded source location</small>
+      </>
+    );
   const { file, line } = span.source;
-  async function jump(button: HTMLButtonElement, view: 'Source' | 'Assist') {
+  async function jump(button: HTMLButtonElement, view: 'Source' | 'Assist' | 'Verify') {
     setBusy(true);
     fail('');
     try {
-      if (view === 'Assist' && ask) {
+      if ((view === 'Assist' && ask) || span.revision !== undefined) {
         const decoded = decodeURIComponent(file.replace(/[?#].*$/, ''));
         if (!traceFile(decoded)) throw new Error('Unsupported source location.');
       }
@@ -249,6 +267,8 @@ function Jump({
         fail('No unique source match in this workspace.');
         return;
       }
+      if (!(await verify({ repo: 'r0', path: hit.path, line })) || !button.isConnected) return;
+      if (view === 'Verify') return;
       if (view === 'Assist' && ask) {
         const detail = await api().query({ type: 'detail', path: hit.path });
         if (detail.lines < line) {
@@ -262,7 +282,10 @@ function Jump({
           return;
         }
         // Never carry span names, service labels, IDs, raw paths or attributes.
-        ask(hit.path, line, { stackText: '', runtime });
+        ask(hit.path, line, {
+          stackText: '',
+          runtime: span.revision ? { ...runtime, sourceChecked: true } : runtime,
+        });
       } else go(hit.path, view, hit.line);
     } catch {
       fail('Could not look up this location.');
@@ -272,10 +295,16 @@ function Jump({
   }
   return (
     <>
+      {note}
+      {span.revision && !blocked && (
+        <button className="small" disabled={busy} onClick={(e) => jump(e.currentTarget, 'Verify')}>
+          Check revision
+        </button>
+      )}
       <button
         className="small"
         title={file + ' · L' + line}
-        disabled={busy}
+        disabled={busy || blocked}
         onClick={(e) => jump(e.currentTarget, 'Source')}
       >
         Open source
@@ -287,7 +316,7 @@ function Jump({
             ? 'Investigate this indexed location with local timing and status'
             : 'Ask Auri about this source location without sharing trace data'
         }
-        disabled={busy}
+        disabled={busy || blocked}
         onClick={(e) => jump(e.currentTarget, 'Assist')}
       >
         <MessageSquareText size={15} /> {ask ? 'Investigate span' : 'Ask Auri'}
@@ -302,18 +331,28 @@ function Jump({
 }
 
 function Waterfall({
+  workspace,
   capture,
   save,
   go,
   ask,
 }: {
+  workspace: string;
   capture: Capture;
   save: (next: Capture) => void;
   go: Go;
   ask?: Ask;
 }) {
-  const { traces, index, service, selected, offset } = capture;
+  const { traces, index, baseline, service, selected, offset } = capture;
+  const generation = useContext(IndexRevision);
   const trace = traces[index];
+  const comparison = useMemo(
+    () =>
+      baseline !== undefined && traces[baseline] && baseline !== index
+        ? compareTraces(trace, traces[baseline])
+        : undefined,
+    [index, baseline, trace, traces],
+  );
   const rows = useMemo(
     () => (service ? trace.spans.filter((s) => s.service === service) : trace.spans),
     [trace, service],
@@ -323,6 +362,8 @@ function Waterfall({
   const parent = trace.spans.find((s) => s.id === current.parent);
   const timings = useMemo(() => traceTiming(trace), [trace]);
   const timing = timings.get(current.id)!;
+  const compared = comparison?.selected(current.id);
+  const context = comparedSpan(compared);
   const longest = useMemo(
     () => rows.reduce((best, row) => (timings.get(row.id)!.self > timings.get(best.id)!.self ? row : best)),
     [timings, rows],
@@ -337,7 +378,7 @@ function Waterfall({
     update({ service, offset: 0, selected: first.id });
   }
   function changeTrace(index: number) {
-    update({ index, offset: 0, service: '', selected: traces[index].spans[0].id });
+    update({ index, baseline: undefined, offset: 0, service: '', selected: traces[index].spans[0].id });
   }
   function jump(span: RecordedSpan) {
     const visible = rows.indexOf(span);
@@ -386,6 +427,13 @@ function Waterfall({
           Partial trace. {number(trace.missing)} parent links point outside this recording.
         </p>
       )}
+      <TraceComparison
+        capture={capture}
+        selected={current}
+        jump={jump}
+        change={(baseline) => update({ baseline })}
+        comparison={comparison}
+      />
       <div className="recorded-selection">
         <strong className="wrap">{current.name}</strong>
         <p className="wrap">
@@ -396,6 +444,19 @@ function Waterfall({
           {duration(timing.self)} estimated self time · wall time outside {timing.children} recorded child{' '}
           {timing.children === 1 ? 'span' : 'spans'}
         </p>
+        {context && (
+          <p className="flow-note">
+            Baseline {context.status} · {context.baseline} elapsed · {context.delta} elapsed change ·{' '}
+            {context.selfDelta} self time change
+          </p>
+        )}
+        {compared && !context && (
+          <p className="flow-note">
+            {!compared.baseline
+              ? 'This operation path is absent from the baseline.'
+              : 'Repeated calls in this path are compared as a group.'}
+          </p>
+        )}
         {timing.clipped && (
           <p className="flow-note warning">Child timing extends outside this span. Check service clocks.</p>
         )}
@@ -406,7 +467,15 @@ function Waterfall({
         )}
         <div className="recorded-actions">
           <Jump
-            key={JSON.stringify([trace.id, current.id, current.source])}
+            key={JSON.stringify([
+              trace.id,
+              current.id,
+              current.source,
+              current.revision,
+              baseline,
+              generation,
+            ])}
+            workspace={workspace}
             span={current}
             go={go}
             ask={ask}
@@ -415,7 +484,11 @@ function Waterfall({
               self: duration(timing.self),
               status: current.status,
               longest: current === longest,
-              uncertain: timing.clipped || trace.missing > 0,
+              uncertain:
+                timing.clipped ||
+                trace.missing > 0 ||
+                !!(context && (compared?.baseline?.clipped || traces[baseline!].missing)),
+              ...(context && { compared: context }),
             }}
           />
           <button

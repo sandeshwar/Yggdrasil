@@ -23,6 +23,7 @@ export type Trial = Batch & {
   snapshots: Snapshot[];
   verified: boolean;
   fixedProbe?: string;
+  fixedGuard?: string;
   suiteFailed?: boolean;
   packages: Record<string, string>;
 };

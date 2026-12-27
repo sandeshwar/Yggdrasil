@@ -1,10 +1,12 @@
 import { describeCatalog } from './catalog.js';
+import { compilerCache, clearCompilerCache } from './compiler.js';
 import { reach } from './reach.js';
 import type { ReachQuery } from '../../shared/reach.js';
 import { StaticModel, DEFAULT_MODEL } from 'mini-semantic-search';
 import { SemanticIndex, semanticSearch, type Document } from '../../shared/meaning.js';
 import type { RecallQuery } from '../../shared/recall.js';
-import { recall } from './recall.js';
+import type { ProfileKey } from '../protection.js';
+import { recall, protectNotes } from './recall.js';
 import { buildGraph } from '../../shared/graph.js';
 import fs from 'node:fs';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
@@ -27,15 +29,19 @@ export class WorkspaceIndex {
   private readonly incoming: StatementSync;
   private readonly outgoing: StatementSync;
   private readonly info: StatementSync;
+  readonly cacheCompiler?: ReturnType<typeof compilerCache>;
   private meanings?: SemanticIndex;
   private meaningDir = '';
 
-  constructor(root: string, dbPath: string) {
+  private readonly noteKey: ProfileKey;
+  constructor(root: string, dbPath: string, key?: ProfileKey) {
     this.root = fs.realpathSync.native(root);
     if (!fs.statSync(this.root).isDirectory()) throw new Error('Select a workspace directory.');
     this.db = new DatabaseSync(dbPath);
     try {
       initialize(this.db, this.root);
+      this.noteKey = protectNotes(this.db, this.root, key);
+      if (dbPath !== ':memory:') this.cacheCompiler = compilerCache(this.db);
       this.db.function('symbol_path_rank', { deterministic: true }, (file) => symbolPathRank(String(file)));
       this.info = this.db.prepare('SELECT path, language, lines, bytes, stamp FROM files WHERE path=?');
       this.incoming = this.db.prepare(
@@ -69,6 +75,9 @@ export class WorkspaceIndex {
     hints?: string[],
   ): Summary {
     const summary = scan(this.db, this.root, progress, cancelled, this.incremental, hints);
+    const changes = this.incremental.changes;
+    if (this.cacheCompiler && changes && (changes.removed.length || changes.total > 256))
+      clearCompilerCache(this.db);
     if (!hints || this.incremental.changes) {
       this.meanings = undefined;
       this.latestChanges = this.incremental.changes;
@@ -77,6 +86,13 @@ export class WorkspaceIndex {
     return summary;
   }
 
+  // For isolated CI checkout workers. Export metadata only and stream in index order.
+  *catalogDefinitions() {
+    const statement = this.db.prepare('SELECT path,name,line FROM symbols ORDER BY id');
+    for (const row of statement.iterate()) {
+      yield { path: String(row.path), name: String(row.name), line: Number(row.line) };
+    }
+  }
   catalog(id: string) {
     return describeCatalog(this.db, id, (path) => this.readSource(path));
   }
@@ -170,12 +186,12 @@ export class WorkspaceIndex {
     if (withMemory)
       result.memories = this.meanings.related(
         query,
-        recall(this.db, { type: 'recall', workspace: 'current', action: 'list' }),
+        recall(this.db, { type: 'recall', workspace: 'current', action: 'list' }, this.noteKey),
       );
     return result;
   }
   recall(q: RecallQuery) {
-    return recall(this.db, q);
+    return recall(this.db, q, this.noteKey);
   }
 
   private file(path: string) {

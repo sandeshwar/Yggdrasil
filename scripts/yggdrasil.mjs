@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
+import { cacheFile } from './cache.mjs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -29,6 +28,7 @@ Use workspace-relative paths with / separators.
 --limit N     Maximum search results, graph nodes, directory entries or lines (1–500, default 80)
 --depth N     Graph radius (1–4, default 2)
 --callers     Follow incoming links in a knowledge graph
+--semantic    Include TypeScript compiler relationships in a JS/TS knowledge graph
 --exclude-types   Skip explicit type-only links for impact and trace
 --no-cache    Index in memory for this command only
 --help        Show this help`;
@@ -40,47 +40,12 @@ function number(input, name, min, max) {
   return Number(input);
 }
 
-function inside(root, dest) {
-  const rel = path.relative(root, dest);
-  return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
-}
-
-function cacheFile(root) {
-  const cacheRoot =
-    process.env.YGGDRASIL_CACHE_DIR || process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache');
-  if (!path.isAbsolute(cacheRoot)) throw new Error('Choose an absolute cache directory or use --no-cache.');
-  const dir = path.join(cacheRoot, 'yggdrasil-cli');
-  // Resolve existing ancestors first to reject an in-repo symlink destination
-  // before creating even the cache directory.
-  let existing = dir;
-  while (!fs.existsSync(existing)) {
-    const parent = path.dirname(existing);
-    if (parent === existing) throw new Error('Cache volume unavailable.');
-    existing = parent;
-  }
-  const destination = path.resolve(fs.realpathSync.native(existing), path.relative(existing, dir));
-  if (inside(root, dir) || inside(root, destination)) {
-    throw new Error('Cache must be outside the workspace. Set YGGDRASIL_CACHE_DIR or use --no-cache.');
-  }
-  fs.mkdirSync(destination, { recursive: true, mode: 0o700 });
-  const stat = fs.lstatSync(destination);
-  if (
-    fs.realpathSync.native(destination) !== destination ||
-    !stat.isDirectory() ||
-    (process.getuid && (stat.uid !== process.getuid() || stat.mode & 0o077))
-  ) {
-    throw new Error('Use a private cache directory or --no-cache.');
-  }
-  const file = path.join(destination, createHash('sha256').update(root).digest('hex') + '.sqlite');
-  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('Invalid cache file.');
-  return file;
-}
-
 async function main() {
   const { values, positionals } = parseArgs({
     options: {
       'no-cache': { type: 'boolean' },
       callers: { type: 'boolean' },
+      semantic: { type: 'boolean' },
       'exclude-types': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
       limit: { type: 'string', default: '80' },
@@ -113,6 +78,7 @@ async function main() {
     ['architecture', [0, 1]],
   ]);
   if (values.callers && command !== 'knowledge') throw new Error('--callers requires knowledge.');
+  if (values.semantic && command !== 'knowledge') throw new Error('--semantic requires knowledge.');
   const excludeTypes = values['exclude-types'];
   if (excludeTypes && !['impact', 'trace'].includes(command))
     throw new Error('--exclude-types is supported for impact and trace only.');
@@ -169,6 +135,7 @@ async function main() {
           line: second ? number(second, 'line', 1, 2000000) : undefined,
           depth,
           direction: values.callers ? 'in' : 'out',
+          semantic: values.semantic,
         };
         validate(q);
         return knowledge(index, q);

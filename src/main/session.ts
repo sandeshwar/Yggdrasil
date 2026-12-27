@@ -1,8 +1,10 @@
+import { SessionMetrics } from './metrics.js';
 import { Worker } from 'node:worker_threads';
 import type { IndexStatus, Progress, Query, Workspace, Project, Results } from '../shared/platform.js';
 import { validate } from './validation.js';
 
 type Pending = {
+  started: number;
   resolve: (value: unknown) => void;
   reject: (e: Error) => void;
   timer?: ReturnType<typeof setTimeout>;
@@ -12,6 +14,7 @@ type Pending = {
 
 // Each workspace owns its worker, SQL connection, cancellation flag and pending requests.
 export class Session {
+  readonly metrics = new SessionMetrics();
   private readonly worker: Worker;
   private readonly flag = new Int32Array(new SharedArrayBuffer(4));
   private pending = new Map<number, Pending>();
@@ -64,9 +67,10 @@ export class Session {
     dbPath: string,
     onProgress: (p: Progress) => void,
     private onUpdate?: (status: IndexStatus) => void,
+    profileKey?: import('./protection.js').ProfileKey,
   ) {
     this.worker = new Worker(new URL('./worker.js', import.meta.url), {
-      workerData: { root, dbPath, signal: this.flag, continuous: !!onUpdate },
+      workerData: { root, dbPath, profileKey, signal: this.flag, continuous: !!onUpdate },
       resourceLimits: { maxOldGenerationSizeMb: 1536, stackSizeMb: 8 },
     });
     this.worker.on('message', ({ id, progress, error, result, monitor, dirty }) => {
@@ -90,6 +94,7 @@ export class Session {
       if (!entry) return;
       this.pending.delete(id);
       clearTimeout(entry.timer);
+      this.metrics.observe(!entry.query, performance.now() - entry.started, !!error);
       if (error) entry.reject(new Error(error));
       else entry.resolve(result);
       this.dispatchNext();
@@ -103,7 +108,13 @@ export class Session {
     if (this.pending.size >= 128) return Promise.reject(new Error('Index busy. Please retry.'));
     const id = ++this.serial;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve: (value) => resolve(value as T), reject, query, hints });
+      this.pending.set(id, {
+        started: performance.now(),
+        resolve: (value) => resolve(value as T),
+        reject,
+        query,
+        hints,
+      });
       if (this.pending.size === 1) this.dispatchNext();
     });
   }
@@ -152,6 +163,7 @@ export class Session {
     this.cancel();
     for (const entry of this.pending.values()) {
       clearTimeout(entry.timer);
+      this.metrics.observe(!entry.query, performance.now() - entry.started, true);
       entry.reject(new Error(message));
     }
     this.pending.clear();

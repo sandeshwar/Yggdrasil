@@ -27,3 +27,9 @@ For staging and verifying signed archives, checking for updates from a local man
 The output is a host-native application folder. Verify final archives with checksums from a trusted source. Protect the unpacked application, private index, logs and exported reports. Anyone with write access to application resources can change executable code. The fuses alone provide no integrity guarantee for those files. Signing, macOS notarization, managed installation, authenticated updates and rollback require a release owner and trusted credentials. Ad hoc macOS signing for local launches does not establish publisher identity.
 
 Before organization-wide deployment, test the final signed artifacts on each target architecture, review security and data retention with the organization, exercise real private repository access and provider policies, and evaluate accessibility, model accuracy and sustained load on representative checkouts. Restrict local agent and debugger access to trusted processes. Never expose an inspector or activity listener through a public tunnel.
+
+## Exercise a long session
+
+From a completed build, run `node scripts/endurance.mjs 60` to rehearse the test or `node scripts/endurance.mjs 86400` for a full day. This runs a disposable index of 2,001 TypeScript files. Each cycle writes five versions, waits for the automatic refresh and issues eight searches for the newest symbol. It reopens the worker every twenty cycles and checks full reuse. Review peak memory, rolling latency and any failed cycles. A short rehearsal gives no evidence of day-long stability.
+
+Run the [team service benchmark](hub.md) with representative projects. Check service CPU, disk usage, concurrent publishers and a deployment behind your TLS proxy separately. The local measurement includes no WAN latency. Use [support diagnostics](profile.md) for aggregate timing and runtime details.

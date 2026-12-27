@@ -2,15 +2,19 @@ import { Play } from 'lucide-react';
 import type { Connection } from '../../shared/assistant';
 import { attemptLimit, repairMessages, type RepairLog, type Scope } from '../../shared/diagnosis';
 import { suites, type ProjectChecks, type Suite } from '../../shared/projectChecks';
+import type { RepairLead } from './Investigation';
 import { TestBuilder } from './TestBuilder';
 import { probeLimit, type VerificationOutcome } from '../../shared/verification';
 import { useState, useRef, useEffect } from 'react';
 
 export function RepairForm({
   reproduce,
+  lead,
   files,
   report,
   probe,
+  guard,
+  setGuard,
   change,
   connection,
   submit,
@@ -18,9 +22,12 @@ export function RepairForm({
   test,
 }: {
   reproduce?: boolean;
+  lead?: RepairLead;
   files: Scope[];
   report: string;
   probe: string;
+  guard: string;
+  setGuard: (value: string) => void;
   change: (probe: string) => void;
   connection: Connection;
   submit: (attempts: number) => void;
@@ -49,7 +56,9 @@ export function RepairForm({
         ? 'Set up a model connection first.'
         : !probe.trim()
           ? 'Add an assertion that fails on the original code.'
-          : '';
+          : guard.trim() === probe.trim()
+            ? 'Use a different assertion for the private check.'
+            : '';
   return (
     <details className="lab-repair" ref={panel}>
       <summary>Resolve with Auri</summary>
@@ -59,7 +68,27 @@ export function RepairForm({
       </p>
       <details>
         <summary>Generate regression tests</summary>
-        <TestBuilder files={files} useProbe={change} overwrite={!!probe} />
+        {lead && (
+          <article className="wrap">
+            <strong>
+              Investigate {lead.path} · L{lead.line}
+            </strong>
+            <p>
+              {lead.claim} {lead.challenge}
+            </p>
+            <p>
+              Use one failing case and a separate example that should keep working. This lead stays local.
+            </p>
+          </article>
+        )}
+        <TestBuilder
+          files={files}
+          useProbe={change}
+          overwrite={!!probe}
+          focus={lead?.path}
+          useGuard={setGuard}
+          hasGuard={!!guard.trim()}
+        />
       </details>
       <label>
         Regression probe
@@ -91,6 +120,26 @@ export function RepairForm({
           {!!original.diagnostics.length && <pre>{original.diagnostics.join('\n')}</pre>}
         </div>
       )}
+      <details open={!!guard.trim() || undefined}>
+        <summary>Private check · optional</summary>
+        <label>
+          Known-good behavior
+          <textarea
+            className="lab-code"
+            spellCheck={false}
+            autoComplete="off"
+            rows={4}
+            maxLength={probeLimit}
+            value={guard}
+            onChange={(event) => setGuard(event.target.value)}
+            placeholder={"import { total } from 'r0/cart';\nassert(total(0) === 0);"}
+          />
+        </label>
+        <p>
+          Add a case that already works. It must pass on both versions in isolation. Import every changed
+          module. Auri keeps this check on the device and stops without retrying if the proposal breaks it.
+        </p>
+      </details>
       <label>
         Maximum model requests
         <select value={attempts} onChange={(e) => setAttempts(Number(e.target.value))}>
@@ -140,6 +189,12 @@ export function RepairHistory({ log }: { log: RepairLog }) {
           {!!outcome.diagnostics.length && <pre>{outcome.diagnostics.join('\n')}</pre>}
         </div>
       ))}
+      {log.guard && (
+        <p className="wrap">
+          Private check · original {log.guard.original}
+          {log.guard.proposal && ' · proposal ' + log.guard.proposal}
+        </p>
+      )}
       {log.verified && <p>The proposal passed your fixed probe. No files have been saved.</p>}
     </div>
   );

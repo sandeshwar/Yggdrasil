@@ -25,7 +25,18 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npm run check
+      - name: Type check renderer, worker and preload
+        run: npm run typecheck
+      - name: Unit and component tests
+        run: npm run test:run -- --reporter=default --reporter=github-actions --maxWorkers=2
+      - name: Build production application
+        run: npm run build
+      - name: Verify CLI and indexing
+        run: node --test scripts/cli.test.mjs scripts/session.test.mjs
+      - name: Verify recovery and execution
+        run: node --test scripts/recovery.test.mjs scripts/verification.test.mjs
+      - name: Verify release policy
+        run: node --test scripts/release.test.mjs
       - name: Verify browser navigation
         if: runner.os == 'macOS'
         env:

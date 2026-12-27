@@ -1,3 +1,5 @@
+import { localize, scanLines, type StatementHint } from './localize';
+import type { CallTarget } from './route';
 import type { Attachment, Reference } from '../../shared/assistant';
 import type { Platform } from '../../shared/platform';
 import type { MemoryEntry } from '../../shared/recall';
@@ -5,8 +7,18 @@ import { keywords } from '../../shared/investigate';
 import { looksLikeTest } from '../../shared/reports/index';
 import { excerptChars, excerptLines, maxExcerpts } from '../../shared/inquiry';
 
-export type Evidence = Reference & { why: string; sample: Attachment; test: boolean };
-export type Trail = Reference & { text: string; to?: string; git?: boolean };
+export type Evidence = Reference & {
+  why: string;
+  sample: Attachment;
+  test: boolean;
+  statement?: StatementHint;
+};
+export type Trail = Reference & {
+  text: string;
+  to?: string;
+  git?: boolean;
+  call?: { from: CallTarget; to: CallTarget; compiler: boolean };
+};
 export type ResearchResult = {
   question: string;
   summary: string;
@@ -28,6 +40,7 @@ export async function research(
   signal: AbortSignal,
   progress: (step: string) => void,
   anchors?: (Reference & { why: string })[],
+  focus?: { query: string; compiler?: boolean },
 ): Promise<ResearchResult> {
   const term = question.replace(/\s+/g, ' ').trim().slice(0, 256);
   if (!term) throw new Error('Describe the behavior to investigate.');
@@ -97,18 +110,34 @@ export async function research(
   }
   const best = () =>
     [...frontier.values()].sort((a, b) => b.weight - a.weight || a.path.localeCompare(b.path))[0];
+  if (focus?.query && !anchors?.length)
+    say('Comparing statements and nearby identifiers across candidate files');
   let expanded = 0,
     attempts = 0;
   while (frontier.size && evidence.length < maxExcerpts && attempts++ < 12) {
     const target = best();
-    const { path, line, depth, why } = target;
+    const { path, depth, why } = target;
+    let line = target.line;
     frontier.delete(path);
     seen.add(path);
     say('Inspecting ' + path + ' · L' + line);
-    const start = Math.max(1, line - 6);
+    // Never relocate an observed location or put the wider local scan in an attachment.
+    const scan = focus?.query && !anchors?.length && !looksLikeTest(path);
+    let start = Math.max(1, line - (scan ? 225 : 6));
+    let statement: StatementHint | undefined;
     let lines: string[];
     try {
-      lines = await api.query({ type: 'source', path, start, count: excerptLines });
+      lines = await api.query({ type: 'source', path, start, count: scan ? scanLines : excerptLines });
+      signal.throwIfAborted();
+      if (scan && focus) {
+        if (start > 1 || lines.length === scanLines)
+          warnings.add('Statement ranking used up to 500 lines around each candidate.');
+        statement = localize(focus.query, lines, start, line);
+        line = statement?.line ?? line;
+        const first = Math.max(0, line - start - 6);
+        lines = lines.slice(first, first + excerptLines);
+        start += first;
+      }
       if (!lines.length) throw new Error('Missing evidence. Refresh the workspace.');
     } catch (error) {
       signal.throwIfAborted();
@@ -133,7 +162,7 @@ export async function research(
       continue;
     }
     const test = looksLikeTest(path);
-    evidence.push({ path, line, why, test, sample: { path, start: start + offset, text } });
+    evidence.push({ path, line, why, test, statement, sample: { path, start: start + offset, text } });
     if ((test && !anchored.has(path)) || depth > 1 || expanded >= 3) continue;
     expanded++;
     say('Tracing callers, dependencies and local checks for ' + path);
@@ -157,10 +186,45 @@ export async function research(
       offer({ path: testPath, line: 1 }, 'Possible test for ' + path, (anchors ? 94 : 84) - i * 7, depth + 1);
     for (const direction of ['out', 'in'] as const) {
       signal.throwIfAborted();
-      const graph = await api.query({ type: 'knowledge', path, line, direction, depth: 2 });
+      const graphRequest = { type: 'knowledge', path, line, direction, depth: 2 } as const;
+      const compiler = focus?.compiler && expanded === 1 && /\.[mc]?[jt]sx?$/i.test(path);
+      const graph = compiler
+        ? await api.query({ ...graphRequest, semantic: true })
+        : await api.query(graphRequest);
+      if (compiler && !graph.compiler)
+        warnings.add('Compiler analysis unavailable for the leading location. Check static leads manually.');
       signal.throwIfAborted();
       const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
       if (graph.truncated) warnings.add('The static graph was truncated.');
+      if (compiler && graph.compiler && direction === 'out') {
+        say('Checking TypeScript bindings across ' + graph.compiler.files + ' files');
+        for (const link of graph.edges
+          .filter(
+            (edge) =>
+              (edge.from === graph.root || edge.to === graph.root) &&
+              ['writes', 'implements', 'overrides', 'extends', 'references'].includes(edge.kind),
+          )
+          .slice(0, 5)) {
+          const from = nodes.get(link.from);
+          const to = nodes.get(link.to);
+          if (from && to)
+            trail.push({
+              path: link.path,
+              line: link.line,
+              text:
+                'TypeScript · ' +
+                from.label +
+                ' ' +
+                link.kind +
+                ' ' +
+                to.label +
+                ' · ' +
+                to.path +
+                ' L' +
+                to.line,
+            });
+        }
+      }
       for (const [i, step] of graph.steps.slice(0, 5).entries()) {
         const edge = graph.edges[step.edge];
         const source = nodes.get(edge.from),
@@ -174,6 +238,14 @@ export async function research(
             line: edge.line,
             text,
             to: edge.kind === 'calls' ? dest.path : undefined,
+            call:
+              edge.kind === 'calls' && source.kind === 'symbol' && dest.kind === 'symbol'
+                ? {
+                    from: { id: source.id, path: source.path, line: source.line, end: source.endLine },
+                    to: { id: dest.id, path: dest.path, line: dest.line, end: dest.endLine },
+                    compiler: !!graph.compiler,
+                  }
+                : undefined,
           });
         offer(
           target,

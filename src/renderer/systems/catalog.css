@@ -138,3 +138,36 @@
     padding-left: 0;
   }
 }
+.hub-search {
+  margin: 16px 0;
+}
+.hub-search h4 {
+  font-weight: 600;
+  color: var(--ink);
+}
+.hub-search h4 svg {
+  vertical-align: text-bottom;
+  margin-inline: 4px;
+}
+.hub-search h4 small {
+  font-weight: 400;
+  color: var(--muted);
+}
+.hub-search .cat-controls {
+  margin-top: 10px;
+}
+.hub-search select {
+  max-width: min(100%, 210px);
+  background: var(--canvas);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+.hub-results {
+  max-height: 40vh;
+  overflow: auto;
+}
+.hub-results .cat-row {
+  overflow-wrap: anywhere;
+}

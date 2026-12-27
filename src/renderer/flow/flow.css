@@ -178,6 +178,20 @@
   padding: 4px 0;
   color: var(--dim);
 }
+.flow-picked {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--accent);
+  background: var(--panel);
+  color: var(--dim);
+  font-size: 12px;
+}
+.flow-picked .small {
+  flex-shrink: 0;
+}
 .flow-relation .flow-site {
   flex-direction: column;
   flex-basis: 68px;
@@ -236,6 +250,23 @@
   color: var(--accent);
 }
 @container (max-width: 410px) {
+  .flow-relation {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 2px;
+  }
+  .flow-relation > svg {
+    display: none;
+  }
+  .flow-relation .flow-target {
+    grid-column: 1;
+  }
+  .flow-relation .flow-site {
+    grid-column: 2 / 4;
+  }
+  .flow-picked > span {
+    display: none;
+  }
   .flow-tree li {
     gap: 1px;
   }

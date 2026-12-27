@@ -2,6 +2,9 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { Platform, Progress } from '../shared/platform.js';
 
 const bridge: Platform = {
+  diagnostics: (id) => ipcRenderer.invoke('project:diagnostics', id),
+  protection: () => ipcRenderer.invoke('profile:protection'),
+  hub: { request: (req) => ipcRenderer.invoke('hub:request', req) },
   catalog: { open: (id) => ipcRenderer.invoke('catalog:open', id) },
   board: {
     identity: (id) => ipcRenderer.invoke('board:identity', id),

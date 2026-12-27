@@ -24,6 +24,10 @@ For [browser mode](docs/browser.md), use `npm run dev:renderer` after `npm ci`. 
 
 | Goal | Where to start |
 | --- | --- |
+| Share CI indexes and review assignments | [Team service](docs/hub.md) connects project-scoped search, membership, retention and shared review queues |
+| Check import rules in CI | [Architecture → Boundaries](docs/boundaries.md) creates a policy and links findings to source and Auri |
+| Verify trace evidence | [Compare traces](docs/runtime.md) and check recorded revisions against a local file |
+| Protect saved investigations | [Profile protection](docs/profile.md) explains OS-backed encryption and how to export support diagnostics |
 | Search across teams | [Architecture → Systems → Catalog](docs/catalog.md) combines independently indexed repositories with local packages and checks declared version compatibility |
 | Verify team updates | [Overview → Review board → Verified reviews](docs/teams.md) signs assignments and line comments and filters work by reviewer |
 | Compare architecture | [Review → Changes](docs/review.md) examines historical imports, callers and coverage for a specific commit |
@@ -110,6 +114,8 @@ Read [CLI commands and cache controls](docs/cli.md) for more options. Pass `--no
 | `npm run test:connected` | Exercise shared reviews, cross-package impact, working tree review, live OTLP and Auri failure investigation |
 | `npm run benchmark:incidents` | Check retrieval and citations on fixtures, with optional historical Vue cases described in the [benchmark guide](docs/incident.md) |
 | `npm run test:continuous` | Exercise the desktop monitor, overview, change review, saved checkouts and recorded requests |
+| `npm run benchmark:hub -- /path/to/one /path/to/two` | Index independent Git checkouts and measure shared service search and publication reuse |
+| `node scripts/endurance.mjs 60` | Rehearse a sustained index session after a build |
 | `npm run benchmark:catalog -- 30` | Validate a 500-project catalog and test burst saves in a separate 5,000-file checkout |
 | `npm run benchmark:continuous -- 1000000` | Generate one million TypeScript files on disk, build a worker index and verify an automatic edit. [Resource requirements and measurements](docs/continuous.md) |
 | `npm run test:control` | Build and exercise the Node debugger, repair loop, systems, simulator and live feed. The Docker step is opt-in |
@@ -122,6 +128,7 @@ Read [CLI commands and cache controls](docs/cli.md) for more options. Pass `--no
 | `npm run package` | Build an unsigned application directory for the current platform under `release/` |
 | `npm run benchmark` | Measure the local index on generated TypeScript files |
 | `npm run benchmark:semantic` | Measure local vector indexing and retrieval for 100,000 synthetic files |
+| `npm run benchmark:hub -- /path/to/a /path/to/b` | Measure publication, reuse and prefix search across trusted Git checkouts |
 | `npm run benchmark:polyglot` | Exercise five languages, high fan-out, and an 800-file change |
 | `npm run test:scale` | Build and exercise 100,000 generated modules through the Electron UI |
 
@@ -141,6 +148,6 @@ Run build-dependent checks sequentially. The build cleans `dist` and `dist-elect
 
 ## Scope of this release
 
-Use this build for local evaluation. It reads UTF-8 source files up to 1 MiB, skips common generated directories and symbolic links, and supports nested ignore rules. Language support varies. JavaScript, TypeScript, Vue, Svelte, Python, Go, Rust, Java, C, C++ and PHP use syntax trees. Other analyzers use heuristics. Validate inferred dependencies against source and test results. The live debugger attaches to a local Node inspector. Stack, span and CPU imports use recorded data. See [release checks](docs/release.md) for packaging and deployment boundaries.
+Use this build for local evaluation. It reads UTF-8 source files up to 1 MiB, skips common generated directories and symbolic links, and supports nested ignore rules. Language support varies. JavaScript, TypeScript, Vue, Svelte, Python, Go, Rust, Java, C, C++ and PHP use syntax trees. Other analyzers use heuristics. Validate inferred dependencies against source and test results. The debugger can attach to a local Node inspector or supported local debug adapters. The desktop can also receive live OTLP spans. Stack and CPU imports use recorded data. See [release checks](docs/release.md) for packaging and deployment boundaries.
 
-Indexes and exported reports can contain sensitive data. Use a trusted machine and protect the application profile like the repository. An organizational rollout still needs representative repository tests, platform-specific release qualification, signing, update controls and security review. The product has no hosted team service or remote repository synchronization.
+Indexes and exported reports can contain sensitive data. Use a trusted machine and protect the application profile like the repository. An organizational rollout still needs representative repository tests, platform-specific release qualification, signing, update controls and security review. Teams can self-host the optional [team service](docs/hub.md) for symbol search and reviews. Source checkouts stay under your existing version control workflow.

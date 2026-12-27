@@ -47,13 +47,31 @@ In **Flow → Recorded trace**, **Longest self time** selects the span with the 
 
 Choose a span with recorded file and line attributes to open source or ask Auri about that location. For service-to-repository mapping and inferred handlers use [Requests](requests.md). Check the deployed revision before relying on a local source match. Receiving spans never starts a model call or attaches a debugger.
 
+## Compare a failed execution with a baseline
+
+Import an OTLP export containing several traces or use **Inspect all** on the live buffer. Select the execution under investigation and choose **Compare traces**. The initial baseline favors a matching root service and span name, complete parentage and a successful root with no recorded errors. Use **Baseline trace** to pick a different execution. The root status can be unset, and even a trace without recorded errors may be incomplete.
+
+- The summary compares overall wall time, error counts and operation paths across the full traces. The service filter below applies to the waterfall only.
+- A path includes the operation’s service, exact span name and complete recorded parent chain. The comparison groups retries at the same path. Different parentage, dynamic span names, missing parents and anonymous spans can produce unmatched rows. Verify the instrumentation and deployment before interpreting differences.
+- The rows show baseline → current call and error counts, then the change in summed estimated self time. An increase in errors comes first, followed by larger increases in self time. Overlapping durations can count more than once, so summing rows does not measure the request’s total delay.
+- **Call or error count changed** hides rows that only differ in duration. Select a row to reveal the first recorded error for that path or its first call. A missing operation has no current span to select.
+- For a single matched call on each side, **Investigate span** also passes baseline status and timing changes to Auri’s local failure investigation. Repeated calls never produce an arbitrary one-to-one match.
+
+## Check a reported deployment
+
+Configure instrumentation to include the complete Git commit in `vcs.ref.head.revision`, `vcs.repository.ref.revision` or `vcs.revision` on a resource or span. Use a 40- or 64-digit hexadecimal string. Short IDs, non-commit strings, zero IDs and conflicting values prevent navigation and Auri handoff. A package version or `service.version` alone does not establish a source revision.
+
+Choose **Check revision** on a span with a recorded location. The desktop app resolves the file in the open checkout and uses local Git objects only. It verifies the selected indexed path against a regular file at that commit, comparing UTF-8 text including whitespace except for CRLF normalization and checking the selected line. A different local HEAD is allowed when the file still matches. A missing object in a shallow clone, a stale index or a changed file prevents handoff. Reopen a matching checkout or refresh after saving. The **Requests** view can check a linked checkout instead.
+
+Opening source or investigating repeats the check whenever a revision was supplied. The browser and built-in demo cannot verify a supplied commit. Without a revision, ordinary indexed path matching remains available. A match confirms agreement with the reported commit at check time. It cannot authenticate the exporter, prove a particular build ran, verify a whole deployment or map transformed runtime code.
+
 ## Limits and privacy
 
 - Bind only to `127.0.0.1` on a system-assigned port. The endpoint accepts POST at `/v1/traces` with the exact local host and port. Browser-origin requests are rejected. Do not forward this port or share credentials with an untrusted exporter.
 - The session expires after one hour. Manual refresh, switching workspaces, reloading the app or closing the window discards live data. Automatic index updates retain the session.
 - Limit each request to 512 KiB and the exporter to 12 requests and 2 MiB per second. The listener accepts at most 12 connections and has five-second request and header timeouts. A 429 response requests a one-second backoff.
 - The buffer retains at most 128 traces, 2,048 spans and an estimated 2 MiB of projected data. Older traces are evicted first. A single oversized batch, cyclic parentage or conflicting span IDs reject the entire batch. Identical span retries across batches are counted once while retained. Duplicate IDs inside one batch are rejected. See [trace format](knowledge.md) for timestamp, identifier and attribute requirements.
-- Only service names, span names, trace and span identifiers, parent links, timestamps, status codes and supported source locations remain in memory. These can still contain sensitive information. The app discards raw payloads, arbitrary attributes and status messages after processing. No forwarding, remote collection, disk archive or automatic code execution occurs.
+- Only service names, span names, trace and span identifiers, parent links, timestamps, status codes, supported source locations and Git revision claims remain in memory. These can still contain sensitive information. The app discards raw payloads, arbitrary attributes and status messages after processing. No forwarding, remote collection, disk archive or automatic code execution occurs.
 - HTTP 400 indicates invalid or unmergeable data. Check the token on 401, the endpoint on 403, request size on 413, and the JSON media type and compression settings on 415.
 
-Run `npm run test:run -- src/test/telemetry.test.ts src/test/trace-view.test.tsx` for focused checks. After building, run `node scripts/runtime-smoke.mjs` from a graphical desktop to verify the Electron workflow in a temporary checkout.
+Run `npm run test:run -- src/test/telemetry.test.ts src/test/trace-view.test.tsx src/test/trace-deployment.test.ts` for focused checks. After building, run `node scripts/runtime-smoke.mjs` from a graphical desktop to verify the Electron workflow in a temporary checkout.

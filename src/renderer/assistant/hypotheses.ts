@@ -84,7 +84,7 @@ export function rankHypotheses(
   const rule = rules.get(label);
   const leads = evidence.filter((entry) => !entry.test);
   const targets = leads.length ? leads : evidence;
-  const ranked = targets.map(({ path, line, sample, why, test }, order) => {
+  const ranked = targets.map(({ path, line, sample, why, test, statement }, order) => {
     const position = anchors.findIndex((item) => item.path === path && item.line === line);
     const text = sample.text.split('\n')[line - sample.start]?.trim() ?? '';
     const matches = rule && !/^(?:\/\/|#|\/\*|\*)/.test(text) && rule.pattern.test(text) ? rule : undefined;
@@ -97,6 +97,16 @@ export function rankHypotheses(
           (entry.to === path && anchors.some((a) => a.path === entry.path))),
     );
     const support = [why];
+    if (position < 0 && statement) {
+      support.push(
+        statement.kind +
+          ' · ' +
+          statement.matches +
+          ' matching ' +
+          (statement.matches === 1 ? 'term' : 'terms') +
+          (statement.nearby ? ' and ' + statement.nearby + ' more nearby' : ''),
+      );
+    }
     if (matches) support.push(matches.observation);
     if (change) support.push(change.text);
     // Call sites, recent edits and pattern matches are independent clues.
@@ -104,7 +114,8 @@ export function rankHypotheses(
       (position >= 0 ? 100 - position * 3 : 0) +
       (change?.git ? 12 : change ? 2 : 0) +
       (matches ? 8 : 0) +
-      (link ? 4 : 0) -
+      (link ? 4 : 0) +
+      (statement?.strength ?? 0) -
       order;
     const lead: Hypothesis = {
       path,

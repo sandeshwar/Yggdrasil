@@ -1,3 +1,4 @@
+import { Protection } from '../Protection';
 import { useEffect, useState, useRef } from 'react';
 import { Archive, RotateCcw, NotebookPen, Trash2 } from 'lucide-react';
 import type { Reference } from '../../shared/assistant';
@@ -149,8 +150,8 @@ export function Casebook({ workspace, generation, checkpoint, busy, onBusy, onMe
                     </div>
                   )}
                   <p>
-                    Common credentials are masked. Review the preview for private data before saving. The
-                    local index is unencrypted.
+                    Common credentials are masked. Review the preview for private data before saving.{' '}
+                    <Protection label="Saved investigations" />
                   </p>
                   {moved && (
                     <p className="warning" role="status">

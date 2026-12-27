@@ -71,7 +71,7 @@ export function Board(props: Props) {
   };
   const draft = drafts.get(path) ?? start;
   const stale = draft.previous !== previous || draft.version !== version.data;
-  const full = (snapshot?.events.length ?? 0) >= boardLimit;
+  const full = !team?.central && (snapshot?.events.length ?? 0) >= boardLimit;
   const change = {
     path,
     author: team?.name ?? author.trim(),
@@ -94,10 +94,21 @@ export function Board(props: Props) {
       try {
         const next = await bridge.request({ workspace, kind: 'read' });
         if (!live || token !== generation.current) return;
-        set((prev) => (prev?.room === next.room && prev?.events.length === next.events.length ? prev : next));
+        set((prev) =>
+          !next.team?.central && prev?.room === next.room && prev?.events.length === next.events.length
+            ? prev
+            : next,
+        );
         report('');
       } catch (e) {
-        if (live) report(message(e));
+        if (live && token === generation.current) {
+          report(message(e));
+          set((prev) =>
+            prev?.team?.central
+              ? { ...prev, events: [], team: { ...prev.team, role: 'viewer', members: [] } }
+              : prev,
+          );
+        }
       } finally {
         if (live) timer = setTimeout(refresh, 3000);
       }
@@ -116,7 +127,7 @@ export function Board(props: Props) {
     search('');
     fail('');
   }
-  async function run(kind: 'connect' | 'managed' | 'leave' | 'publish') {
+  async function run(kind: 'service' | 'connect' | 'managed' | 'leave' | 'publish') {
     if (busy) return;
     const room = snapshot?.room;
     if (kind === 'publish' && (!room || stale || !validNote(change) || full)) return;
@@ -158,11 +169,17 @@ export function Board(props: Props) {
           {snapshot?.room && (
             <button
               className="small"
-              disabled={busy || drafts.size > 0}
-              title={drafts.size ? 'Discard or post drafts before disconnecting' : undefined}
+              disabled={busy || (drafts.size > 0 && !(syncError && team?.central))}
+              title={
+                drafts.size
+                  ? syncError && team?.central
+                    ? 'Disconnect and discard drafts'
+                    : 'Discard or post drafts before disconnecting'
+                  : undefined
+              }
               onClick={() => run('leave')}
             >
-              Disconnect
+              {syncError && team?.central && drafts.size > 0 ? 'Disconnect and discard drafts' : 'Disconnect'}
             </button>
           )}
         </header>
@@ -178,6 +195,15 @@ export function Board(props: Props) {
         )}
         {!snapshot?.room ? (
           <section className="board-intro">
+            <h3>Team service</h3>
+            <p>
+              Use your private connection file for a shared review queue. The service checks your project role
+              on every request.
+            </p>
+            <button className="small" disabled={busy} onClick={() => run('service')}>
+              <Users size={15} /> Connect team board
+            </button>
+            <hr />
             <Users size={24} />
             <h3>Coordinate reviews in a shared folder</h3>
             <p>
@@ -203,8 +229,10 @@ export function Board(props: Props) {
                 {snapshot.name}
               </span>
               <span>
-                {open.length} open · {latest.length - open.length} reviewed · {snapshot.events.length}/
-                {boardLimit} updates
+                {open.length} open · {latest.length - open.length} reviewed ·{' '}
+                {team?.central
+                  ? `${snapshot.events.length} recent ${snapshot.events.length === 1 ? 'update' : 'updates'}`
+                  : `${snapshot.events.length}/${boardLimit} updates`}
               </span>
               <span>{syncError ? 'Offline' : 'Checks every 3 seconds'}</span>
             </div>
@@ -496,9 +524,12 @@ export function Board(props: Props) {
               </section>
             </div>
             <p>
-              Only posted updates persist. Folder permissions control access.{' '}
-              {team ? 'The roster identifies authors.' : 'Names are self-reported.'} Review notes are never
-              sent to Auri automatically.
+              {team?.central
+                ? 'The latest 512 updates appear here. Your service manages membership and retention.'
+                : team
+                  ? 'Folder permissions control access. The roster identifies authors.'
+                  : 'Folder permissions control access. Names are self-reported.'}{' '}
+              Review notes are never sent to Auri automatically.
             </p>
           </>
         )}

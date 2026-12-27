@@ -1,5 +1,13 @@
 import mark from './brand.svg';
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { FileText, FileCode2, FileJson, Braces, Hash, X, LoaderCircle } from 'lucide-react';
 import type { Query, Results } from '../shared/platform';
 import { useScheme } from './Appearance';
@@ -104,36 +112,68 @@ export function FileMark({ lang }: { lang: string }) {
   );
 }
 
-export function Modal({ children, close, title }: { children: ReactNode; close: () => void; title: string }) {
+export function NativeDialog({
+  children,
+  title,
+  cancel,
+  className,
+  dismissOnBackdrop = false,
+}: {
+  children: ReactNode;
+  title: string;
+  cancel: () => void;
+  className?: string;
+  dismissOnBackdrop?: boolean;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!;
+    const trigger = document.activeElement;
     dialog.showModal();
-    dialog.querySelector<HTMLElement>('input,textarea')?.focus();
-    return () => dialog.close();
+    dialog
+      .querySelector<HTMLElement>(
+        'input:not(:disabled, [type="hidden"], [type="checkbox"], [type="radio"]), textarea:not(:disabled)',
+      )
+      ?.focus();
+    return () => {
+      // Close while attached so native focus restoration also works during React unmount.
+      dialog.close();
+      if (document.activeElement === document.body && trigger instanceof HTMLElement && trigger.isConnected)
+        trigger.focus({ preventScroll: true });
+    };
   }, []);
   return (
     <dialog
+      className={className}
       aria-label={title}
+      aria-modal="true"
       ref={ref}
       onCancel={(e) => {
         e.preventDefault();
-        close();
+        cancel();
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) close();
+        if (dismissOnBackdrop && e.target === e.currentTarget) cancel();
       }}
     >
+      {children}
+    </dialog>
+  );
+}
+
+export function Modal({ children, close, title }: { children: ReactNode; close: () => void; title: string }) {
+  return (
+    <NativeDialog title={title} cancel={close} dismissOnBackdrop>
       <section>
         <header>
           <h2>{title}</h2>
-          <button className="icon" title="Close" onClick={close}>
+          <button className="icon" title="Close" aria-label="Close" onClick={close}>
             <X size={18} />
           </button>
         </header>
         {children}
       </section>
-    </dialog>
+    </NativeDialog>
   );
 }
 

@@ -74,7 +74,16 @@ export async function repair(
     options.attempts > attemptLimit
   )
     throw new Error('Choose a model, a fixed regression check and 1–3 attempts.');
-  const { probe, attempts } = options;
+  const { probe, attempts, guard } = options;
+  if (
+    guard !== undefined &&
+    (typeof guard !== 'string' ||
+      !guard.trim() ||
+      guard.includes('\0') ||
+      guard.length > probeLimit ||
+      guard.trim() === probe.trim())
+  )
+    throw new Error('Provide a distinct local check for known-good behavior.');
   const prepared = await prepareDiagnosis(repos, request, signal);
   const { files, snapshots, packages, url } = prepared;
   const editable = files.filter((f) => f.editable).map(scopeKey);
@@ -101,6 +110,24 @@ export async function repair(
         repair: log,
       },
     };
+  if (guard) {
+    const control = await baseline(originals, guard, signal, packages, editable);
+    signal.throwIfAborted();
+    unchanged(repos, snapshots);
+    log.guard = { original: control.status };
+    if (control.status !== 'passed') {
+      return {
+        response: {
+          summary:
+            'The private check must pass on the original. Test a known-good case before asking for repairs.',
+          notice: 'No model request was sent.',
+          evidence: [],
+          checks: [],
+          repair: log,
+        },
+      };
+    }
+  }
   let retry: RepairRetry | undefined;
   const seen = new Set<string>();
   for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -145,6 +172,21 @@ export async function repair(
     }
     log.attempts.push({ files: targets, outcome: result.after });
     if (result.after.status === 'passed') {
+      // The holdout gets a fresh guest. Do not send its input, diagnostics,
+      // or a retry signal to a provider after a failed private check.
+      if (guard) {
+        const control = await verify(trialFiles(repos, trial), guard, signal, packages);
+        signal.throwIfAborted();
+        trialFiles(repos, trial);
+        log.guard = { original: control.before.status, proposal: control.after.status };
+        if (control.before.status !== 'passed' || control.after.status !== 'passed') {
+          delete response.plan;
+          response.notice =
+            'The public probe passed, but the private check failed or could not run. Stopped without staging edits.';
+          return { response };
+        }
+        trial.fixedGuard = guard;
+      }
       trial.fixedProbe = probe;
       trial.verified = true;
       log.verified = result;

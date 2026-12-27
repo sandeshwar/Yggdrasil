@@ -1,3 +1,4 @@
+import { TeamSearch } from './TeamSearch';
 import { useDeferredValue, useMemo, useState } from 'react';
 import { Archive, FolderOpen, Search, ArrowRight, FileCode2 } from 'lucide-react';
 import { dependencyMap, findCatalogSymbols, type CatalogShard, type Module } from '../../shared/catalog';
@@ -6,7 +7,7 @@ import type { SystemsProps } from './Evidence';
 import './catalog.css';
 
 const key = (m: Module) => m.repo + ' / ' + m.path;
-const groups = ['Packages', 'Symbols', 'Repositories'] as const;
+const groups = ['Packages', 'Symbols', 'Repositories', 'Team search'] as const;
 const pageSize = 40;
 export function Catalog({ workspace, go }: SystemsProps) {
   const query = useQuery({ type: 'catalog' });
@@ -44,6 +45,7 @@ export function Catalog({ workspace, go }: SystemsProps) {
       if (next.some((r) => r.id === 'local'))
         throw new Error('The identifier “local” is reserved for this checkout. Rename it on export.');
       set(next);
+      if (view === 'Team search') choose('Packages');
       pick('');
       search('');
       show(pageSize);
@@ -59,7 +61,9 @@ export function Catalog({ workspace, go }: SystemsProps) {
     show(pageSize);
   }
   if (!query.data) return <Pending error={query.error} />;
-  const more = limit < (view === 'Packages' ? modules : view === 'Repositories' ? repos : results).length;
+  const more =
+    view !== 'Team search' &&
+    limit < (view === 'Packages' ? modules : view === 'Repositories' ? repos : results).length;
   return (
     <section className="catalog" aria-label="Repository catalog">
       <header className="cat-head">
@@ -117,35 +121,41 @@ export function Catalog({ workspace, go }: SystemsProps) {
         </p>
       )}
       <div className="cat-controls">
-        <label>
-          <Search size={15} />
-          <input
-            type="search"
-            placeholder="Search catalog"
-            aria-label="Search catalog"
-            maxLength={160}
-            value={term}
-            onChange={(e) => {
-              search(e.target.value);
-              show(pageSize);
-            }}
-          />
-        </label>
-        {groups.map((v) => (
-          <button
-            key={v}
-            aria-pressed={v === view}
-            onClick={() => {
-              choose(v);
-              search('');
-              show(pageSize);
-            }}
-          >
-            {v}
-          </button>
-        ))}
+        {view !== 'Team search' && (
+          <label>
+            <Search size={15} />
+            <input
+              type="search"
+              placeholder="Search catalog"
+              aria-label="Search catalog"
+              maxLength={160}
+              value={term}
+              onChange={(e) => {
+                search(e.target.value);
+                show(pageSize);
+              }}
+            />
+          </label>
+        )}
+        {groups
+          .filter((v) => v !== 'Team search' || api().hub)
+          .map((v) => (
+            <button
+              key={v}
+              aria-pressed={v === view}
+              onClick={() => {
+                choose(v);
+                search('');
+                show(pageSize);
+              }}
+            >
+              {v}
+            </button>
+          ))}
       </div>
-      {view === 'Packages' ? (
+      {view === 'Team search' ? (
+        <TeamSearch bridge={api().hub!} workspace={workspace.id} />
+      ) : view === 'Packages' ? (
         <div className="cat-grid">
           <aside className="scroll" aria-label="Packages">
             {(mod && modules.indexOf(mod) >= limit

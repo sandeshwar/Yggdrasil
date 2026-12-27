@@ -7,6 +7,7 @@ export type Location = {
   timeline?: boolean;
   evolution?: boolean;
   simulation?: boolean;
+  boundaries?: boolean;
   github?: boolean;
   activity?: boolean;
   live?: boolean;

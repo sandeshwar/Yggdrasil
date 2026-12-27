@@ -10,11 +10,17 @@ export type SystemsProps = {
   ask: (path: string, line: number, linked?: FleetLocation) => void;
 };
 
-type Props = SystemsProps & { point: FleetLocation; linked: boolean; compact?: boolean };
+type Props = SystemsProps & {
+  point: FleetLocation;
+  linked: boolean;
+  compact?: boolean;
+  blocked?: boolean;
+  verify?: () => Promise<boolean>;
+};
 export function Evidence(props: Props) {
   return <Excerpt key={JSON.stringify(props.point)} {...props} />;
 }
-function Excerpt({ workspace, go, ask, point, linked, compact }: Props) {
+function Excerpt({ workspace, go, ask, point, linked, compact, verify, blocked }: Props) {
   const { repo, path, line } = point;
   const [start, seek] = useState(Math.max(1, line - (compact ? 3 : 8)));
   const revision = useContext(IndexRevision);
@@ -26,6 +32,16 @@ function Excerpt({ workspace, go, ask, point, linked, compact }: Props) {
   }>();
   const count = compact ? 7 : 32;
   const local = repo === 'r0';
+  const [checking, busy] = useState(false);
+  async function follow(button: HTMLButtonElement, action: () => void) {
+    if (!verify) return action();
+    busy(true);
+    try {
+      if ((await verify()) && button.isConnected) action();
+    } finally {
+      busy(false);
+    }
+  }
   useEffect(() => {
     let live = true;
     const read = local
@@ -58,10 +74,18 @@ function Excerpt({ workspace, go, ask, point, linked, compact }: Props) {
         </b>
         {local ? (
           <div>
-            <button className="small" disabled={!inRange} onClick={() => go(path, 'Source', line)}>
+            <button
+              className="small"
+              disabled={!inRange || checking || blocked}
+              onClick={(e) => follow(e.currentTarget, () => go(path, 'Source', line))}
+            >
               <FileCode2 size={14} /> Open source
             </button>
-            <button className="small" disabled={!inRange} onClick={() => ask(path, line)}>
+            <button
+              className="small"
+              disabled={!inRange || checking || blocked}
+              onClick={(e) => follow(e.currentTarget, () => ask(path, line))}
+            >
               <MessageSquareText size={14} /> Ask Auri
             </button>
           </div>
@@ -71,8 +95,8 @@ function Excerpt({ workspace, go, ask, point, linked, compact }: Props) {
             {workspace.entry && api().assistant && (
               <button
                 className="small"
-                disabled={!inRange}
-                onClick={() => ask(workspace.entry!, 1, { repo, path, line })}
+                disabled={!inRange || checking || blocked}
+                onClick={(e) => follow(e.currentTarget, () => ask(workspace.entry!, 1, { repo, path, line }))}
               >
                 <MessageSquareText size={14} /> Inspect with Auri
               </button>

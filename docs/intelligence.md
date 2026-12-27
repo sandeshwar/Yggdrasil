@@ -42,3 +42,5 @@ The desktop process rechecks the selected lines before each request and again be
 - `npm run test:run -- src/test/intelligence.test.ts` checks the real local embedding model, search adapters, persistent notes, stale links, cancellation, citation filtering and invalid evidence requests.
 - `npm run test:intelligence` builds and runs Electron against a temporary checkout, a loopback model fixture and simulated GitHub responses. It requires a graphical session. No credentials are required.
 - `npm run benchmark:semantic` builds the desktop code and times vector indexing and one query over 100,000 generated paths with two declarations each. Names repeat after normalization, so this workload benefits from vector reuse. The timings exclude disk access, parsing, SQLite, model load and drawing. Reported memory is whole-process resident memory. This benchmark measures throughput. Real checkout latency and relevance need separate measurements.
+
+See [local profile protection](profile.md) for saved note encryption, fallback behavior and backup considerations.

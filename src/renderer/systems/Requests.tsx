@@ -6,6 +6,8 @@ import type { RepoInfo } from '../../shared/repositories';
 import { RESULT_LIMIT } from '../../shared/platform';
 import { routeCandidates, servicePairs, servicePath, traceFile, type Crossing } from '../../shared/requests';
 import { api, IndexRevision, message, number, useQuery } from '../ui';
+import { baselineIndex } from '../../shared/traceComparison';
+import { useDeployment } from '../flow/Deployment';
 import { Recorded, duration } from '../flow/Recorded';
 import { TRACE_PAGE_SIZE as pageSize, type Capture } from '../flow/captures';
 import { Evidence, type SystemsProps } from './Evidence';
@@ -60,13 +62,14 @@ function Traffic({ capture, save, ...props }: Props & { capture: Capture; save: 
   const calls = pair?.calls.filter((call) => !problems || call.child.status === 'Error') ?? [];
   const index = Math.max(0, pick ? calls.indexOf(pick) : -1);
   const call = calls[index];
-  function select(next: Crossing) {
+  function select(next: Crossing, compare = false) {
     set(next);
     const spanIndex = next.trace.spans.indexOf(next.child);
     save({
       ...capture,
       active: true,
       index: next.index,
+      baseline: compare ? baselineIndex(traces, next.index) : undefined,
       service: '',
       selected: next.child.id,
       offset: pageSize * Math.floor(spanIndex / pageSize),
@@ -221,6 +224,18 @@ function Traffic({ capture, save, ...props }: Props & { capture: Capture; save: 
                   >
                     Open waterfall
                   </button>
+                  {traces.length > 1 && (
+                    <button
+                      className="small"
+                      disabled={!props.workspace.entry}
+                      onClick={() => {
+                        select(call, true);
+                        if (props.workspace.entry) props.go(props.workspace.entry, 'Flow', 1);
+                      }}
+                    >
+                      Compare traces
+                    </button>
+                  )}
                 </div>
                 <p className="sys-legend wrap">Trace {call.trace.id}</p>
                 <CrossingDetail
@@ -314,7 +329,7 @@ function CrossingDetail({
       )}
       <Locate
         {...props}
-        key={JSON.stringify([span.id, alias, span.source, span.name])}
+        key={JSON.stringify([span.id, alias, span.source, span.name, span.revision])}
         span={span}
         alias={alias}
         receiver={source === 'child'}
@@ -458,11 +473,50 @@ function Locate({
           )}
         </div>
       )}
-      {point && <Evidence {...props} linked={repos.length > 1} point={point} />}
+      {point && (
+        <SelectedSource
+          key={JSON.stringify(point)}
+          {...props}
+          linked={repos.length > 1}
+          point={point}
+          revision={span.revision}
+        />
+      )}
       <p className="sys-legend">
         Source comes from the current index. Auri receives source coordinates only. Recorded timings, IDs and
         service names stay here.
       </p>
+    </>
+  );
+}
+
+function SelectedSource({
+  point,
+  revision,
+  ...props
+}: SystemsProps & { point: FleetLocation; revision?: string | null; linked: boolean }) {
+  const { verify, note, blocked } = useDeployment(props.workspace.id, revision);
+  const [busy, wait] = useState(false);
+  const check =
+    revision === undefined
+      ? undefined
+      : async () => {
+          wait(true);
+          try {
+            return await verify(point);
+          } finally {
+            wait(false);
+          }
+        };
+  return (
+    <>
+      {note}
+      {check && !blocked && (
+        <button className="small" disabled={busy} onClick={check}>
+          Check revision
+        </button>
+      )}
+      <Evidence {...props} point={point} verify={check} blocked={blocked || busy} />
     </>
   );
 }

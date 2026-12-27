@@ -8,7 +8,12 @@ export const scopeKey = (file: Pick<Scope, 'repo' | 'path'>) => file.repo + '/' 
 export const scopeLimit = 8;
 export const scopeLength = 8000;
 export const attemptLimit = 3;
-export type RepairOptions = { probe: string; attempts: number };
+export type RepairOptions = {
+  probe: string;
+  attempts: number;
+  /** Preservation check for known-good behavior. Never included in a provider message. */
+  guard?: string;
+};
 export type RepairAttempt = {
   files: string[];
   outcome: VerificationOutcome;
@@ -17,6 +22,10 @@ export type RepairLog = {
   baseline: VerificationOutcome;
   attempts: RepairAttempt[];
   verified?: VerificationResult;
+  guard?: {
+    original: VerificationOutcome['status'];
+    proposal?: VerificationOutcome['status'];
+  };
 };
 export type DiagnosisRequest = {
   workspace: string;

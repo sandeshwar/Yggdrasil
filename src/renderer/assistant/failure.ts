@@ -3,6 +3,7 @@ import type { Platform, Workspace } from '../../shared/platform';
 import type { Reference } from '../../shared/assistant';
 import { traceValues } from '../../shared/dataflow/trace';
 import { looksLikeTest } from '../../shared/reports';
+import { failureRoute, type RouteStep } from './route';
 import { rankHypotheses, type Hypothesis } from './hypotheses';
 import { research, type ResearchResult, type Trail } from './agent';
 
@@ -12,6 +13,8 @@ export type RuntimeSummary = {
   self: string;
   longest: boolean;
   uncertain: boolean;
+  compared?: { status: 'OK' | 'Error' | 'Unset'; delta: string; baseline: string; selfDelta: string };
+  sourceChecked?: boolean;
 };
 export type IncidentInput = { stackText: string; runtime?: RuntimeSummary };
 export type Incident = {
@@ -27,6 +30,7 @@ export type FailureReport = ResearchResult & {
     recent: Trail[];
     values: Trail[];
     hypotheses: Hypothesis[];
+    route: RouteStep[];
     resumed?: boolean;
     checks: Trail[];
     ci?: Reference;
@@ -38,6 +42,7 @@ type Options = {
   ci?: Reference;
   runtime?: Reference;
   history: boolean;
+  compiler?: boolean;
   resume?: { title: string; refs: Reference[] };
   changes?: Workspace['changes'];
 };
@@ -132,7 +137,7 @@ async function nearbyChanges(
 
 export async function traceFailure(
   index: Index,
-  { log, ci, runtime, history, changes, resume }: Options,
+  { log, ci, runtime, history, changes, resume, compiler }: Options,
   signal: AbortSignal,
   progress: (step: string) => void,
 ): Promise<FailureReport> {
@@ -176,7 +181,10 @@ export async function traceFailure(
         label.toLowerCase() +
         ' using the selected source. Cite the relevant lines, explain uncertainty and propose a regression test.';
   const result = query
-    ? await research(index, query, undefined, [], signal, progress, anchors)
+    ? await research(index, query, undefined, [], signal, progress, anchors, {
+        query: parsed.query,
+        compiler,
+      })
     : ({
         question,
         summary: '',
@@ -197,7 +205,8 @@ export async function traceFailure(
     const step = 'Checking recent changes and planning a reproduction';
     progress(step);
     result.steps.push(step);
-    for (const item of candidates.slice(0, 2)) {
+    const leads = rankHypotheses(label, result.evidence, anchors, [], result.trail);
+    for (const item of leads.slice(0, 2)) {
       signal.throwIfAborted();
       const edit = history ? await nearbyChanges(index, item, signal, result.warnings) : undefined;
       signal.throwIfAborted();
@@ -213,10 +222,11 @@ export async function traceFailure(
   let values: Trail[] = [];
   const hypotheses = rankHypotheses(label, result.evidence, anchors, recent, result.trail);
   const primary = hypotheses[0];
+  const route = primary ? failureRoute(primary, anchors, result.trail) : [];
   if (primary) {
     const mapped = anchors.find((a) => a.path === primary.path && a.line === primary.line);
     const target = { path: primary.path, line: primary.line };
-    if (mapped && /\.[mc]?[jt]sx?$/i.test(target.path)) {
+    if ((mapped || route.length) && /\.[mc]?[jt]sx?$/i.test(target.path)) {
       const step = 'Tracing inputs and uses around the mapped line';
       progress(step);
       result.steps.push(step);
@@ -267,6 +277,6 @@ export async function traceFailure(
   }
   return {
     ...result,
-    incident: { locations, label, recent, values, checks, hypotheses, resumed: !!resume, ci, runtime },
+    incident: { locations, label, recent, values, checks, hypotheses, route, resumed: !!resume, ci, runtime },
   };
 }

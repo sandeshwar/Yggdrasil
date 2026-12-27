@@ -9,7 +9,10 @@ function weight(trace: RecordedTrace) {
   // Cap variable-length strings too. A resource's service name can be
   // repeated across thousands of exported spans on the wire back to the UI.
   return trace.spans.reduce(
-    (n, s) => n + 160 + 2 * (s.name.length + s.service.length + (s.source?.file.length ?? 0)),
+    (n, s) =>
+      n +
+      160 +
+      2 * (s.name.length + s.service.length + (s.source?.file.length ?? 0) + (s.revision?.length ?? 0)),
     96,
   );
 }

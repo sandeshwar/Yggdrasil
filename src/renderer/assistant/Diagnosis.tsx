@@ -144,6 +144,7 @@ export function DiagnosisPanel({
   const [result, review] = useState<Diagnosis>();
   const [probe, setProbe] = useState('');
   const [repairProbe, setRepairProbe] = useState('');
+  const [guard, setGuard] = useState('');
   const [original, setOriginal] = useState<VerificationOutcome>();
   useEffect(() => {
     setOriginal(undefined);
@@ -160,6 +161,7 @@ export function DiagnosisPanel({
     if (destination.current !== connection.endpoint) {
       destination.current = connection.endpoint;
       setRepairProbe('');
+      setGuard('');
       setProbe('');
       select([]);
       show(undefined);
@@ -319,7 +321,9 @@ export function DiagnosisPanel({
           report,
           files,
           ...(local ? { replacements: revisions } : { connection }),
-          ...(attempts ? { repair: { attempts, probe: repairProbe } } : {}),
+          ...(attempts
+            ? { repair: { attempts, probe: repairProbe, ...(guard.trim() ? { guard } : {}) } }
+            : {}),
         }),
       (data) => {
         record(workspace, data.plan ? 'suggested' : 'answered', '');
@@ -466,7 +470,9 @@ export function DiagnosisPanel({
                 <p>
                   No network, shell or disk access.{' '}
                   {result.repair
-                    ? 'Revise the investigation to change this fixed probe.'
+                    ? result.repair.guard
+                      ? 'Both the fixed probe and private check run again. Revise the investigation to change either.'
+                      : 'Revise the investigation to change this fixed probe.'
                     : 'Leave blank to check syntax only.'}
                 </p>
                 <button
@@ -851,9 +857,25 @@ export function DiagnosisPanel({
               </button>
               <RepairForm
                 reproduce={initial?.reproduce}
+                lead={
+                  initial?.lead &&
+                  drafts.some(
+                    (f) =>
+                      f.repo === 'r0' &&
+                      f.path === initial.lead!.path &&
+                      initial.samples.some(
+                        (sample) =>
+                          sample.path === f.path && sample.start === f.start && sample.text === f.text,
+                      ),
+                  )
+                    ? initial.lead
+                    : undefined
+                }
                 files={files}
                 report={report}
                 probe={repairProbe}
+                guard={guard}
+                setGuard={setGuard}
                 change={(value) => {
                   setRepairProbe(value);
                   setProbe(value);

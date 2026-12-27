@@ -73,7 +73,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function provider(...answers: (number | 'invalid' | 'readonly' | 'throws')[]) {
+function provider(...answers: (number | 'invalid' | 'readonly' | 'throws' | 'constant')[]) {
   const fetch = vi.fn(async (_url: URL, _init: RequestInit) => {
     const answer = answers.shift();
     if (!answer) throw new Error('Unexpected call');
@@ -81,7 +81,7 @@ function provider(...answers: (number | 'invalid' | 'readonly' | 'throws')[]) {
       index: answer === 'readonly' ? 1 : 0,
       reason: 'Correct the unit price',
       before: answer === 'invalid' ? 'missing' : 'q*2',
-      after: answer === 'throws' ? 'bad()' : 'q*' + answer,
+      after: answer === 'throws' ? 'bad()' : answer === 'constant' ? '16' : 'q*' + answer,
     };
     const content = JSON.stringify({
       summary: 'Pricing mismatch',
@@ -156,6 +156,67 @@ describe('read-only original checks', () => {
     await expect(assistant.diagnose(input)).rejects.toThrow(/changed/);
     expect(fetch).not.toHaveBeenCalled();
   });
+});
+
+describe('private control for automated repairs', () => {
+  const guard = "import {price} from 'r0/price'; /* PRIVATE_CASE */ assert(price(0)===0);";
+  const checked = { ...req, repair: { ...req.repair!, guard } };
+  it('stops on a failing control before sharing anything and rejects invalid checks', async () => {
+    const { assistant } = fixture();
+    const fetch = provider();
+    for (const value of ['', 'x'.repeat(8001), '\0', req.repair!.probe, 1, null]) {
+      await expect(
+        assistant.diagnose({ ...checked, repair: { ...checked.repair, guard: value as string } }),
+      ).rejects.toThrow();
+    }
+    const result = await assistant.diagnose({
+      ...checked,
+      repair: { ...checked.repair, guard: guard.replace('===0', '===3') },
+    });
+    expect(result.repair?.guard).toEqual({ original: 'failed' });
+    expect(result.plan).toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
+  }, 20000);
+  it('discards an overfitted constant answer without revealing the private case or retrying', async () => {
+    const { assistant, confirm, path, original } = fixture();
+    const fetch = provider('constant', 4);
+    const result = await assistant.diagnose(checked);
+    expect(result.repair?.attempts[0].outcome.status).toBe('passed');
+    expect(result.repair?.guard).toEqual({ original: 'passed', proposal: 'failed' });
+    expect(result.plan).toBeUndefined();
+    expect(result.repair?.verified).toBeUndefined();
+    expect(result.notice).toContain('private check');
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(JSON.stringify(fetch.mock.calls)).not.toContain('PRIVATE_CASE');
+    expect(JSON.stringify(result)).not.toContain('PRIVATE_CASE');
+    expect(readFileSync(path, 'utf8')).toBe(original);
+    expect(confirm).not.toHaveBeenCalled();
+  }, 20000);
+  it('checks the same guard again when re-verifying, retaining the separate approval step', async () => {
+    const { assistant, confirm, path, original } = fixture();
+    const fetch = provider(3, 4);
+    const checks = vi.spyOn(await import('../main/assistant/verify.js'), 'verify');
+    const result = await assistant.diagnose(checked);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(fetch.mock.calls)).not.toContain('PRIVATE_CASE');
+    expect(result.repair?.guard).toEqual({ original: 'passed', proposal: 'passed' });
+    expect(result.repair?.verified).toBeDefined();
+    const id = result.plan!.id;
+    expect(readFileSync(path, 'utf8')).toBe(original);
+    expect(confirm).not.toHaveBeenCalled();
+    const rechecked = await assistant.verify(id, req.repair!.probe);
+    expect(rechecked.after.status).toBe('passed');
+    expect(checks.mock.calls.map((call) => call[1])).toEqual([
+      req.repair!.probe,
+      req.repair!.probe,
+      guard,
+      req.repair!.probe,
+      guard,
+    ]);
+    expect(await assistant.write(id, false)).toBe(true);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(readFileSync(path, 'utf8')).toContain('q*4');
+  }, 25000);
 });
 
 describe('fixed-probe repair', () => {

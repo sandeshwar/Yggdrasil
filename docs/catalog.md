@@ -1,5 +1,7 @@
 # Index a portfolio of repositories
 
+For server-side prefix search across the full eligible symbol set, use the [team service](hub.md). The folder workflow below imports a bounded sample.
+
 **Architecture → Systems → Catalog** shows named npm packages from the current desktop checkout, including nested packages. Select a package to inspect the available versions and its consumers, or search **Symbols** for a definition. Local entries open in Source. Imported entries identify the repository, relative path and line to look up in the original checkout. **Repositories** lists the size and creation time of each snapshot.
 
 Symbol search checks every included repository before showing the first page. Exact names come first, with likely test files below other definitions of the same name. Prefixes, other name matches and matching paths follow. Test detection uses filename conventions. Check the path when names repeat.

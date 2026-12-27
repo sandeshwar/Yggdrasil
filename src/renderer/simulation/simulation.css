@@ -52,6 +52,16 @@
 .sim form button {
   height: 34px;
 }
+.sim form .boundary-types {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-height: 34px;
+}
+.sim .boundary-types input {
+  height: 15px;
+  width: 15px;
+}
 .sim-plan {
   margin: 14px 0;
 }

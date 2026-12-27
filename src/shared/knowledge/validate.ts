@@ -13,6 +13,7 @@ export function isKnowledgeQuery(value: unknown): value is KnowledgeQuery {
     q.path.split('/').every((part) => part && part !== '.' && part !== '..') &&
     within(q.line, 2_000_000) &&
     within(q.depth, 4) &&
+    (q.semantic === undefined || typeof q.semantic === 'boolean') &&
     (q.direction === undefined || q.direction === 'in' || q.direction === 'out') &&
     (q.symbol === undefined || (typeof q.symbol === 'string' && q.symbol.length <= 4200 && !!q.symbol))
   );

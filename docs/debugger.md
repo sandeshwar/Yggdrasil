@@ -67,4 +67,17 @@ For any supported runtime, select an indexed frame and choose **Disconnect and i
 Run `npm run test:run -- src/test/debugger.test.ts src/test/debugger-ui.test.tsx src/test/source-map.test.tsx src/test/adapter.test.ts src/test/adapter-ui.test.tsx` for the local inspector integration and UI tests. After a build, run `node scripts/debugger-smoke.mjs` in a graphical session to check the Electron workflow against a disposable Node process. Use a [test-driver package](release.md) for Playwright. The release build disables the main-process inspector used by Playwright.
 
 
-The standard tests exercise a local Node inspector and loopback DAP fixtures for all four adapter profiles. To include an actual Python process, install debugpy in a trusted development environment and run `YGGDRASIL_TEST_PYTHON="$(command -v python)" npm run test:run -- src/test/adapter.test.ts`. The integration case uses a disposable project and checks a breakpoint, step, removal, resume and output. Check each other adapter against the versions deployed by your team.
+### Live qualification
+
+The standard suite exercises a Node inspector and protocol fixtures for all four DAP profiles. Use the opt-in tests below with trusted absolute tool paths to exercise real processes. Each test creates a disposable project, attaches on IPv4 loopback, sets a breakpoint, verifies the source and line at the stop, steps over a statement, removes the breakpoint, resumes and checks the result. The app itself remains attach-only.
+
+| Target | Environment variables | Linux x64 qualification |
+| --- | --- | --- |
+| Python | `YGGDRASIL_TEST_PYTHON` points at a Python interpreter with debugpy | debugpy 1.8.16 |
+| Go | `YGGDRASIL_TEST_GO`, `YGGDRASIL_TEST_DLV` | Go 1.24.4 with Delve 1.24.0 |
+| Rust | `YGGDRASIL_TEST_RUSTC`, `YGGDRASIL_TEST_LLDB_DAP`, `YGGDRASIL_TEST_LLDB_SERVER` | Rust 1.85.1 and LLVM 19.1.7 |
+| Java | `YGGDRASIL_TEST_JAVA` points at a JDK 21 java executable and `YGGDRASIL_TEST_JAVA_CP` supplies the absolute adapter classpath | OpenJDK 21, Microsoft Java Debug Core 0.53.1, JDWP |
+
+Run `npm run test:run -- --maxWorkers=1 --reporter=verbose src/test/adapter.test.ts src/test/adapter-live.test.ts`. Verify that each target appears in the log. The Python case is registered only when configured. Go, Rust and Java show as skipped when the corresponding tool paths are absent. Install those tools separately on a development host that permits debugging its own test processes.
+
+The LLDB and Java tests connect a single-use local TCP listener to the adapter’s standard streams. The [Java fixture](../scripts/fixtures/JavaAdapterFixture.java) provides a fixed source mapping for its own Price class, with completion, evaluation and hot replacement disabled. The classpath used for the Java test contained Microsoft Java Debug Core 0.53.1, Commons Lang 3.20.0, Gson 2.13.2, RxJava 2.2.21, Reactive Streams 1.0.4 and Commons IO 2.20.0. The test exercises the real JDWP connection and Java Debug Core protocol implementation. It does not exercise a particular IDE’s language server or source lookup. Repeat these checks on each supported OS and test source mappings with your own toolchain.

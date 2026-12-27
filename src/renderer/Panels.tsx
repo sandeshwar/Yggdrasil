@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import { Folder, FolderOpen, X, Download, ArrowUpRight, ArrowDownLeft } from 'lucide-react';
 import type { Graph, Workspace } from '../shared/platform';
-import { Modal, base, download, type Go } from './ui';
+import { api, Modal, base, download, type Go } from './ui';
 import { WorkspaceStats } from './Explorer';
 import { diagram } from './export';
 export function FolderInfo({
@@ -58,6 +59,51 @@ export function FolderInfo({
   );
 }
 
+function SupportReport({ workspace }: { workspace: Workspace }) {
+  const [body, preview] = useState('');
+  const [failed, fail] = useState(false);
+  const diagnostics = api()?.diagnostics;
+  if (!diagnostics) return null;
+  async function collect() {
+    fail(false);
+    try {
+      const status = await diagnostics!(workspace.id);
+      const { files, symbols, edges, skipped } = workspace.summary;
+      preview(JSON.stringify({ ...status, workspace: { files, symbols, edges, skipped } }, null, 2));
+    } catch {
+      fail(true);
+      preview('');
+    }
+  }
+  return (
+    <section>
+      <h3>Support diagnostics</h3>
+      <p>
+        Preview runtime versions, index counts and recent timings. This report excludes file names, source,
+        prompts and credentials. Nothing is sent automatically.
+      </p>
+      <button className="small" onClick={collect}>
+        {body ? 'Refresh diagnostics' : 'Preview diagnostics'}
+      </button>
+      {failed && <p role="alert">Reopen the workspace to collect diagnostics.</p>}
+      {body && (
+        <>
+          <pre
+            className="scroll"
+            tabIndex={0}
+            aria-label="Diagnostic report"
+            style={{ maxHeight: 180, overflow: 'auto', fontSize: 12 }}
+          >
+            {body}
+          </pre>
+          <button className="small" onClick={() => download('yggdrasil-diagnostics.json', body)}>
+            <Download size={14} /> Save report
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
 export function InfoDialog({
   modal,
   go,
@@ -133,6 +179,7 @@ export function InfoDialog({
             Refresh the index after local changes. The map shows static dependencies. Confirm runtime behavior
             in your debugger.
           </p>
+          <SupportReport workspace={workspace} />
         </div>
       ) : (
         map && (

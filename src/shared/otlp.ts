@@ -10,6 +10,8 @@ export interface RecordedSpan {
   start: bigint;
   duration: bigint;
   depth: number;
+  // A null revision records a malformed or conflicting claim. Never retain its raw value.
+  revision?: string | null;
   source?: { file: string; line: number };
 }
 export interface RecordedTrace {
@@ -60,13 +62,22 @@ function status(value: unknown): RecordedSpan['status'] {
   throw new TraceError('Invalid OTLP span status code.');
 }
 
-function attributes(value: unknown) {
+const revisions = new Set(['vcs.ref.head.revision', 'vcs.repository.ref.revision', 'vcs.revision']);
+function attributes(value: unknown, inherited?: string | null) {
+  let revision = inherited;
   const fields = new Map<string, unknown>();
   const attrs = items(value ?? []);
   if (attrs.length > 2048) throw new TraceError('Too many attributes on one resource or span.');
   for (const attr of attrs) {
     const { key, value } = record(attr);
-    if (
+    if (typeof key === 'string' && revisions.has(key)) {
+      const raw = record(value).stringValue;
+      const commit =
+        typeof raw === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(raw) && !/^0+$/.test(raw)
+          ? raw.toLowerCase()
+          : null;
+      revision = revision === undefined || revision === commit ? commit : null;
+    } else if (
       key === 'service.name' ||
       key === 'code.file.path' ||
       key === 'code.filepath' ||
@@ -77,7 +88,7 @@ function attributes(value: unknown) {
       fields.set(key, data.stringValue ?? data.intValue);
     }
   }
-  return fields;
+  return { fields, revision };
 }
 function location(attrs: Map<string, unknown>) {
   const file = attrs.get('code.file.path') ?? attrs.get('code.filepath');
@@ -185,6 +196,7 @@ export function joinTrace(previous: RecordedTrace, fragment: RecordedTrace): Rec
       prior.status !== item.status ||
       prior.service !== item.service ||
       prior.name !== item.name ||
+      prior.revision !== item.revision ||
       prior.source?.line !== item.source?.line ||
       prior.source?.file !== item.source?.file
     )
@@ -205,7 +217,7 @@ export function parseOTLP(text: string, singleRequest = false): RecordedTrace[] 
       if (++groups > 20_000) throw new TraceError('Too many OTLP resource or scope groups.');
       const resource = record(group);
       const meta = attributes(record(resource.resource ?? {}).attributes);
-      const service = label(meta.get('service.name'), 'Unknown service');
+      const service = label(meta.fields.get('service.name'), 'Unknown service');
       services.add(service);
       if (services.size > 256) throw new TraceError('Limit the file to 256 services.');
       for (const scope of items(resource.scopeSpans ?? resource.instrumentationLibrarySpans)) {
@@ -221,6 +233,7 @@ export function parseOTLP(text: string, singleRequest = false): RecordedTrace[] 
           if (end < start) throw new TraceError('A span ends before it starts.');
           const found = traces.get(trace) ?? new Map<string, RecordedSpan>();
           if (found.has(span)) throw new TraceError('Duplicate span ID in one trace.');
+          const { fields, revision } = attributes(row.attributes, meta.revision);
           found.set(span, {
             id: span,
             service,
@@ -233,7 +246,8 @@ export function parseOTLP(text: string, singleRequest = false): RecordedTrace[] 
                 : id(parent, 16),
             name: label(row.name, 'Unnamed span'),
             status: status(row.status),
-            source: location(attributes(row.attributes)),
+            source: location(fields),
+            ...(revision !== undefined && { revision }),
           });
           traces.set(trace, found);
           if (traces.size > 500) throw new TraceError('Limit the file to 500 traces.');

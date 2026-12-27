@@ -1,5 +1,7 @@
 # Refactoring simulator
 
+Use [Import boundaries](boundaries.md) to check the current dependency graph against a reusable policy in the app or CI.
+
 Use **Architecture → Refactoring simulator** in desktop or browser mode. The worker compares two local dependency graphs, one from the index and one projected from your plan. Start with a recent refresh. Simulations never write files.
 
 ## Explore a change

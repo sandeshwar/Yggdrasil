@@ -94,6 +94,20 @@ test('knowledge graph and diagnostics use indexed source and reject malformed CL
   assert.notEqual(exec(['inspect', 'api.ts', '--callers']).status, 0);
 });
 
+test('compiler graph reuses fresh bindings across processes and rejects unrelated options', (t) => {
+  const { run, root, exec } = fixture(t);
+  fs.writeFileSync(
+    path.join(root, 'api.ts'),
+    'interface Port { save(): void }\nclass DB implements Port { save(){} }',
+  );
+  const first = run('knowledge', 'api.ts', '--semantic');
+  assert.equal(first.compiler.cache, 'stored');
+  assert.ok(first.edges.some((edge) => edge.kind === 'implements' && edge.line === 2));
+  assert.equal(run('knowledge', 'api.ts', '--semantic').compiler.cache, 'reused');
+  assert.equal(run('knowledge', 'api.ts', '--semantic', '--no-cache').compiler.cache, 'transient');
+  assert.notEqual(exec(['summary', '--semantic']).status, 0);
+});
+
 test('review-architecture compares pinned trees without scanning the checkout or creating a cache', (t) => {
   const { root, run, exec, cache } = fixture(t);
   const git = (...args) => {
@@ -132,5 +146,30 @@ test('review-architecture compares pinned trees without scanning the checkout or
   assert.equal(data.changes[0].target, 'db.ts');
   assert.equal(data.impact[0].path, 'start.ts');
   assert.notEqual(exec(['review-architecture', first, last, '../outside']).status, 0);
+  assert.equal(fs.existsSync(cache), false);
+});
+
+test('offline architecture checks return distinct policy, violation and incomplete statuses', (t) => {
+  const { root, cache } = fixture(t);
+  const script = fileURLToPath(new URL('./boundaries.mjs', import.meta.url));
+  const policy = path.join(root, '..', 'policy.json');
+  const run = (to, severity = 'error') => {
+    fs.writeFileSync(
+      policy,
+      JSON.stringify({ version: 1, rules: [{ id: 'ui', from: 'start.ts', to, severity }] }),
+    );
+    return spawnSync(process.execPath, [script, root, policy], {
+      encoding: 'utf8',
+      env: { ...process.env, YGGDRASIL_CACHE_DIR: cache },
+    });
+  };
+  const failed = run('api.ts');
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.equal(JSON.parse(failed.stdout).findings[0].line, 1);
+  const warned = run('api.ts', 'warning');
+  assert.equal(warned.status, 0, warned.stderr);
+  assert.equal(JSON.parse(warned.stdout).warnings, 1);
+  assert.equal(run('missing').status, 2);
+  assert.equal(run('../outside').status, 2);
   assert.equal(fs.existsSync(cache), false);
 });

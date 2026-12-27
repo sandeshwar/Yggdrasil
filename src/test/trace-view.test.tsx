@@ -182,3 +182,90 @@ it('hands only matched coordinates and numeric timing context to Auri, rejecting
   expect(JSON.stringify(ask.mock.calls)).not.toMatch(/private|deploy/);
   expect(go).not.toHaveBeenCalled();
 }, 15000);
+
+it(
+  'compares error and success calls, checks the Git revision on each handoff and discloses only timings',
+  { timeout: 15000 },
+  async () => {
+    const session = { id: 'checkout' };
+    const failed = {
+      ...example[0].spans[0],
+      revision: 'b'.repeat(40),
+      name: 'private route',
+      service: 'private service',
+      source: { file: '/srv/cart.ts', line: 1 },
+      duration: 8000000n,
+      status: 'Error' as const,
+    };
+    const baseline = { ...failed, status: 'OK' as const, duration: 2000000n };
+    const traces = [
+      { ...example[0], spans: [failed], duration: failed.duration, errors: 1 },
+      { ...example[0], id: '0'.repeat(31) + '1', spans: [baseline], duration: baseline.duration, errors: 0 },
+    ];
+    captures.set(session, {
+      traces,
+      index: 0,
+      active: true,
+      service: '',
+      selected: failed.id,
+      offset: 0,
+      filename: 'checkout',
+    });
+    let changed = false;
+    const request = vi.fn(async () => ({ kind: 'deployment', outcome: changed ? 'changed' : 'match' }));
+    const query = vi.fn(async (q: { type: string }) => {
+      if (q.type === 'search') return [{ path: 'cart.ts' }];
+      if (q.type === 'detail') return { lines: 4 };
+      if (q.type === 'source') return ['private source'];
+      throw new Error('Unexpected query');
+    });
+    vi.stubGlobal('yggdrasil', { query, fleet: { request } });
+    const go = vi.fn(),
+      ask = vi.fn();
+    render(<Recorded session={session} go={go} ask={ask} />);
+    fireEvent.click(screen.getByText('Compare traces'));
+    expect(screen.getByLabelText('Baseline trace')).toHaveValue('1');
+    expect(screen.getByText(/0 → 1 errors/)).toHaveTextContent('+6 ms elapsed');
+    fireEvent.click(screen.getByText('Call or error count changed'));
+    expect(request).not.toHaveBeenCalled();
+    const click = (text: string) => {
+      const button = screen.getByText(text);
+      Object.defineProperty(button, 'getClientRects', { value: () => [{ width: 100 }], configurable: true });
+      fireEvent.click(button);
+    };
+    click('Check revision');
+    await screen.findByText('File and line match the reported revision.', undefined, { timeout: 4000 });
+    expect(request).toHaveBeenCalledWith({
+      workspace: 'checkout',
+      kind: 'deployment',
+      alias: 'r0',
+      path: 'cart.ts',
+      line: 1,
+      revision: failed.revision,
+    });
+    changed = true;
+    click('Investigate span');
+    await screen.findByText(/This file differs from the reported revision/, undefined, { timeout: 4000 });
+    expect(go).not.toHaveBeenCalled();
+    expect(ask).not.toHaveBeenCalled();
+    changed = false;
+    click('Investigate span');
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(1), { timeout: 4000 });
+    expect(ask).toHaveBeenCalledWith('cart.ts', 1, {
+      stackText: '',
+      runtime: {
+        elapsed: '8 ms',
+        self: '8 ms',
+        longest: true,
+        uncertain: false,
+        status: 'Error',
+        sourceChecked: true,
+        compared: { status: 'OK', baseline: '2 ms', delta: '+6 ms', selfDelta: '+6 ms' },
+      },
+    });
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(JSON.stringify(ask.mock.calls)).not.toContain('private');
+    fireEvent.click(screen.getByText('Compare traces'));
+    expect(screen.queryByLabelText('Baseline trace')).toBeNull();
+  },
+);

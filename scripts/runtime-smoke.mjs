@@ -1,3 +1,4 @@
+import { commitSource } from './trace-fixture.mjs';
 import { displayFlags } from './display.mjs';
 // Exercise the actual Electron bridge and an authenticated loopback exporter.
 // No recording, endpoint, or token is taken from the user's profile.
@@ -23,6 +24,11 @@ try {
     join(root, 'src/App.tsx'),
     '// fixture\n'.repeat(9) + 'export function Checkout(){ return null; }\n',
   );
+  const revision = commitSource(root);
+  resourceSpans[0].resource.attributes.push({
+    key: 'vcs.ref.head.revision',
+    value: { stringValue: revision },
+  });
   const executablePath = process.env.YGGDRASIL_EXECUTABLE;
   app = await _electron.launch({
     executablePath,
@@ -80,7 +86,20 @@ try {
     .waitFor();
   await button('Stop live traces').waitFor();
   await shot('live-traces');
+  const baseline = structuredClone(resourceSpans);
+  for (const group of baseline) {
+    for (const span of group.scopeSpans[0].spans) {
+      span.traceId = 'a'.repeat(32);
+      span.status = { code: 1 };
+    }
+    assert.equal(await send(group), 200);
+  }
+  await page
+    .locator('.trace-counts')
+    .getByText(/2 traces · 12 spans · 3 errors/)
+    .waitFor();
   await button('Inspect all').click();
+  await page.locator('.flow-controls select').first().selectOption('1');
   await page.getByText(/6 of 6 spans/).waitFor();
   await button('Longest self time').click();
   await page.locator('.recorded-selection').getByText('submit payment', { exact: true }).waitFor();
@@ -92,6 +111,23 @@ try {
   await page.locator('.recorded-selection').getByText('POST /checkout', { exact: true }).waitFor();
   await page.getByLabel('Theme', { exact: true }).selectOption('dark');
   await shot('trace-timing-dark');
+  await button('Compare traces').click();
+  await page.getByText(/0 → 3 errors/).waitFor();
+  await page
+    .locator('.recorded-selection')
+    .getByText(/Baseline OK/)
+    .waitFor();
+  await shot('trace-comparison');
+  await button('Check revision').click();
+  await page.getByText('File and line match the reported revision.').waitFor();
+  await shot('deployment-check');
+  await button('Investigate span').click();
+  const incident = page.locator('.auri-dock');
+  await incident.getByText('Source matched the recorded deployment revision at handoff.').waitFor();
+  await incident.getByText(/Baseline · OK · 120 ms elapsed/).waitFor();
+  assert.doesNotMatch(await incident.innerText(), /POST \/checkout|0123456789abcdef/);
+  await shot('deployment-incident');
+  await button('Hide Auri').click();
   await button('Open source').click();
   await page.locator('.cm-content').getByText('Checkout', { exact: false }).first().waitFor();
   await tab('Architecture');
@@ -108,7 +144,7 @@ try {
   await button('Clear trace').waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
   console.log(
-    'Verified loopback trace intake, out-of-order merge, token rotation, self time, source navigation, service pairs, stop and clear.',
+    'Verified loopback trace intake, out-of-order merge, token rotation, self time, baseline comparison, deployment revision, local Auri handoff, source navigation, service pairs, stop and clear.',
   );
 } catch (error) {
   await shot('runtime-error').catch(() => {});

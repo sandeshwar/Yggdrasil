@@ -130,6 +130,17 @@ export class AssistantController {
     try {
       const files = trialFiles(this.repositories, plan);
       const result = await verify(files, probe, controller.signal, plan.packages);
+      if (plan.fixedGuard && result.before.status === 'failed' && result.after.status === 'passed') {
+        controller.signal.throwIfAborted();
+        const control = await verify(
+          trialFiles(this.repositories, plan),
+          plan.fixedGuard,
+          controller.signal,
+          plan.packages,
+        );
+        if (control.before.status !== 'passed' || control.after.status !== 'passed')
+          throw new Error('The private check no longer passes. Review the proposal before continuing.');
+      }
       if (active !== this.active() || plan !== this.pending || controller.signal.aborted)
         throw new Error('Verification cancelled or workspace changed.');
       trialFiles(this.repositories, plan);

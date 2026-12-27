@@ -279,6 +279,24 @@ button.more {
   }
 }
 
+.skip-workspace {
+  position: fixed;
+  z-index: 10;
+  left: 8px;
+  top: 8px;
+  background: var(--panel);
+  padding: 8px 12px;
+}
+.skip-workspace:not(:focus),
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  padding: 0;
+  white-space: nowrap;
+}
 .shell {
   height: 100vh;
   height: 100dvh;
@@ -805,8 +823,7 @@ dialog {
   max-height: 90vh;
   overflow: hidden;
 }
-dialog::backdrop,
-.overlay {
+dialog::backdrop {
   background: var(--scrim);
 }
 dialog section {
@@ -856,12 +873,10 @@ dialog header {
   padding: 8px 0;
   border-bottom: 1px solid var(--line);
 }
-.overlay {
-  display: grid;
-  place-items: center;
-  position: fixed;
-  inset: 0;
-  z-index: 50;
+dialog.overlay {
+  width: fit-content;
+  border: none;
+  overflow: auto;
 }
 .loading {
   width: min(90vw, 360px);
@@ -1285,7 +1300,10 @@ dialog header {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
     transition: none !important;
     animation: none !important;
   }

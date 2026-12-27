@@ -1,12 +1,16 @@
 import ts from 'typescript';
 import type { Detail } from '../platform.js';
 import type { Entity, KnowledgeResult, Relation } from '../knowledge.js';
+import { bindStructure } from './structure.js';
 
-type Bindings = Pick<KnowledgeResult, 'unresolved' | 'truncated' | 'edges' | 'nodes'>;
+export type ScriptBindings = Pick<
+  KnowledgeResult,
+  'unresolved' | 'truncated' | 'edges' | 'nodes' | 'compiler'
+>;
 
 // Supply the compiler a virtual, read-only filesystem consisting only of
 // preselected files. It cannot discover packages, config files or type roots.
-export function createProgram(files: Map<string, Detail>, sources: Map<string, string>) {
+export function createProgram(files: Map<string, Detail>, sources: Map<string, string>, semantic = false) {
   const options: ts.CompilerOptions = {
     noEmit: true,
     noLib: true,
@@ -29,7 +33,7 @@ export function createProgram(files: Map<string, Detail>, sources: Map<string, s
     resolveModuleNames(names, origin) {
       const imports = files.get(origin.slice(1))?.imports;
       return names.map((name) => {
-        const file = imports?.find((dep) => dep.specifier === name && !dep.typeOnly)?.target;
+        const file = imports?.find((dep) => dep.specifier === name && (semantic || !dep.typeOnly))?.target;
         return file && sources.has(file) ? { resolvedFileName: '/' + file } : undefined;
       });
     },
@@ -122,13 +126,24 @@ function shortName(ref: ts.Node) {
   return ts.isIdentifier(ref) ? ref.text.slice(0, 256) : 'dynamic expression';
 }
 
-function typeOnly(symbol: ts.Symbol | undefined) {
-  return symbol?.declarations?.some(
-    (node) =>
-      (ts.isImportSpecifier(node) && (node.isTypeOnly || node.parent.parent.isTypeOnly)) ||
-      (ts.isImportClause(node) && node.isTypeOnly) ||
-      (ts.isNamespaceImport(node) && node.parent.isTypeOnly),
-  );
+function typeOnly(symbol: ts.Symbol | undefined, checker: ts.TypeChecker) {
+  // Explicitly erased aliases may bind for signatures but cannot explain a
+  // runtime call. A malformed alias cycle must not extend this walk.
+  for (let hop = 0; symbol && symbol.flags & ts.SymbolFlags.Alias; hop++) {
+    if (
+      hop >= 24 ||
+      symbol.declarations?.some(
+        (node) =>
+          (ts.isImportSpecifier(node) && (node.isTypeOnly || node.parent.parent.isTypeOnly)) ||
+          (ts.isImportClause(node) && node.isTypeOnly) ||
+          (ts.isNamespaceImport(node) && node.parent.isTypeOnly) ||
+          (ts.isExportSpecifier(node) && (node.isTypeOnly || node.parent.parent.isTypeOnly)),
+      )
+    )
+      return true;
+    symbol = checker.getImmediateAliasedSymbol(symbol);
+  }
+  return false;
 }
 
 export function bindCalls(
@@ -136,14 +151,15 @@ export function bindCalls(
   sources: Map<string, string>,
   maxNodes: number,
   maxCalls: number,
-): Bindings | undefined {
+  semantic = false,
+): ScriptBindings | undefined {
   // Compiler limits and malformed trees should degrade to the indexed file graph.
   // Source reads happen before this boundary so stale-file errors still propagate.
   try {
-    const program = createProgram(files, sources);
+    const program = createProgram(files, sources, semantic);
     const checker = program.getTypeChecker();
     const declarations = new Map<ts.Node, string>();
-    const result: Bindings = { nodes: [], edges: [], unresolved: [], truncated: false };
+    const result: ScriptBindings = { nodes: [], edges: [], unresolved: [], truncated: false };
     const sites: {
       from: string;
       path: string;
@@ -225,10 +241,10 @@ export function bindCalls(
           symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
         const ids = new Set(bound?.declarations?.map((decl) => declarations.get(decl)).filter(Boolean));
         const erased =
-          typeOnly(symbol) ||
+          typeOnly(symbol, checker) ||
           (ts.isPropertyAccessExpression(ref) &&
             ts.isIdentifier(ref.expression) &&
-            typeOnly(checker.getSymbolAtLocation(ref.expression)));
+            typeOnly(checker.getSymbolAtLocation(ref.expression), checker));
         if (!erased && ids.size === 1) target = ids.values().next().value;
       }
       if (target) {
@@ -237,6 +253,15 @@ export function bindCalls(
       } else {
         result.unresolved.push({ from, path, line, label });
       }
+    }
+    if (semantic) {
+      bindStructure(program, sources, declarations, result, maxNodes, maxCalls);
+      result.compiler = {
+        engine: 'TypeScript',
+        version: ts.version,
+        files: sources.size,
+        cache: 'transient',
+      };
     }
     return result;
   } catch {

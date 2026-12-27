@@ -62,3 +62,54 @@ it(
     }
   },
 );
+it('explores type and member relationships, follows links and opens scoped evidence', async () => {
+  const path = 'database.ts';
+  const detail: Detail = {
+    path,
+    language: 'TypeScript',
+    bytes: 100,
+    lines: 5,
+    imports: [],
+    dependents: [],
+    symbols: [],
+  };
+  const index = {
+    detail: () => detail,
+    readSource: () =>
+      [
+        'interface Store { save(): void }',
+        'class Local implements Store {',
+        '  save() {}',
+        '}',
+        'function use(db:Local){db.save()}',
+      ].join('\n'),
+  };
+  const query = vi.fn(async (q: KnowledgeQuery) => knowledge(index, q));
+  const before = window.yggdrasil;
+  Object.defineProperty(window, 'yggdrasil', { value: { query }, configurable: true });
+  try {
+    const go = vi.fn();
+    render(<Flow detail={detail} line={5} go={go} />);
+    await screen.findByRole('list', {}, { timeout: 5000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Knowledge graph' }));
+    expect(screen.getByText(/TypeScript .*1 source file/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Relationship' }), {
+      target: { value: 'implements' },
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('2 matching links');
+    fireEvent.change(screen.getByLabelText('Filter graph'), { target: { value: 'local.save' } });
+    expect(screen.getByRole('status')).toHaveTextContent('1 matching');
+    fireEvent.click(screen.getByText('Store.save'));
+    expect(go).toHaveBeenLastCalledWith(path, 'Source', 1);
+    fireEvent.click(screen.getByTitle('Open save in database.ts at line 3'));
+    expect(go).toHaveBeenLastCalledWith(path, 'Source', 3);
+    fireEvent.click(screen.getByLabelText('Show links for Store.save at database.ts:1'));
+    expect(screen.getByText('Links for')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('3 matching links');
+    fireEvent.click(screen.getByText('Show all links'));
+    expect(screen.getByText('uses type', { selector: 'span' })).toBeInTheDocument();
+    expect(query).toHaveBeenCalledTimes(1);
+  } finally {
+    Object.defineProperty(window, 'yggdrasil', { value: before, configurable: true });
+  }
+}, 15000);

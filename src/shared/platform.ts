@@ -3,12 +3,13 @@ import type { ReviewProofQuery, ReviewProofResult } from './reviewProof.js';
 import type { BoardBridge } from './board.js';
 import type { ReachQuery, ReachResult } from './reach.js';
 import type { Overview, OverviewQuery } from './overview.js';
-import type { TelemetryBridge } from './telemetry.js';
+import type { TelemetryBridge, TraceSource, SourceCheck } from './telemetry.js';
 import type { WorkingQuery, WorkingResult } from './working.js';
 import type { FleetBridge } from './fleet.js';
 import type { DebugBridge } from './debugger.js';
 import type { FeedBridge } from './live.js';
 import type { PlanQuery, PlanResult } from './simulation.js';
+import type { BoundaryQuery, BoundaryReport } from './boundaries.js';
 import type { SystemsQuery, SystemsResult } from './systems.js';
 import type { RecallQuery, MemoryEntry } from './recall.js';
 import type { SemanticQuery, SemanticResults } from './meaning.js';
@@ -111,9 +112,11 @@ export interface Impact {
 }
 export type Query =
   | ReachQuery
+  | ({ type: 'traceSource' } & TraceSource)
   | { type: 'fileVersion'; path: string }
   | OverviewQuery
   | PlanQuery
+  | BoundaryQuery
   | SystemsQuery
   | SemanticQuery
   | RecallQuery
@@ -140,9 +143,11 @@ export type Query =
 export interface Results {
   reach: ReachResult;
   fileVersion: string;
+  traceSource: SourceCheck;
   overview: Overview;
   systems: SystemsResult;
   simulation: PlanResult;
+  boundaries: BoundaryReport;
   semantic: SemanticResults;
   recall: MemoryEntry[];
   investigate: Investigation;
@@ -169,6 +174,9 @@ export interface Results {
 export type ThemePreference = 'light' | 'dark' | 'system';
 
 export interface Platform {
+  protection?(): Promise<'protected' | 'local' | 'locked'>;
+  diagnostics?(workspace: string): Promise<Record<string, unknown>>;
+  hub?: import('./hub.js').HubBridge;
   catalog?: CatalogSource;
   board?: BoardBridge;
   fleet?: FleetBridge;

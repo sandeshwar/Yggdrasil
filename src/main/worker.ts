@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
+import { checkTraceSource } from './analysis/traceSource.js';
 import { overview } from './analysis/overview.js';
 import { DirectoryMonitor } from './core/monitor.js';
 import { simulate } from '../shared/simulation.js';
+import { checkBoundaries } from '../shared/boundaries.js';
 import { systems } from '../shared/systems.js';
 import { dataflow } from '../shared/dataflow.js';
 import { evolution } from './analysis/evolution.js';
@@ -28,7 +30,7 @@ import { history, revisionText } from './analysis/gitAnalysis.js';
 
 const port = parentPort!;
 const { root, dbPath, signal } = workerData;
-const index = new WorkspaceIndex(root, dbPath);
+const index = new WorkspaceIndex(root, dbPath, workerData.profileKey);
 let entry: string | null = null;
 const monitor = workerData.continuous
   ? new DirectoryMonitor(
@@ -52,6 +54,8 @@ function execute(q: Query): Results[keyof Results] {
   switch (q.type) {
     case 'reach':
       return index.reach(q);
+    case 'traceSource':
+      return checkTraceSource(root, index, q);
     case 'fileVersion':
       return createHash('sha256').update(index.readSource(q.path)).digest('hex');
     case 'overview':
@@ -60,6 +64,13 @@ function execute(q: Query): Results[keyof Results] {
       return systems(index.sources(q.dir), q);
     case 'simulation':
       return simulate(index.sources(''), index.resolvedImports(), q);
+    case 'boundaries':
+      return checkBoundaries(
+        index.sources(''),
+        index.resolvedImports(),
+        q.policy,
+        index.summary().warnings?.length,
+      );
     case 'semantic':
       return index.semantic(q.query, q.withMemory, q.dir);
     case 'recall':
