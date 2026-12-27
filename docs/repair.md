@@ -24,7 +24,7 @@ A successful proposal retains both fixed checks for **Run isolated check**. Only
 ## Reproduce the problem
 
 1. Open a local checkout. Choose **Auri → Diagnose a bug**. You can also [start with an investigation](intelligence.md) and choose **Continue in diagnosis**.
-2. Describe the failure and the expected behavior. Configure a [trusted Chat Completions endpoint](auri.md) before choosing excerpts. Changing the endpoint clears the selected excerpts, the repair probe and the private check.
+2. Describe the failure and the expected behavior. Configure a [trusted model connection](auri.md#connect-a-model-on-desktop) before choosing excerpts. Changing the endpoint clears the selected excerpts, the repair probe and the private check.
 3. Use **Inspect pinned file** or **Trace locally**. Check the lines, then choose **Add excerpt**. Include dependencies needed to reproduce the problem. Allow edits only in the excerpts that may change. You can select up to eight files across [linked checkouts](linked.md) and edit up to five in one proposal.
 4. Expand **Resolve with Auri**. Write a synchronous JavaScript or TypeScript [regression probe](verification.md) that loads an editable module and fails an assertion on the original code. For example, if four units should cost 16, include `price.js` from the primary project and use the following probe.
 

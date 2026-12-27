@@ -56,6 +56,11 @@ async function panel() {
     checkProject: vi.fn(),
   } satisfies LabBridge;
   const bridge = {
+    loadConnection: vi.fn(),
+    saveConnection: vi.fn(),
+    listModels: vi.fn(),
+    chatGPT: vi.fn(),
+    disconnectChatGPT: vi.fn(),
     cancel: vi.fn(),
     ask: vi.fn(),
     apply: vi.fn(),

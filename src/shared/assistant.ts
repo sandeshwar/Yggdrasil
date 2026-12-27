@@ -1,10 +1,17 @@
+import type { ModelOption, ModelSource, Provider } from './model.js';
 import type { InquiryRequest, InquiryAnswer } from './inquiry.js';
 import type { Comparison } from './platform.js';
 
 export interface Connection {
+  /** Defaults to compatible Chat Completions for existing callers. */
+  provider?: Provider;
+  account?: string;
   endpoint: string;
   model: string;
+  /** For ChatGPT, this holds only an opaque desktop session handle. */
   key: string;
+  /** A restored API key stays in the desktop process, bound to its original destination. */
+  savedKey?: string;
 }
 export type Attachment = { path: string; start: number; text: string };
 export const maxAttachments = 4;
@@ -32,6 +39,12 @@ export interface Answer {
   note?: string;
 }
 export interface AssistantBridge {
+  loadConnection(): Promise<{ connection: Connection; warning: string }>;
+  saveConnection(connection: Connection | null): Promise<string>;
+  listModels(source: ModelSource): Promise<ModelOption[]>;
+  chatGPT(action: 'accounts'): Promise<ModelOption[]>;
+  chatGPT(action: 'login', client?: string): Promise<{ key: string; account: string }>;
+  disconnectChatGPT(): Promise<boolean>;
   inquire(req: InquiryRequest): Promise<InquiryAnswer>;
   ask(request: ModelRequest): Promise<Answer>;
   cancel(): void;

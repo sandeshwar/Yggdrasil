@@ -14,7 +14,7 @@ Select **Auri** in the workspace header or press **⌘ J** on macOS or **Ctrl J*
 
 The pin at the top identifies the file and line being analyzed. Follow a citation to inspect the source, callers or impact without changing the pin. Choose **Use selection** to switch to the workspace selection. **Ask Auri** on a symbol, call, resolved stack frame, trace location or patch pins it directly. Switching targets resets the draft, context choices and pending edit. A recorded span provides a source location only. It does not share the recording.
 
-Auri keeps the last twelve answers for this workspace session with links to their source locations. **Follow up** opens a blank question and selects **Previous answer**. This includes the previous question, file path and up to 6,000 characters of the previous answer. Inspect the preview before switching providers or discussing sensitive code. Older answers cannot apply edits. Manually refreshing the index, applying a change or opening another workspace discards the conversation and connection settings.
+Auri keeps the last twelve answers for this workspace session with links to their source locations. **Follow up** opens a blank question and selects **Previous answer**. This includes the previous question, file path and up to 6,000 characters of the previous answer. Inspect the preview before switching providers or discussing sensitive code. Older answers cannot apply edits. Manually refreshing the index, applying a change or opening another workspace discards the conversation. The desktop keeps your model connection.
 
 ## Review changes as you work
 
@@ -34,7 +34,7 @@ Each new snapshot supersedes the previous background queue. After a 300 ms pause
 3. **Save brief** exports a local text report with search terms, paths, line numbers, relationships and verification suggestions. It excludes raw source lines and conversation messages. Check the terms and names before sharing.
 4. To ask a model on desktop, configure it first. Choose lines in a preview and click **Attach to request**. You can also inspect the current workspace selection while keeping Auri pinned to another file. Select up to four read-only excerpts of up to 17 lines and 4,000 characters each. **Draft question** replaces the draft with a suggested question about the search. It does not attach search results.
 5. Check **Preview request** before sending. The app checks each attachment against current indexed source and refuses stale text. Attachments remain selected for follow-ups until removed, the endpoint or target changes, or the session resets. Only the pinned file’s separately enabled **Source excerpt** can be edited.
-6. A model may return up to three local search suggestions and five checks. Click a suggested search to inspect additional evidence. Only **Send to model** contacts the endpoint. Checklist marks are manual and reset with the answer. **Save findings** exports the response, linked findings and suggested checks. Model output can quote sensitive code.
+6. A model may return up to three local search suggestions and five checks. Click a suggested search to inspect additional evidence. Only **Send to model** shares the question and selected evidence in this workflow. Checklist marks are manual and reset with the answer. **Save findings** exports the response, linked findings and suggested checks. Model output can quote sensitive code.
 
 Each query uses up to five distinct terms of 3–80 characters and at most 40 hits per term and search category. The report shows up to 12 matching files, 8 neighbors, 60 import links and 10 duplicate pairs. The duplicate scan is limited to 768 KiB total and 3,000 lines per file. Large or stale results can be partial. Likely test names do not prove coverage.
 
@@ -44,15 +44,45 @@ These run in the workspace worker in browser and desktop modes. Inspect import c
 
 ## Connect a model on desktop
 
-1. Open **Auri → Model connection**. Supply the full Chat Completions endpoint, including the path. Examples include `http://127.0.0.1:11434/v1/chat/completions` for a local Ollama server and `https://api.openai.com/v1/chat/completions` for a compatible hosted model. Enter the exact model identifier provided by the server. For an authenticated endpoint, enter the key without a Bearer prefix.
-2. Choose Explain, Debug, Improve, Architecture or Review, or write your own question. For example, ask which callers would observe a behavior change and what test would catch it.
-3. Select context and expand **Preview request**. **Graph and checks** includes paths, identifiers, import text, relationships and local diagnostics. The source excerpt, previously pasted stack trace, Git diff and previous response are opt-in. The excerpt is capped at 120 lines and 24,000 characters. Review includes at most the first 100 diff rows. Change the first line and number of lines to isolate an issue. Check the exact destination, remove secrets and follow the repository's data policy.
-4. Select **Send to model**. The request always includes the system instructions, question, relative file path and line. There is no automatic provider selection or external fallback. Cancel stops the local request. Data already sent may still be retained by the endpoint.
-5. Check any citations against source. Auri checks that a linked path and line exist in the index. It cannot establish whether the model's explanation is correct. Follow a finding into source, calls, impact or the map.
+Open **Auri → Set up a model** at the top of the side panel. Local checks, search and tracing remain available without a connection. If a model is already configured, open **Model connection** to change it.
 
-Connection settings and keys stay in working memory for this workspace session. Manually refreshing or changing workspaces resets them. Editing the endpoint clears the key, removes all attachments and deselects the source excerpt, stack trace, previous answer and Git diff. Changing the pasted stack trace also deselects it. These values are accessible to the running renderer. Only use trusted installations and endpoints. A remote provider may charge for a request. Browser investigations and search run locally. Provider access requires desktop.
+1. Choose a provider. For local MLX or Ollama servers, select **Ollama / Chat Completions**. You can enter the server address, the API base (`http://127.0.0.1:11434/v1`) or the full endpoint (`http://127.0.0.1:11434/v1/chat/completions`). Auri expands a server address or `/v1` base using the selected API and shows the exact destination before sending. Check the destination before entering an API key.
+2. Enter the key without a Bearer prefix, or choose **Continue with ChatGPT** for an eligible ChatGPT account. With ChatGPT, complete sign-in in the system browser and approve plan usage. This is a separate option from the OpenAI API key presets.
+3. Choose **Fetch models** and select a model, or enter its exact ID manually. **Refresh models** updates the list without replacing your choice. A model marked **unlisted** might no longer be available. Use **Enter ID manually** if the server omits a model you can access. Changes save automatically. Choose **Done** to collapse the settings.
 
-The desktop process makes a non-streaming POST. It accepts HTTPS or HTTP on localhost, 127.0.0.1 or [::1]. Credentials embedded in a URL, query parameters, fragments and redirects are rejected. A request times out after 90 seconds. The response limit is 512 KiB, with up to 64,000 characters in `choices[0].message.content`. Plain text is displayed as text. Structured answers can include a list of path-and-line findings and one proposed replacement. Source, stack traces and model outputs may contain misleading instructions. Auri never acts on these instructions automatically. Only an explicit verification request runs selected code in the isolated runner.
+| Provider | How Auri connects |
+| --- | --- |
+| Ollama / Chat Completions | Local or compatible Chat Completions endpoint. A local server can work without a key. |
+| OpenAI | [Responses](https://developers.openai.com/api/docs/guides/migrate-to-responses) or [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) with an API key. Both presets allow a compatible endpoint. |
+| ChatGPT | [ChatGPT sign-in and plan usage](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) through the public Responses API. Use **Sign out** to end the local session. |
+| Anthropic | [Claude Messages](https://platform.claude.com/docs/en/api/messages/create) with a developer API key, or a compatible Messages endpoint. |
+| OpenCode and OpenCode Go | [Separate model catalogs](https://opencode.ai/docs/console/api/models/) and [inference routes](https://opencode.ai/docs/console/api/inference/). Both allow public browsing. Enter an OpenCode API key to see workspace access and send questions. Use the model ID without a provider prefix. |
+| OpenRouter | [Chat Completions](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion) with an OpenRouter key. |
+
+Model discovery makes a GET request with your selected credentials and no project data. For compatible endpoints, Auri replaces the final `/chat/completions`, `/responses` or `/messages` with `/models`. Hover over the fetch button to check the URL. Auri reads up to ten pages and 2,000 IDs within 15 seconds. Some providers list models that cannot answer text questions. If discovery fails, check the endpoint and key or use manual entry.
+
+### Ask a question
+
+1. Choose Explain, Debug, Improve, Architecture or Review, or write your own question. For example, ask which callers would observe a behavior change and what test would catch it.
+2. Select context and expand **Preview request**. **Graph and checks** includes paths, identifiers, import text, relationships and local diagnostics. The source excerpt, previously pasted stack trace, Git diff and previous response are opt-in. The excerpt is capped at 120 lines and 24,000 characters. Review includes at most the first 100 diff rows. Change the first line and number of lines to isolate an issue. Check the exact destination, remove secrets and follow the repository's data policy.
+3. Select **Send to model**. The request always includes the system instructions, question, relative file path and line. There is no automatic provider selection or external fallback. Cancel stops the local request. Data already sent may still be retained by the endpoint.
+4. Check any citations against source. Auri checks that a linked path and line exist in the index. It cannot establish whether the model's explanation is correct. Follow a finding into source, calls, impact or the map.
+
+### Remember or remove a connection
+
+Auri remembers one provider, endpoint, model and API key per desktop profile. Opening a different repository, refreshing the index and restarting the app reuse that connection. Auri keeps the endpoint exactly as entered and shows the resolved request URL before sending. Restoring a connection does not contact the provider. Conversations, attachments and permission to share code stay separate from the saved connection.
+
+- Open **Model connection** to change the model. The password field indicates when a key is saved. Type a replacement or select **Remove saved key** to keep the provider, endpoint and model without credentials.
+- Changing the provider or endpoint clears the key, model and selected attachments. It also deselects the source excerpt, stack trace, previous answer and Git diff. Changing the pasted stack trace deselects it.
+- **Clear settings** forgets the connection across all workspaces. The next time you open Auri, choose **Set up a model** to connect again.
+
+With [profile protection](profile.md), the desktop encrypts the connection, including API keys and ChatGPT credentials. A restored API key stays in the desktop process. It can be used only with its saved provider and destination. If a new profile has no supported credential store, only the provider, endpoint and model persist. Auri warns you that keys and sign-in last until you quit. If an existing protected profile cannot be unlocked, Auri preserves the saved connection until you unlock the profile or explicitly clear settings.
+
+ChatGPT sign-in resumes with a fresh local session handle. Auri saves renewed tokens in the encrypted connection. If the provider expires or revokes the session, sign in again. **Sign out** ends the local session and requests revocation. If offline, you can also disconnect the app in ChatGPT settings. A separate registration file, `chatgpt-clients.json`, keeps the host ID, issued client IDs and hashed account identifiers so a future sign-in can reuse the registration.
+
+Use trusted installations and endpoints. A remote provider may charge for a request. Browser investigations and search run locally. Provider access requires desktop.
+
+The desktop process sends a POST for inference. ChatGPT uses streaming and waits for a completed response before displaying text or staging a proposal. Other providers use a non-streaming request. Responses API requests set `store` to `false`. It accepts HTTPS or HTTP on localhost, 127.0.0.1 or [::1]. Credentials embedded in a URL, query parameters, fragments and redirects are rejected. A request times out after 90 seconds. An answer can contain up to 64,000 characters. The response size limit is 512 KiB for ordinary completions and 4 MiB for a ChatGPT event stream or one catalog page. Plain text is displayed as text. Structured answers can include a list of path-and-line findings and one proposed replacement. Source, stack traces and model outputs may contain misleading instructions. Auri never acts on these instructions automatically. Only an explicit verification request runs selected code in the isolated runner.
 
 ## Diagnose a bug
 
@@ -83,6 +113,6 @@ On desktop, [Review → Activity](activity.md) can replay a local recording of A
 
 ## Verification
 
-`npm run test:exploration` runs a disposable, local Chat Completions fixture. It checks the outgoing context, verifies that the key only reaches the authorization header, rejects a confirmation, accepts a second one, and compares the restored file byte for byte. This test verifies the protocol and review flow. Model quality and provider-specific compatibility require separate evaluation.
+`npm run test:exploration` runs a disposable, local Chat Completions fixture. It tests discovery and refresh without sending evidence, checks the outgoing context, verifies that the key only reaches the authorization header, rejects a confirmation, accepts a second one, and compares the restored file byte for byte. This test verifies the protocol and review flow. The restart check also switches workspaces, reopens the same disposable profile, verifies authentication against a local Responses fixture and checks that cleared settings stay cleared. Model quality and provider-specific compatibility require separate evaluation.
 
 `npm run test:diagnosis` exercises the desktop workflow with two temporary checkouts and a local model fixture. It checks the outgoing excerpts, revises a proposal offline, tests a weak assertion and a regression, and verifies both files after decline, apply and undo.

@@ -3,11 +3,12 @@ import {
   attachmentSize,
   maxAttachments,
   systemPrompt,
-  type Connection,
   type ModelRequest,
   type Observation,
 } from '../../shared/assistant.js';
+import { completion, validateSource } from './transport.js';
 import { validate } from '../validation.js';
+export { completion };
 
 export function validateRequest(req: ModelRequest) {
   if (!req || typeof req !== 'object') throw new Error('Missing request.');
@@ -31,8 +32,6 @@ export function validateRequest(req: ModelRequest) {
   }
   for (const [key, limit] of Object.entries({
     workspace: 128,
-    endpoint: 2048,
-    key: 8192,
     model: 256,
     prompt: 8000,
     evidence: 64000,
@@ -42,29 +41,12 @@ export function validateRequest(req: ModelRequest) {
     if (
       typeof value !== 'string' ||
       value.length > limit ||
-      (!['key', 'excerpt', 'evidence'].includes(key) && !value.trim())
+      (!['excerpt', 'evidence'].includes(key) && !value.trim())
     )
       throw new Error('Check the ' + key + ' field (maximum ' + limit + ' characters).');
   }
-  if (/[\r\n\0]/.test(req.model + req.key + req.endpoint)) throw new Error('Invalid connection settings.');
-  let url: URL;
-  try {
-    url = new URL(req.endpoint);
-  } catch {
-    throw new Error('Enter a full Chat Completions endpoint.');
-  }
-  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  if (
-    (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash
-  )
-    throw new Error(
-      'Use HTTPS or loopback HTTP. Remove credentials, query strings and fragments from the URL.',
-    );
-  return url;
+  if (/[\r\n\0]/.test(req.model)) throw new Error('Invalid model identifier.');
+  return validateSource(req);
 }
 export interface Proposal {
   before: string;
@@ -161,60 +143,4 @@ export async function askProvider(req: ModelRequest, signal: AbortSignal) {
     },
   ];
   return parseAnswer(await completion(url, req, messages, signal));
-}
-export async function completion(
-  url: URL,
-  req: Connection,
-  messages: { role: string; content: string }[],
-  signal: AbortSignal,
-) {
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method: 'POST',
-      redirect: 'error',
-      signal,
-      headers: {
-        'content-type': 'application/json',
-        ...(req.key ? { authorization: 'Bearer ' + req.key } : {}),
-      },
-      body: JSON.stringify({ model: req.model, messages, stream: false }),
-    });
-  } catch {
-    throw new Error(
-      'Cannot reach the model. Check the endpoint, network and TLS settings. Redirects are disabled.',
-    );
-  }
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
-    throw new Error(
-      'Model request failed (HTTP ' + response.status + '). Check the endpoint, model and key.',
-    );
-  }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let size = 0,
-    body = '';
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > 512 * 1024) throw new Error('Response too large.');
-      body += decoder.decode(value, { stream: true });
-    }
-    body += decoder.decode();
-  } catch {
-    throw new Error('Model response interrupted or larger than 512 KiB.');
-  } finally {
-    await reader.cancel().catch(() => {});
-  }
-  let content;
-  try {
-    content = JSON.parse(body).choices[0].message.content;
-  } catch {
-    /* fail closed below */
-  }
-  if (typeof content !== 'string') throw new Error('Expected a Chat Completions response with text content.');
-  return content;
 }

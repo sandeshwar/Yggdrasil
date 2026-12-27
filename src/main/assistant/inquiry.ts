@@ -43,6 +43,7 @@ export async function inquire(
     validate({ type: 'source', path: item.path, start: item.start, count });
   }
   const url = validateRequest({
+    provider: connection.provider,
     endpoint: connection.endpoint,
     model: connection.model,
     key: connection.key,

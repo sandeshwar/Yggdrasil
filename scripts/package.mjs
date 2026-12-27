@@ -24,6 +24,7 @@ try {
     'dist',
     'dist-electron',
     'node_modules/ignore',
+    'node_modules/jose',
     'node_modules/semver',
     'node_modules/ws',
     'node_modules/mini-semantic-search',

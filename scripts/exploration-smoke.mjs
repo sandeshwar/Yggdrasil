@@ -17,11 +17,18 @@ const before = 'return quantity * 3;';
 const after = 'return quantity * 4;';
 const working = 'export function price(quantity: number) {\n  ' + before + '\n}\n';
 const received = [];
+const lookups = [];
 let app;
 const server = createServer(async (req, res) => {
   let data = '';
   for await (const chunk of req) data += chunk;
-  received.push({ payload: JSON.parse(data), auth: req.headers.authorization });
+  if (req.method === 'GET' && req.url === '/v1/models') {
+    lookups.push({ data, auth: req.headers.authorization });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ data: [{ id: 'local-fixture' }, { id: 'second-model' }] }));
+    return;
+  }
+  received.push({ path: req.url, payload: JSON.parse(data), auth: req.headers.authorization });
   const content = JSON.stringify({
     answer: 'Check the price multiplier.',
     searches: ['cart'],
@@ -65,7 +72,7 @@ try {
   git('commit', '-qam', 'New price');
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  const endpoint = 'http://127.0.0.1:' + server.address().port + '/v1/chat/completions';
+  const endpoint = 'http://127.0.0.1:' + server.address().port + '/v1';
   const executablePath = process.env.YGGDRASIL_EXECUTABLE;
   app = await _electron.launch({
     executablePath,
@@ -97,6 +104,8 @@ try {
   await page.locator('.flow-tree').getByText('titleCase', { exact: true }).waitFor();
   await capture('flow');
   await button('Auri').click();
+  await page.getByText('Set up a model', { exact: true }).waitFor();
+  await capture('auri-setup');
   await page.getByLabel('Ask Auri', { exact: true }).fill('How is this entry point used?');
   await tab('Source');
   await page.locator('.cm-activeLine').waitFor();
@@ -196,8 +205,16 @@ try {
   assert.equal(await page.getByLabel('Source excerpt').isChecked(), false);
   assert.equal(await page.getByLabel('Git diff').isChecked(), false);
   assert.equal(await page.locator('input[type=password]').inputValue(), '');
-  await page.getByPlaceholder('Model identifier').fill('local-fixture');
   await page.locator('input[type=password]').fill('fixture-only');
+  await button('Fetch models').click();
+  const picker = page.getByRole('combobox', { name: 'Model', exact: true });
+  await picker.selectOption('local-fixture');
+  await button('Refresh models').click();
+  await button('Refresh models').waitFor();
+  assert.equal(await picker.inputValue(), 'local-fixture');
+  assert.deepEqual(lookups, Array(2).fill({ data: '', auth: 'Bearer fixture-only' }));
+  assert.equal(received.length, 0);
+  await capture('auri-models');
   await page.getByLabel('Git diff').check();
   await page.getByLabel('Source excerpt').check();
   await page.locator('.auri-connect summary').click();
@@ -213,6 +230,11 @@ try {
   await page.locator('.auri-preview pre').filter({ hasText: 'changedLines' }).waitFor();
   await page.locator('.auri-preview summary').click();
   assert.equal(received.length, 0);
+  await page
+    .locator('.auri p')
+    .filter({ hasText: 'Your question, file path' })
+    .getByText(endpoint + '/chat/completions', { exact: true })
+    .waitFor();
   await capture('auri');
   await page.getByTitle('Expand Auri').click();
   await page.locator('.auri-dock.expanded').waitFor();
@@ -221,6 +243,7 @@ try {
   await button('Apply edit…').waitFor();
   assert.equal(received.length, 1);
   const { payload, auth } = received[0];
+  assert.equal(received[0].path, '/v1/chat/completions');
   assert.equal(auth, 'Bearer fixture-only');
   assert(!JSON.stringify(payload).includes('fixture-only'));
   assert(!JSON.stringify(payload).includes(root));

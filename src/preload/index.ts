@@ -59,6 +59,11 @@ const bridge: Platform = {
     cancel: () => ipcRenderer.send('lab:cancel'),
   },
   assistant: {
+    loadConnection: () => ipcRenderer.invoke('assistant:load-connection'),
+    saveConnection: (value) => ipcRenderer.invoke('assistant:save-connection', value),
+    listModels: (source) => ipcRenderer.invoke('assistant:models', source),
+    chatGPT: (action, client?: string) => ipcRenderer.invoke('assistant:chatgpt', action, client),
+    disconnectChatGPT: () => ipcRenderer.invoke('assistant:disconnect-chatgpt'),
     inquire: (req) => ipcRenderer.invoke('assistant:inquire', req),
     ask: (request) => ipcRenderer.invoke('assistant:ask', request),
     cancel: () => ipcRenderer.send('assistant:cancel'),

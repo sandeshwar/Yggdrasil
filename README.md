@@ -20,6 +20,8 @@ The development launcher compiles the desktop code and starts Vite on `127.0.0.1
 
 For [browser mode](docs/browser.md), use `npm run dev:renderer` after `npm ci`. Choose a folder in a recent browser with directory input support. No server receives the selected files. The browser workspace has a 10,000-file, 32 MiB limit. Git and persistent indexing require desktop.
 
+To ask a model about your code, open **Auri → Set up a model**, choose a provider and select **Fetch models** or enter the model ID. Auri remembers the connection across workspaces and restarts. Saving credentials requires profile protection. [Connection options and privacy](docs/auri.md#connect-a-model-on-desktop) cover ChatGPT, OpenAI, Anthropic, OpenCode, OpenCode Go, OpenRouter and local servers.
+
 ## Explore a question
 
 | Goal | Where to start |
@@ -90,7 +92,7 @@ Switching themes preserves the current view, including graph zoom and source nav
 - In **Flow**, follow the demo's `App → Header → titleCase` call chain. Select **Knowledge graph** to filter relationships. Choose **Recorded trace** to import `scripts/fixtures/checkout.otlp.json` and inspect a synthetic request across services.
 - Use **Impact → Simulate removing a symbol** to see possible callers before changing a definition. This is a read-only analysis.
 - In the desktop app, **Review** compares local Git commits from their merge base. Use **Timeline** to explore when a path changed. Use the bookmark button to save a guided investigation.
-- Open **Auri** for local checks. To use a model on desktop, enter a trusted Chat Completions URL, model ID and optional key. Choose context, preview it, then select **Send to model**. Review proposed edits before applying them. Read [Auri setup and safeguards](docs/auri.md) before using private code.
+- Open **Auri** for local checks. To use a model on desktop, choose a trusted provider and model. Choose context, preview it, then select **Send to model**. Review proposed edits before applying them. Read [Auri setup and safeguards](docs/auri.md) before using private code.
 
 ### Automation
 

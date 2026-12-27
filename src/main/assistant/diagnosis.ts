@@ -166,6 +166,7 @@ export async function prepareDiagnosis(repos: Repositories, request: DiagnosisRe
     connection &&
     validateRequest({
       workspace: request.workspace,
+      provider: connection.provider,
       endpoint: connection.endpoint,
       key: connection.key,
       model: connection.model,

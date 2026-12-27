@@ -2,6 +2,7 @@ import type { IncidentInput } from './failure';
 import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { AudioLines, Maximize2, Minimize2, X, Pin } from 'lucide-react';
 import type { Detail, Workspace } from '../../shared/platform';
+import { initialConnection, endpointUrl } from '../../shared/model';
 import type { Connection, Reference } from '../../shared/assistant';
 import { reviewChanges, type ChangeReview } from './reviewChanges';
 import { api, Pending, useQuery, type Go } from '../ui';
@@ -83,6 +84,55 @@ export function useAuri(selection: Reference, restore?: AuriFocus, workspace?: W
   };
 }
 
+function useModelConnection() {
+  const bridge = api().assistant;
+  const [connection, update] = useState<Connection | undefined>(() =>
+    bridge?.loadConnection ? undefined : initialConnection,
+  );
+  const [warning, notify] = useState('');
+  const serial = useRef(0);
+  useEffect(() => {
+    if (!bridge?.loadConnection) return;
+    const request = ++serial.current;
+    bridge.loadConnection().then(
+      (result) => {
+        if (request !== serial.current) return;
+        update(result.connection);
+        notify(result.warning);
+      },
+      () => {
+        if (request !== serial.current) return;
+        update(initialConnection);
+        notify('Could not load the saved model connection.');
+      },
+    );
+    return () => {
+      serial.current++;
+    };
+  }, [bridge]);
+
+  function configure(next: Connection) {
+    update(next);
+    if (!bridge?.saveConnection) return;
+    const request = ++serial.current;
+    // Never send unfinished URLs or embedded credentials to the profile store.
+    try {
+      endpointUrl(next);
+    } catch {
+      return;
+    }
+    bridge.saveConnection(next === initialConnection ? null : next).then(
+      (result) => {
+        if (request === serial.current) notify(result);
+      },
+      () => {
+        if (request === serial.current) notify('Could not save the model connection.');
+      },
+    );
+  }
+  return { connection, configure, warning };
+}
+
 export function AuriDock({
   state,
   workspace,
@@ -106,11 +156,7 @@ export function AuriDock({
   }, [detail.data, workspace.id]);
   const pinned =
     detail.data ?? (last?.id === workspace.id && last.detail.path === target?.path ? last.detail : undefined);
-  const [connection, configure] = useState<Connection>({
-    endpoint: 'http://127.0.0.1:11434/v1/chat/completions',
-    model: '',
-    key: '',
-  });
+  const { connection, configure, warning } = useModelConnection();
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     if (visible) panel.current?.focus({ preventScroll: true });
@@ -164,7 +210,12 @@ export function AuriDock({
           Pinned file unavailable. Select a current file to update the context.
         </p>
       )}
-      {!pinned ? (
+      {warning && (
+        <p role="alert" className="auri-storage-warning warning wrap">
+          {warning}
+        </p>
+      )}
+      {!pinned || !connection ? (
         <Pending error={detail.error} />
       ) : (
         <Suspense fallback={<Pending />}>

@@ -1,3 +1,4 @@
+import { configured, completionBody } from '../../shared/model';
 import { Play } from 'lucide-react';
 import type { Connection } from '../../shared/assistant';
 import { attemptLimit, repairMessages, type RepairLog, type Scope } from '../../shared/diagnosis';
@@ -52,7 +53,7 @@ export function RepairForm({
     ? 'Describe the bug first.'
     : !files.some((f) => f.editable)
       ? 'Allow edits in at least one excerpt.'
-      : !connection.endpoint.trim() || !connection.model.trim()
+      : !configured(connection)
         ? 'Set up a model connection first.'
         : !probe.trim()
           ? 'Add an assertion that fails on the original code.'
@@ -152,13 +153,7 @@ export function RepairForm({
       </label>
       <details>
         <summary>Preview first repair request</summary>
-        <pre>
-          {JSON.stringify(
-            { model: connection.model, stream: false, messages: repairMessages(report, files, probe) },
-            null,
-            2,
-          )}
-        </pre>
+        <pre>{JSON.stringify(completionBody(connection, repairMessages(report, files, probe)), null, 2)}</pre>
       </details>
       <p className="wrap">
         Run up to {attempts} {attempts === 1 ? 'request' : 'requests'} in 90 seconds. Each sends the report,

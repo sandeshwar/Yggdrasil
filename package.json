@@ -38,7 +38,7 @@
     "benchmark:simulation": "npm run build:main && node scripts/benchmark-simulator.mjs",
     "benchmark:semantic": "npm run build:main && node scripts/benchmark-semantic.mjs",
     "benchmark:polyglot": "npm run build:main && node scripts/benchmark-polyglot.mjs",
-    "test:exploration": "npm run build && node scripts/exploration-smoke.mjs",
+    "test:exploration": "npm run build && node scripts/exploration-smoke.mjs && node scripts/connection-smoke.mjs",
     "test:browser": "npm run build:renderer && node scripts/browser-smoke.mjs",
     "test:integration": "node --test scripts/cli.test.mjs scripts/session.test.mjs scripts/verification.test.mjs scripts/recovery.test.mjs scripts/release.test.mjs",
     "release:check": "node scripts/release.mjs check",

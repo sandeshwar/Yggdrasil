@@ -14,6 +14,9 @@ import { AgentFeed } from './feed.js';
 import { combineSystems, type SystemsResult } from '../shared/systems.js';
 import { GitHub } from './github.js';
 import { Repositories } from './assistant/repositories.js';
+import { AuriSettings } from './assistant/settings.js';
+import { chatGPT } from './assistant/chatgpt.js';
+import { listModels, resetProviderSession } from './assistant/transport.js';
 import { AssistantController } from './assistant/controller.js';
 import {
   app,
@@ -24,6 +27,7 @@ import {
   nativeTheme,
   safeStorage,
   session,
+  shell,
   type IpcMainInvokeEvent,
   type IpcMainEvent,
 } from 'electron';
@@ -54,7 +58,10 @@ const telemetry = new TraceReceiver((id) => emit('telemetry:change', id));
 let profileSecret: ProfileKey;
 const board = new ReviewBoard();
 const connections = new TeamConnections();
+let catalogRequest: AbortController | undefined;
 function closeConnections() {
+  catalogRequest?.abort();
+  resetProviderSession();
   connections.close();
   board.close();
   telemetry.close();
@@ -335,6 +342,16 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else
   app.whenReady().then(async () => {
     profileSecret = profileKey(data, safeStorage);
+    const modelSettings = new AuriSettings(data, profileSecret);
+    app.on('before-quit', () => modelSettings.beforeQuit());
+    ipcMain.handle('assistant:load-connection', (e) => {
+      check(e);
+      return modelSettings.load();
+    });
+    ipcMain.handle('assistant:save-connection', (e, value) => {
+      check(e);
+      return modelSettings.save(value);
+    });
     ipcMain.handle('profile:protection', (e) => {
       check(e);
       return profileSecret === 'locked' ? 'locked' : profileSecret ? 'protected' : 'local';
@@ -682,7 +699,9 @@ else
     });
     ipcMain.handle('lab:diagnose', (e, req) => {
       check(e);
-      return assistant.diagnose(req);
+      return assistant.diagnose(
+        req?.connection ? { ...req, connection: modelSettings.authorize(req.connection) } : req,
+      );
     });
     ipcMain.handle('lab:project', (e, id, image, suite) => {
       check(e);
@@ -710,13 +729,39 @@ else
         assistant.cancel();
       }
     });
+    ipcMain.handle('assistant:models', async (e, source) => {
+      check(e);
+      if (!active || operation) throw new Error('Open a workspace first.');
+      catalogRequest?.abort();
+      const controller = (catalogRequest = new AbortController());
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+      try {
+        return await listModels(modelSettings.authorize(source), signal);
+      } catch (error) {
+        if (signal.aborted) throw new Error('Model lookup cancelled or timed out.');
+        throw error;
+      } finally {
+        if (catalogRequest === controller) catalogRequest = undefined;
+      }
+    });
+    ipcMain.handle('assistant:chatgpt', (e, action, client) => {
+      check(e);
+      if (!active || operation) throw new Error('Open a workspace first.');
+      if (action === 'accounts') return chatGPT.accounts(data);
+      if (action === 'login') return chatGPT.login(data, (url) => shell.openExternal(url), client);
+      throw new Error('Unknown ChatGPT action.');
+    });
+    ipcMain.handle('assistant:disconnect-chatgpt', (e) => {
+      check(e);
+      return chatGPT.disconnect();
+    });
     ipcMain.handle('assistant:inquire', (e, req) => {
       check(e);
-      return assistant.inquire(req);
+      return assistant.inquire({ ...req, connection: modelSettings.authorize(req?.connection) });
     });
     ipcMain.handle('assistant:ask', (e, req) => {
       check(e);
-      return assistant.ask(req);
+      return assistant.ask(modelSettings.authorize(req));
     });
     ipcMain.handle('assistant:apply', (e, id) => {
       check(e);

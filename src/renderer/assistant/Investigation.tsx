@@ -1,3 +1,4 @@
+import { configured } from '../../shared/model';
 import { Protection } from '../Protection';
 import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { ArrowLeft, ArrowUpRight, Route, NotebookPen, ChevronRight, FlaskConical } from 'lucide-react';
@@ -112,7 +113,7 @@ export function Investigation({
   useEffect(() => {
     select([]);
     respond(undefined);
-  }, [connection.endpoint, connection.model]);
+  }, [connection.endpoint, connection.provider, connection.account, connection.model]);
   function stop() {
     running.current?.abort();
     running.current = undefined;
@@ -319,6 +320,7 @@ export function Investigation({
       </div>
       <div className="auri-layout">
         <section>
+          {settings && <fieldset disabled={busy}>{settings}</fieldset>}
           {incident ? (
             <FailureInput
               incident={incident}
@@ -507,7 +509,6 @@ export function Investigation({
                         />
                       </label>
                     )}
-                    {settings}
                     <details>
                       <summary>Review sharing scope</summary>
                       <pre>
@@ -534,12 +535,7 @@ export function Investigation({
                     </p>
                     <button
                       className="primary"
-                      disabled={
-                        !results.question.trim() ||
-                        !excerpts.length ||
-                        !connection.endpoint.trim() ||
-                        !connection.model.trim()
-                      }
+                      disabled={!results.question.trim() || !excerpts.length || !configured(connection)}
                       onClick={follow}
                     >
                       Investigate with model

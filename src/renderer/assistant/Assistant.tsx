@@ -14,6 +14,8 @@ import {
   type Reference,
 } from '../../shared/assistant';
 import type { Detail, Workspace } from '../../shared/platform';
+import { configured, resolvedConnection } from '../../shared/model';
+import { ModelSetup } from './ModelSetup';
 import { Research } from './Research';
 import { api, download, type Go, message, number, Pending, useQuery } from '../ui';
 import './assistant.css';
@@ -51,7 +53,6 @@ type Props = {
 };
 // Keep session answers without edit tokens when switching the pinned target.
 const replies = new WeakMap<Workspace, Reply[]>();
-const initial = { endpoint: 'http://127.0.0.1:11434/v1/chat/completions', model: '', key: '' };
 export default function Assistant({
   workspace,
   detail,
@@ -60,7 +61,7 @@ export default function Assistant({
   stackText,
   expand,
   refresh,
-  connection,
+  connection: draftConnection,
   configure,
   task,
   selection,
@@ -70,6 +71,7 @@ export default function Assistant({
   incident,
 }: Props) {
   const bridge = api().assistant;
+  const connection = resolvedConnection(draftConnection);
   const lab = api().lab;
   const [workflow, choose] = useState<Workflow | undefined>(
     linked ? 'diagnose' : incident === true ? 'annotation' : incident ? 'failure' : undefined,
@@ -122,7 +124,7 @@ export default function Assistant({
   );
   const output = useRef<HTMLDivElement>(null);
   const evidencePane = useRef<HTMLElement>(null);
-  const connected = !!connection.model.trim() && !!connection.endpoint.trim();
+  const connected = configured(connection);
   useEffect(() => {
     if (!bridge) return;
     bridge.lastEdit(workspace.id).then(last, (e) => fail(message(e)));
@@ -264,51 +266,8 @@ export default function Assistant({
     includeDiff(false);
   }
   const locked = busy || saving;
-  const settings = (
-    <details className="auri-connect">
-      <summary>
-        Model connection <em className="clip">{connection.model || 'Optional'}</em>
-      </summary>
-      <fieldset disabled={locked}>
-        <label>
-          Chat Completions endpoint
-          <input
-            aria-label="Chat Completions endpoint"
-            autoComplete="off"
-            value={connection.endpoint}
-            maxLength={2048}
-            onChange={(e) => changeEndpoint({ ...connection, endpoint: e.target.value, key: '' })}
-          />
-        </label>
-        <label>
-          Model
-          <input
-            placeholder="Model identifier"
-            autoComplete="off"
-            maxLength={256}
-            value={connection.model}
-            onChange={(e) => configure({ ...connection, model: e.target.value })}
-          />
-        </label>
-        <label>
-          API key · optional
-          <input
-            type="password"
-            autoComplete="off"
-            maxLength={8192}
-            value={connection.key}
-            onChange={(e) => configure({ ...connection, key: e.target.value })}
-          />
-        </label>
-        <p>
-          Use a local server or trusted HTTPS endpoint. Settings are in memory until manual refresh or
-          workspace change. Review → Activity keeps request outcomes and relative paths in memory.
-        </p>
-        <button className="small" onClick={() => changeEndpoint(initial)}>
-          Clear settings
-        </button>
-      </fieldset>
-    </details>
+  const settings = bridge && (
+    <ModelSetup connection={draftConnection} {...{ bridge, configure, changeEndpoint, locked }} />
   );
   function startWorkflow(mode: Workflow, item?: Lead) {
     bridge?.cancel();
@@ -371,6 +330,7 @@ export default function Assistant({
     <div className="auri scroll">
       <div className="auri-layout">
         <section>
+          {settings}
           <div className="spread">
             <button className="auri-checks" onClick={() => evidencePane.current?.focus()}>
               {facts
@@ -471,7 +431,6 @@ export default function Assistant({
             </p>
           ) : (
             <>
-              {settings}
               <fieldset disabled={locked}>
                 <div className="auri-tasks">
                   {Object.entries(tasks).map(([name, prompt]) => (
@@ -588,11 +547,12 @@ export default function Assistant({
                     )}
                   </pre>
                 </details>
-                <p className="wrap">
-                  Your question, file path and selected context will go to{' '}
-                  <b>{connection.endpoint || 'the configured endpoint'}</b>. Check for confidential data
-                  before sending.
-                </p>
+                {connected && (
+                  <p className="wrap">
+                    Your question, file path and selected context will go to <b>{connection.endpoint}</b>.
+                    Check for confidential data before sending.
+                  </p>
+                )}
                 {issue && <p className="warning">{issue}</p>}
               </fieldset>
               <div className="spread">

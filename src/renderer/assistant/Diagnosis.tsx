@@ -1,3 +1,4 @@
+import { configured, completionBody } from '../../shared/model';
 import type { Handoff } from './Investigation';
 import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, FolderPlus, Play, X } from 'lucide-react';
@@ -156,17 +157,18 @@ export function DiagnosisPanel({
   const scroll = useRef<HTMLDivElement>(null);
   const previewPane = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
-  const destination = useRef(connection.endpoint);
+  const destination = JSON.stringify([connection.provider, connection.endpoint, connection.account]);
+  const previousDestination = useRef(destination);
   useEffect(() => {
-    if (destination.current !== connection.endpoint) {
-      destination.current = connection.endpoint;
+    if (previousDestination.current !== destination) {
+      previousDestination.current = destination;
       setRepairProbe('');
       setGuard('');
       setProbe('');
       select([]);
       show(undefined);
     }
-  }, [connection.endpoint]);
+  }, [destination]);
   function refreshMetadata() {
     const request = ++metadata.current;
     lab.list(id).then(
@@ -549,6 +551,7 @@ export function DiagnosisPanel({
       ) : (
         <div className="auri-layout">
           <section>
+            <fieldset disabled={!!busy}>{settings}</fieldset>
             <h3>Diagnose a bug</h3>
             <fieldset disabled={!!busy}>
               <label>
@@ -825,19 +828,14 @@ export function DiagnosisPanel({
                   </div>
                 );
               })}
-              {settings}
               <details>
                 <summary>Preview model request</summary>
                 <pre>
                   {JSON.stringify(
-                    {
-                      model: connection.model,
-                      stream: false,
-                      messages: [
-                        { role: 'system', content: instructions },
-                        { role: 'user', content: JSON.stringify(diagnosisBody(report, files)) },
-                      ],
-                    },
+                    completionBody(connection, [
+                      { role: 'system', content: instructions },
+                      { role: 'user', content: JSON.stringify(diagnosisBody(report, files)) },
+                    ]),
                     null,
                     2,
                   )}
@@ -850,7 +848,7 @@ export function DiagnosisPanel({
               </p>
               <button
                 className="primary"
-                disabled={!ready || !connection.model.trim() || !connection.endpoint.trim()}
+                disabled={!ready || !configured(connection)}
                 onClick={() => submit(false)}
               >
                 Ask for diagnosis

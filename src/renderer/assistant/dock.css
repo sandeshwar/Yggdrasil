@@ -22,6 +22,11 @@
   border-left: 1px solid var(--line);
   background: var(--canvas);
 }
+.auri-storage-warning {
+  flex: none;
+  margin: 8px 18px;
+  font-size: 13px;
+}
 .auri-dock:focus {
   outline: none;
 }
