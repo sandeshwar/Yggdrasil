@@ -1,3 +1,5 @@
+import { dataflow } from '../shared/dataflow.js';
+import { evolution } from './analysis/evolution.js';
 import { investigate } from '../shared/investigate.js';
 import { timeline } from './analysis/timeline.js';
 import { inspect } from '../shared/inspection.js';
@@ -31,10 +33,18 @@ function report(progress: Progress) {
 
 function execute(q: Query): Results[keyof Results] {
   switch (q.type) {
+    case 'semantic':
+      return index.semantic(q.query, q.withMemory, q.dir);
+    case 'recall':
+      return index.recall(q);
     case 'investigate':
       return investigate(index, q.query);
     case 'inspect':
       return inspect(index, q.path);
+    case 'dataflow':
+      return dataflow(index, q);
+    case 'evolution':
+      return evolution(root, q);
     case 'knowledge':
       return knowledge(index, q);
     case 'timeline':

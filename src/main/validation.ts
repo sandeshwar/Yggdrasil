@@ -1,3 +1,6 @@
+import { isRecall } from '../shared/recall.js';
+import { isEvolutionQuery } from '../shared/evolution.js';
+import { isDataflowQuery } from '../shared/dataflow/validate.js';
 import { isTimelineQuery } from '../shared/timeline.js';
 import { isKnowledgeQuery } from '../shared/knowledge/validate.js';
 import { isReviewQuery } from '../shared/review.js';
@@ -18,6 +21,12 @@ export function validate(value: unknown): asserts value is Query {
   if (value && typeof value === 'object') {
     const q = value as Query;
     switch (q.type) {
+      case 'evolution':
+        if (isEvolutionQuery(q)) return;
+        break;
+      case 'dataflow':
+        if (isDataflowQuery(q)) return;
+        break;
       case 'knowledge':
         if (isKnowledgeQuery(q)) return;
         break;
@@ -38,6 +47,19 @@ export function validate(value: unknown): asserts value is Query {
           validPath(q.path) &&
           typeof q.revision === 'string' &&
           /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(q.revision)
+        )
+          return;
+        break;
+      case 'recall':
+        if (isRecall(q)) return;
+        break;
+      case 'semantic':
+        if (
+          (q.dir === undefined || q.dir === '' || validPath(q.dir)) &&
+          (q.withMemory === undefined || typeof q.withMemory === 'boolean') &&
+          typeof q.query === 'string' &&
+          q.query.length <= 256 &&
+          !/[\x00-\x1f]/.test(q.query)
         )
           return;
         break;

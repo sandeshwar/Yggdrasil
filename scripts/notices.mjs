@@ -30,6 +30,8 @@ export async function dependencyNotices() {
       .sort();
     if (!names.length) throw new Error('Review missing license text for ' + dir);
     notices.push('', '='.repeat(72), metadata.name + '@' + info.version, info.license || 'See license text');
+    if (metadata.name === 'mini-semantic-search')
+      notices.push(await readFile(join(location, 'models', 'README.md'), 'utf8'));
     for (const name of names) {
       notices.push('', name, await readFile(join(location, name), 'utf8'));
     }

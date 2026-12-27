@@ -2,6 +2,10 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { Platform, Progress } from '../shared/platform.js';
 
 const bridge: Platform = {
+  github: {
+    request: (req) => ipcRenderer.invoke('github:request', req),
+    cancel: () => ipcRenderer.send('github:cancel'),
+  },
   lab: {
     list: (id) => ipcRenderer.invoke('lab:list', id),
     link: (id) => ipcRenderer.invoke('lab:link', id),
@@ -13,6 +17,7 @@ const bridge: Platform = {
     cancel: () => ipcRenderer.send('lab:cancel'),
   },
   assistant: {
+    inquire: (req) => ipcRenderer.invoke('assistant:inquire', req),
     ask: (request) => ipcRenderer.invoke('assistant:ask', request),
     cancel: () => ipcRenderer.send('assistant:cancel'),
     apply: (id) => ipcRenderer.invoke('assistant:apply', id),

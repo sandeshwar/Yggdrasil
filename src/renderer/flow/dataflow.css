@@ -1,0 +1,209 @@
+.flow .value-empty {
+  margin-top: 24px;
+}
+.value-controls {
+  align-items: end;
+}
+.value-controls button.small {
+  height: 34px;
+}
+.value-status {
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.value-status label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+  color: var(--body);
+}
+.value-status input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+.value-chart {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  border-block: 1px solid var(--line);
+  margin-block: 12px 8px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.value-chart > span:nth-child(3) {
+  text-align: center;
+  padding-inline: 8px;
+}
+.value-diagram {
+  grid-column: 1/-1;
+  overflow: auto;
+  max-height: clamp(215px, 40vh, 480px);
+  background: var(--raised);
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
+}
+.value-surface {
+  position: relative;
+  margin: auto;
+}
+.value-surface svg {
+  position: absolute;
+  pointer-events: none;
+  inset: 0;
+}
+.value-chart .value-node {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  text-align: left;
+  position: absolute;
+  padding: 8px 11px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  font: 12px/1.35 var(--mono);
+}
+.value-node b {
+  font-size: 14px;
+  color: var(--ink);
+  font-weight: 500;
+}
+.value-node span {
+  font-size: 11px;
+  color: var(--dim);
+}
+.value-node small {
+  font:
+    600 12px/1.35 'Hanken Grotesk Variable',
+    sans-serif;
+  color: var(--dim);
+}
+.value-node:is([data-kind='parameter'], [data-kind='literal'], [data-kind='input']) small {
+  color: var(--code-string);
+}
+.value-node:is([data-kind='operation'], [data-kind='call']) small {
+  color: var(--code-function);
+}
+.value-node:is([data-kind='write'], [data-kind='return'], [data-kind='render']) small {
+  color: var(--code-type);
+}
+.value-node[data-kind='external'] small {
+  color: var(--warning);
+}
+.value-chart .value-node[data-root='true'] {
+  border-color: var(--accent);
+}
+.value-chart .value-node[aria-pressed='true'] {
+  background: var(--wash);
+  border-color: var(--accent);
+}
+.value-chart .value-node[aria-pressed='true'] small {
+  color: var(--accent);
+}
+.value-chart .value-node:hover:not(:disabled) {
+  background: var(--node-hover);
+}
+.value-inspector {
+  margin-top: 14px;
+  border-block-start: 1px solid var(--line);
+  padding-top: 12px;
+}
+.value-heading {
+  min-width: 0;
+  flex: 1 0 150px;
+}
+.value-heading h3 {
+  font: 500 15px var(--mono);
+}
+.value-heading small {
+  display: block;
+  color: var(--dim);
+  font-size: 13px;
+}
+.value-actions,
+.value-inspector .spread {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.value-code {
+  font: 12px/1.65 var(--mono);
+  tab-size: 2;
+  background: var(--panel);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding-block: 6px;
+}
+.value-code span {
+  display: block;
+  min-width: 100%;
+  width: max-content;
+  padding-inline: 10px;
+  unicode-bidi: plaintext;
+}
+.value-code em {
+  display: inline-block;
+  min-width: 3em;
+  text-align: right;
+  margin-right: 16px;
+  font-family: var(--mono);
+}
+.value-code .here {
+  background: var(--active-line);
+}
+.value-code .here em {
+  color: var(--accent);
+}
+.value-links {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.value-links li {
+  display: grid;
+  grid-template-columns: 1fr 100px 1fr minmax(60px, 0.8fr);
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding-block: 4px;
+  gap: 5px;
+}
+.value-links button {
+  display: block;
+  text-align: left;
+  min-width: 0;
+  font: 12px/1.5 var(--mono);
+  padding: 6px;
+}
+.value-links button:last-child {
+  text-align: right;
+  color: var(--accent);
+}
+.value-links span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  color: var(--dim);
+  font-size: 12px;
+}
+@container (max-width:520px) {
+  .value-links li {
+    grid-template-columns: minmax(0, 1fr) 84px minmax(0, 1fr);
+  }
+  .value-links button:last-child {
+    grid-column: 1/-1;
+    text-align: left;
+    font-size: 11px;
+    padding-block: 2px;
+  }
+  .value-chart > span:nth-child(3) {
+    visibility: hidden;
+  }
+  .value-controls .flow-entry {
+    flex-basis: 100%;
+  }
+}

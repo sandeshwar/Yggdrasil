@@ -68,3 +68,28 @@ Run `node scripts/diagnosis-vue.mjs ../vue-core` after building, using the clean
 Searching for `hasChanged` found the import in `packages/reactivity/src/ref.ts` at line 7 and the definition in `packages/shared/src/general.ts` at line 143. The search reported 11 package links and marked the results partial. The manifest entry `packages/shared/index.js` is a CommonJS wrapper for built files. Follow the definition lead for the implementation. A package link alone cannot identify the code running in a deployed app.
 
 For a reproducible regression check, the script substitutes a pipe for the comma delimiter in Vue’s `makeMap` function in memory. The first membership assertion failed on that seeded fault. All three assertions passed against the original Vue module. The checkout stayed clean. This exercise tests the verifier with real source and a controlled change. It does not identify a Vue defect or evaluate a model.
+
+## Additional investigation checks
+
+- Reconstructed file inventories matched Git across 56 historical snapshots, covering 19 in Vue, four in Flask and 33 in Yggdrasil. A depth-one Django checkout showed 6,696 regular files at its shallow boundary. These were comparisons against the tracked tree, independent of the source index and any coverage report.
+- A Vue value trace reached the analysis limits of 18 files and 2,400 values. The UI reports a partial analysis. Narrow the entry point for more detail.
+- An unauthenticated read of public GitHub data returned 25 closed Vue PRs and two changed files and three CI entries for PR #16868. [GitHub integration limits](github.md) explain why these checks cannot determine merge eligibility.
+- The Linux vector benchmark over 100,000 synthetic paths with recurring terms built the in-memory index in about 1.6 seconds and ran one search in 74 ms. [Benchmark scope and reproduction](intelligence.md) describe the exclusions. This does not measure end-to-end repository indexing.
+
+### Search relevance
+
+After building, run `node scripts/semantic-oss.mjs ../vue-core ../flask ../django` with the pinned sources above. The script creates disposable indexes in memory. It reports the position of one preselected implementation file for each question, both across the checkout and within that file's parent directory. Other results can also answer the question.
+
+| Checkout | Question | Target | Whole checkout | Within folder |
+| --- | --- | --- | ---: | ---: |
+| Vue | reactive effect scheduler | `packages/runtime-core/src/scheduler.ts` | 5 | 1 |
+| Vue | convert template to render function | `packages/compiler-core/src/compile.ts` | Outside top 32 | 6 |
+| Vue | track reactive references | `packages/reactivity/src/ref.ts` | 23 | 8 |
+| Flask | signed session cookies | `src/flask/sessions.py` | 2 | 1 |
+| Flask | map request to route | `src/flask/app.py` | 9 | 3 |
+| Flask | render an HTML template | `src/flask/templating.py` | 1 | 1 |
+| Django | password reset email | `django/contrib/auth/forms.py` | 4 | 1 |
+| Django | hash user credentials | `django/contrib/auth/hashers.py` | 13 | 4 |
+| Django | upload a file | `django/core/files/uploadhandler.py` | 7 | 1 |
+
+In this small sample, matching identifiers in stylesheets, templates, tests or unrelated modules sometimes ranked above the target. If you know the subsystem, try a scoped question such as `in:django/core/files upload a file`. The scoped trial assumes prior knowledge of the folder. These nine examples cannot establish relevance for unseen issues or languages.

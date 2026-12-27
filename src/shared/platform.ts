@@ -1,3 +1,8 @@
+import type { RecallQuery, MemoryEntry } from './recall.js';
+import type { SemanticQuery, SemanticResults } from './meaning.js';
+import type { GitHubBridge } from './github.js';
+import type { DataflowQuery, DataflowResult } from './dataflow.js';
+import type { EvolutionQuery, EvolutionResult } from './evolution.js';
 import type { LabBridge } from './diagnosis.js';
 import type { Investigation, InvestigationQuery } from './investigate.js';
 import type { TimelineQuery, TimelineResult } from './timeline.js';
@@ -72,7 +77,11 @@ export interface Impact {
   truncated: boolean;
 }
 export type Query =
+  | SemanticQuery
+  | RecallQuery
   | InvestigationQuery
+  | EvolutionQuery
+  | DataflowQuery
   | KnowledgeQuery
   | TimelineQuery
   | ReviewQuery
@@ -88,8 +97,12 @@ export type Query =
   | { type: 'impact'; path: string; excludeTypes?: boolean }
   | { type: 'trace'; path: string; target: string; excludeTypes?: boolean };
 export interface Results {
+  semantic: SemanticResults;
+  recall: MemoryEntry[];
   investigate: Investigation;
   inspect: Inspection;
+  dataflow: DataflowResult;
+  evolution: EvolutionResult;
   knowledge: KnowledgeResult;
   review: ReviewResult;
   timeline: TimelineResult;
@@ -107,6 +120,7 @@ export interface Results {
 export type ThemePreference = 'light' | 'dark' | 'system';
 
 export interface Platform {
+  github?: GitHubBridge;
   lab?: LabBridge;
   assistant?: AssistantBridge;
   setNativeTheme?(theme: ThemePreference): void;

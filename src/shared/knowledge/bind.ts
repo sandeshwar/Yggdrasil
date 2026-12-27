@@ -6,7 +6,7 @@ type Bindings = Pick<KnowledgeResult, 'unresolved' | 'truncated' | 'edges' | 'no
 
 // Supply the compiler a virtual, read-only filesystem consisting only of
 // preselected files. It cannot discover packages, config files or type roots.
-function createProgram(files: Map<string, Detail>, sources: Map<string, string>) {
+export function createProgram(files: Map<string, Detail>, sources: Map<string, string>) {
   const options: ts.CompilerOptions = {
     noEmit: true,
     noLib: true,

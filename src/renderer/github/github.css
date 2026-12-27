@@ -1,0 +1,260 @@
+.gh-review {
+  flex: 1;
+  min-width: 0;
+  container-type: inline-size;
+  font-size: 13px;
+}
+.gh-review fieldset {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+.gh-review .spread,
+.gh-row,
+.gh-tabs,
+.gh-pages,
+.gh-result,
+.gh-connect h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gh-connect,
+.gh-overview,
+.gh-pulls,
+.gh-checks,
+.gh-alert {
+  padding: 18px 24px;
+}
+.gh-connect,
+.gh-overview,
+.gh-alert,
+.gh-file {
+  border-bottom: 1px solid var(--line);
+}
+.gh-connect,
+.gh-index,
+.gh-alert {
+  background: var(--panel);
+}
+.gh-alert {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  color: var(--dim);
+  padding-block: 10px;
+}
+.gh-entry {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 800px;
+  gap: 18px;
+}
+.gh-entry label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 540;
+}
+.gh-entry input,
+.gh-entry select {
+  appearance: auto;
+  min-width: 0;
+  height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--canvas);
+  color: var(--ink);
+}
+.gh-entry input {
+  font: 12px var(--mono);
+  min-height: 34px;
+}
+.gh-entry form input,
+.gh-entry select {
+  flex: 1;
+}
+.gh-entry input[aria-invalid='true'] {
+  border-color: var(--warning);
+}
+.gh-review p {
+  margin: 10px 0;
+  line-height: 1.55;
+}
+.gh-note,
+.gh-review p.muted {
+  color: var(--dim);
+}
+.gh-note,
+.gh-file,
+.gh-pages {
+  padding: 12px 16px;
+}
+.gh-review code,
+.gh-result {
+  font: 12px/1.65 var(--mono);
+}
+.gh-review .patch code {
+  font: inherit;
+}
+.gh-pages {
+  font-size: 12px;
+  justify-content: center;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+}
+.gh-item {
+  border-top: 1px solid var(--line);
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  border-radius: 0;
+  padding-block: 14px;
+  gap: 14px;
+}
+.gh-item small {
+  display: block;
+  font: 11px/1.6 var(--mono);
+  margin-top: 3px;
+}
+.gh-item[aria-pressed='true'] {
+  background: var(--wash);
+}
+.gh-pulls .spread {
+  margin-bottom: 12px;
+}
+.gh-pulls strong,
+.gh-check strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.gh-overview {
+  padding-bottom: 0;
+}
+.gh-overview h2 {
+  font-size: 22px;
+  margin: 16px 0 8px;
+  letter-spacing: -0.55px;
+}
+.gh-text {
+  max-width: 110ch;
+  white-space: pre-wrap;
+  color: var(--body);
+}
+.gh-review summary {
+  font-weight: 540;
+  cursor: pointer;
+  padding: 8px 0;
+}
+.gh-tabs {
+  gap: 16px;
+}
+.gh-tabs button {
+  height: 38px;
+  font-weight: 600;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+.gh-tabs button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.gh-files {
+  display: grid;
+  grid-template-columns: minmax(264px, 30%) minmax(0, 1fr);
+  min-height: 300px;
+}
+.gh-index {
+  border-right: 1px solid var(--line);
+}
+.gh-index .scroll,
+.gh-files .patch {
+  max-height: 65vh;
+}
+.gh-index .gh-item {
+  padding: 11px 16px;
+}
+.gh-index .gh-item:first-child {
+  border-top: 0;
+}
+.gh-index .warning {
+  padding-inline: 14px;
+}
+.gh-checks h3 {
+  font-size: 15px;
+}
+.gh-check {
+  padding: 15px 0;
+  border-top: 1px solid var(--line);
+}
+.gh-result.failed {
+  color: var(--negative);
+}
+.gh-result.passed {
+  color: var(--positive);
+}
+.gh-result.waiting,
+.gh-result.unknown {
+  color: var(--warning);
+}
+.gh-notes > div {
+  background: var(--panel);
+  padding: 15px;
+  margin-top: 10px;
+  border-left: 2px solid var(--rule);
+}
+.gh-connect h2,
+.gh-review .spread > *,
+.gh-entry > *,
+.gh-item > div {
+  min-width: 0;
+}
+.gh-review :is(code, .wrap) {
+  unicode-bidi: plaintext;
+}
+@container (max-width:720px) {
+  .gh-connect,
+  .gh-overview,
+  .gh-alert,
+  .gh-pulls,
+  .gh-checks {
+    padding-inline: 16px;
+  }
+  .gh-entry,
+  .gh-files {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .gh-index {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .gh-index .scroll {
+    max-height: 24vh;
+  }
+  .gh-overview h2 {
+    font-size: 19px;
+  }
+  .gh-review .patch span {
+    width: 40px;
+    padding-inline-end: 3px;
+  }
+}
+
+.gh-notice {
+  border-inline-start: 3px solid var(--warning);
+  padding: 10px 15px;
+  background: var(--raised);
+}
+.gh-notice p {
+  margin: 3px 0;
+}
+.gh-files .patch [data-annotation] {
+  outline: 1px solid var(--warning);
+  outline-offset: -1px;
+  background: var(--match);
+}

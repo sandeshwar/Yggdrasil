@@ -55,6 +55,13 @@ try {
   assert.equal(await theme.inputValue(), 'system');
   await scheme('light');
   await checkSurfaces();
+  await page.locator('.quick').click();
+  await button('Semantic').click();
+  await page.getByPlaceholder('Describe what the code does…').fill('fetchData');
+  await page.locator('.hits').getByText('fetchData', { exact: true }).first().waitFor();
+  await page.getByPlaceholder('Describe what the code does…').fill('in:src formatCount');
+  await page.locator('.hits').getByText('formatCount', { exact: true }).first().waitFor();
+  await page.keyboard.press('Escape');
   await button('Zoom in').click();
   const zoom = await page.getByTitle('Actual size').innerText();
   const lines = await canvas();
@@ -145,7 +152,17 @@ try {
   await clickTab('Flow');
   await page.locator('.flow-tree').getByText('titleCase', { exact: true }).waitFor();
   await checkSurfaces();
+  await button('Data flow').click();
+  await page.locator('.value-node').first().waitFor();
+  await checkSurfaces();
+  await button('Call tree').click();
   await button('Auri').click();
+  await button('Investigate with Auri').click();
+  await page.getByLabel('Investigation question').fill('How does useCounter work?');
+  await button('Run investigation').click();
+  await page.getByText('Local findings', { exact: true }).waitFor();
+  await checkSurfaces();
+  await button('Back to Auri').click();
   await page.getByText('Repeated blocks', { exact: true }).waitFor();
   assert.equal(await page.locator('.auri input[type=password]').count(), 0);
   await page.locator('.auri-research summary').click();
@@ -174,6 +191,7 @@ try {
   await writeFile(path.join(fixture, 'lib/orders.py'), 'def orders():\n    return 12\n');
   await writeFile(path.join(fixture, 'main.py'), 'from lib.orders import orders\norders()\n');
   await writeFile(path.join(fixture, 'app.ts'), 'export function test(){}\n');
+  await writeFile(path.join(fixture, 'mail.ts'), 'export function unsubscribeEmails(){}\n');
   await writeFile(path.join(fixture, '.env'), 'SECRET=should_be_excluded\n');
   await writeFile(path.join(fixture, '.gitignore'), 'private.txt\n');
   await writeFile(path.join(fixture, 'private.txt'), 'should_be_excluded\n');
@@ -191,6 +209,11 @@ try {
     window.yggdrasil.query({ type: 'search', mode: 'text', query: 'should_be_excluded' }),
   );
   assert.deepEqual(results, []);
+  await page.locator('.quick').click();
+  await button('Semantic').click();
+  await page.getByPlaceholder('Describe what the code does…').fill('stop receiving newsletters');
+  await page.locator('.hits').getByText('unsubscribeEmails', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
   assert.deepEqual(errors, []);
   console.log(
     'Browser check passed for themes, demo, 3D, export, CPU profile, keyboard, responsive navigation, folder, exclusions and Python impact.',

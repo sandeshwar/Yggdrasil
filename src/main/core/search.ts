@@ -13,22 +13,24 @@ export function search(
   mode: SearchMode,
   query: string,
   limit: number,
+  dir = '',
 ): Hit[] {
   if (query.length > 256 || /[\r\n\0]/.test(query)) throw new Error('Search one line up to 256 characters.');
   const trigram = [...query].length >= 3;
   if (!limit) return [];
+  const range = dir ? [dir + '/', dir + '0'] : [];
   if (mode === 'text') {
     if (!trigram) return [];
     const hits: Hit[] = [];
     const matches = db.prepare(`
       SELECT f.path, f.stamp FROM file_index AS hits
       JOIN files AS f ON f.id=hits.rowid
-      WHERE hits.body MATCH ? ORDER BY hits.rowid
+      WHERE hits.body MATCH ? ${dir ? 'AND f.path>=? AND f.path<?' : ''} ORDER BY hits.rowid
     `);
     // Contentless FTS retains tokens. Verify lines against the same file version
     // and avoid loading every candidate or storing a second raw repository copy.
     const needle = query.toLowerCase();
-    for (const row of matches.iterate(phrase(query))) {
+    for (const row of matches.iterate(phrase(query), ...range)) {
       const file = String(row.path);
       let source: string;
       try {
@@ -62,9 +64,10 @@ export function search(
   const sql = query
     ? `SELECT ${projection} FROM ${table}
       WHERE ${trigram ? `id IN (SELECT rowid FROM ${fts} WHERE ${field} MATCH ?)` : `instr(lower(${field}),lower(?)) > 0`}
+      ${dir ? 'AND path>=? AND path<?' : ''}
       ORDER BY ${field} = ? DESC, length(${field}), ${field}${tieBreak} LIMIT ?`
-    : `SELECT ${projection} FROM ${table} LIMIT ?`;
-  const params = query ? [trigram ? phrase(query) : query, query] : [];
+    : `SELECT ${projection} FROM ${table} ${dir ? 'WHERE path>=? AND path<?' : ''} LIMIT ?`;
+  const params = query ? [trigram ? phrase(query) : query, ...range, query] : range;
   if (query && !files) params.push(query);
   const rows = db.prepare(sql).all(...params, limit);
   return rows.map((row) => ({

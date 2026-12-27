@@ -43,5 +43,8 @@ jobs:
       - name: Verify cross-repository diagnosis and isolated fixes
         if: runner.os == 'macOS'
         run: node scripts/diagnosis-smoke.mjs
+      - name: Verify semantic search, memory, investigation, GitHub and visual analysis
+        if: runner.os == 'macOS'
+        run: node scripts/intelligence-smoke.mjs
       - name: Package for host OS
         run: node scripts/package.mjs

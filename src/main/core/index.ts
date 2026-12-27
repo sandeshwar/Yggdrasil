@@ -1,3 +1,7 @@
+import { StaticModel, DEFAULT_MODEL } from 'mini-semantic-search';
+import { SemanticIndex, semanticSearch, type Document } from '../../shared/meaning.js';
+import type { RecallQuery } from '../../shared/recall.js';
+import { recall } from './recall.js';
 import { buildGraph } from '../../shared/graph.js';
 import fs from 'node:fs';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
@@ -20,6 +24,8 @@ export class WorkspaceIndex {
   private readonly incoming: StatementSync;
   private readonly outgoing: StatementSync;
   private readonly info: StatementSync;
+  private meanings?: SemanticIndex;
+  private meaningDir = '';
 
   constructor(root: string, dbPath: string) {
     this.root = fs.realpathSync.native(root);
@@ -46,6 +52,7 @@ export class WorkspaceIndex {
   }
 
   refresh(progress: (p: Progress) => void = () => {}, cancelled: () => boolean = () => false): Summary {
+    this.meanings = undefined;
     return scan(this.db, this.root, progress, cancelled);
   }
 
@@ -77,6 +84,47 @@ export class WorkspaceIndex {
 
   search(mode: SearchMode, query: string, limit: number): Hit[] {
     return search(this.db, this.root, mode, query, bounded(limit, 500));
+  }
+
+  private *documents(dir: string): Generator<Document> {
+    const names = this.db.prepare('SELECT name,line FROM symbols WHERE path=? ORDER BY line LIMIT 241');
+    // '/' sorts immediately before '0'. A binary range keeps a scoped
+    // request on the path index even when directory names contain wildcards.
+    const paths = dir
+      ? this.db
+          .prepare('SELECT path FROM files WHERE path>=? AND path<? ORDER BY path')
+          .iterate(dir + '/', dir + '0')
+      : this.db.prepare('SELECT path FROM files ORDER BY path').iterate();
+    for (const { path } of paths) {
+      yield {
+        path: String(path),
+        symbols: names.all(path).map((row) => ({ name: String(row.name), line: Number(row.line) })),
+      };
+    }
+  }
+
+  semantic(query: string, withMemory = false, dir = '') {
+    if (!query.trim()) return { hits: [], files: 0, passages: 0, partial: false };
+    if (this.meaningDir !== dir) {
+      this.meanings = undefined;
+      this.meaningDir = dir;
+    }
+    this.meanings ??= new SemanticIndex(
+      StaticModel.fromBytes(fs.readFileSync(DEFAULT_MODEL)),
+      this.documents(dir),
+    );
+    const result = semanticSearch(this.meanings, query, (word) =>
+      search(this.db, this.root, 'symbols', word, 12, dir),
+    );
+    if (withMemory)
+      result.memories = this.meanings.related(
+        query,
+        recall(this.db, { type: 'recall', workspace: 'current', action: 'list' }),
+      );
+    return result;
+  }
+  recall(q: RecallQuery) {
+    return recall(this.db, q);
   }
 
   private file(path: string) {

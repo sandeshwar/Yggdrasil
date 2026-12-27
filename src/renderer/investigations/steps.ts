@@ -92,6 +92,10 @@ export function capture(current: Location): Location {
   if (view === 'Review') {
     if (current.activity === true) result.activity = true;
     result.timeline = !result.activity && current.timeline === true;
+    if (!result.timeline && !result.activity) {
+      if (current.evolution === true) result.evolution = true;
+      else if (current.github === true) result.github = true;
+    }
   }
   if (view === 'Review' && !result.activity && current.reviewRange !== undefined) {
     ensure(object(current.reviewRange));

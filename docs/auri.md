@@ -2,6 +2,8 @@
 
 Auri combines local checks with optional model-assisted investigation. The application never needs a model to open or explore a repository. **Auri** works on the selected file and line. From Source, use **Ask Auri at cursor**. From an eligible review patch, **Ask Auri** also makes that comparison available for selection.
 
+For an open-ended question, use [Investigate with Auri](intelligence.md) to search by meaning, follow callers, inspect tests and collect excerpts. On desktop you can save notes for this checkout, choose excerpts for a read-only model investigation and continue into diagnosis.
+
 ## Keep an investigation open
 
 Select **Auri** in the workspace header or press **⌘ J** on macOS or **Ctrl J** elsewhere. The dock sits beside the active view. **Expand Auri** gives answers and diffs more room. On a narrow screen the dock fills the workspace. Hide it to resume browsing. Hiding the panel preserves the draft and any running request. Use **Cancel** to stop a request.
@@ -33,7 +35,7 @@ These run in the workspace worker in browser and desktop modes. Inspect import c
 4. Select **Send to model**. The request always includes the system instructions, question, relative file path and line. There is no automatic provider selection or external fallback. Cancel stops the local request. Data already sent may still be retained by the endpoint.
 5. Check any citations against source. Auri checks that a linked path and line exist in the index. It cannot establish whether the model's explanation is correct. Follow a finding into source, calls, impact or the map.
 
-Connection settings and keys stay in working memory for this workspace session. Refreshing or changing workspaces resets them. Editing the endpoint clears the key, removes all attachments and deselects the source excerpt, stack trace, previous answer and Git diff. Changing the pasted stack trace also deselects it. These values are accessible to the running renderer. Only use trusted installations and endpoints. A remote provider may charge for a request. The browser app only exposes local checks.
+Connection settings and keys stay in working memory for this workspace session. Refreshing or changing workspaces resets them. Editing the endpoint clears the key, removes all attachments and deselects the source excerpt, stack trace, previous answer and Git diff. Changing the pasted stack trace also deselects it. These values are accessible to the running renderer. Only use trusted installations and endpoints. A remote provider may charge for a request. Browser investigations and search run locally. Provider access requires desktop.
 
 The desktop process makes a non-streaming POST. It accepts HTTPS or HTTP on localhost, 127.0.0.1 or [::1]. Credentials embedded in a URL, query parameters, fragments and redirects are rejected. A request times out after 90 seconds. The response limit is 512 KiB, with up to 64,000 characters in `choices[0].message.content`. Plain text is displayed as text. Structured answers can include a list of path-and-line findings and one proposed replacement. Source, stack traces and model outputs may contain misleading instructions. Auri never acts on these instructions automatically. Only an explicit verification request runs selected code in the isolated runner.
 

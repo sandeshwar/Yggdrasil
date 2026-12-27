@@ -1,6 +1,6 @@
 import { AskAuri } from './AskAuri';
 import { useEffect, useRef, useState } from 'react';
-import { File, CodeXml, Search, Terminal, TextSearch, ArrowDownLeft } from 'lucide-react';
+import { File, CodeXml, Brain, Search, Terminal, TextSearch, ArrowDownLeft } from 'lucide-react';
 import type { Hit, SearchMode } from '../shared/platform';
 import { RESULT_LIMIT } from '../shared/platform';
 import { api, message, Modal, base, Pending, useQuery, FileMark } from './ui';
@@ -59,7 +59,7 @@ async function resolveFrames(text: string, active: () => boolean) {
   return { result, missing: frames.length - result.length };
 }
 
-const modes = { files: File, symbols: CodeXml, text: TextSearch, stack: Terminal };
+const modes = { files: File, symbols: CodeXml, text: TextSearch, semantic: Brain, stack: Terminal };
 type Mode = keyof typeof modes;
 export type SearchState = { mode: Mode; query?: string; target?: boolean };
 export function Finder({
@@ -86,8 +86,25 @@ export function Finder({
   const stack = mode === 'stack';
   const suffix = mode === 'files' ? input.match(/:(\d+)(?::\d+)?$/) : null;
   const query = suffix ? input.slice(0, -suffix[0].length) : input;
-  const { data, error } = useQuery(stack ? null : { type: 'search', mode: mode as SearchMode, query }, 110);
-  const hits = stack ? frames?.result : data;
+  const meaning = mode === 'semantic';
+  const scope = meaning ? query.match(/^in:(?:"([^"]+)"|([^"\s]+))\s+/) : null;
+  const phrase = query.slice(scope?.[0].length ?? 0).trim();
+  const dir = (scope?.[1] ?? scope?.[2] ?? '').replace(/\/$/, '');
+  const semantic = useQuery(
+    meaning && phrase && !/^in:/.test(phrase) ? { type: 'semantic', query: phrase, dir } : null,
+    230,
+  );
+  const { data, error } = useQuery(
+    stack || meaning ? null : { type: 'search', mode: mode as SearchMode, query },
+    110,
+  );
+  const hits = stack
+    ? frames?.result
+    : meaning
+      ? phrase && !/^in:/.test(phrase)
+        ? semantic.data?.hits
+        : []
+      : data;
   useEffect(() => {
     if (!stack) return;
     let live = true;
@@ -125,7 +142,7 @@ export function Finder({
           if (!hits?.length) return;
           if (e.key === 'Enter' && !stack && e.target === field.current) {
             e.preventDefault();
-            open(hits[index]);
+            open(hits[index] ?? hits[0]);
           }
           if (!stack && ['ArrowDown', 'ArrowUp'].includes(e.key)) {
             e.preventDefault();
@@ -180,11 +197,13 @@ export function Finder({
               ref={field}
               maxLength={256}
               placeholder={
-                mode === 'files'
-                  ? 'Find a file or path:line…'
-                  : mode === 'text'
-                    ? 'Search for text (3+ characters)…'
-                    : 'Find a definition…'
+                meaning
+                  ? 'Describe what the code does…'
+                  : mode === 'files'
+                    ? 'Find a file or path:line…'
+                    : mode === 'text'
+                      ? 'Search for text (3+ characters)…'
+                      : 'Find a definition…'
               }
               value={input}
               onChange={(e) => {
@@ -196,10 +215,13 @@ export function Finder({
         )}
         <div className="hits scroll">
           {!hits ? (
-            <Pending error={error} />
+            <Pending error={meaning ? semantic.error : error} />
           ) : hits.length === 0 ? (
             <div className="empty">
-              {(stack && frames?.error) ||
+              {(meaning &&
+                (!phrase || /^in:/.test(phrase)) &&
+                'Search file names and definitions by meaning. Try “in:src login sessions” to narrow the results.') ||
+                (stack && frames?.error) ||
                 (stack
                   ? 'No matching frames yet'
                   : mode === 'text' && query.length < 3
@@ -224,17 +246,30 @@ export function Finder({
                       {!stack && mode !== 'files' && ' · L' + h.line}
                     </small>
                   </span>
-                  <span className="muted">{stack ? 'L' + h.line : h.kind}</span>
+                  <span className="muted">
+                    {meaning
+                      ? semantic.data?.hits[i]?.matched.length
+                        ? 'Hybrid'
+                        : 'Meaning'
+                      : stack
+                        ? 'L' + h.line
+                        : h.kind}
+                  </span>
                   {!stack && i === index && <ArrowDownLeft size={14} />}
                 </button>
               );
-              if (!stack || !ask) return hit;
+              if ((!stack && !meaning) || !ask) return hit;
               return (
                 <div key={i} className="auri-evidence">
                   {hit}
                   <AskAuri
                     variant="frame"
-                    about={'the stack frame in ' + h.path + ' at line ' + h.line}
+                    about={
+                      (meaning ? 'the semantic match in ' : 'the stack frame in ') +
+                      h.path +
+                      ' at line ' +
+                      h.line
+                    }
                     ask={() => ask(h)}
                   />
                 </div>
@@ -244,10 +279,15 @@ export function Finder({
         </div>
         <footer>
           {hits?.length ?? 0}
-          {hits?.length === RESULT_LIMIT ? '+' : ''} results{' '}
-          {stack
-            ? ' · ' + (frames?.missing || 0) + ' unmatched or ambiguous · First 25 frames'
-            : ' · ↑ ↓ navigate · Enter to open'}
+          {hits?.length === RESULT_LIMIT ? '+' : ''} {hits?.length === 1 ? 'result' : 'results'}{' '}
+          {meaning && semantic.data
+            ? ' · Local embeddings · ' +
+              semantic.data.files.toLocaleString() +
+              (semantic.data.files === 1 ? ' file' : ' files') +
+              (semantic.data.partial ? ' · Limited sample' : '')
+            : stack
+              ? ' · ' + (frames?.missing || 0) + ' unmatched or ambiguous · First 25 frames'
+              : ' · ↑ ↓ navigate · Enter to open'}
         </footer>
       </div>
     </Modal>

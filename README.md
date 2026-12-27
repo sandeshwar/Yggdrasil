@@ -20,6 +20,16 @@ The development launcher compiles the desktop code and starts Vite on `127.0.0.1
 
 For [browser mode](docs/browser.md), use `npm run dev:renderer` after `npm ci`. Choose a folder in a recent browser with directory input support. No server receives the selected files. The browser workspace has a 10,000-file, 32 MiB limit. Git and persistent indexing require desktop.
 
+## Explore a question
+
+| Goal | Where to start |
+| --- | --- |
+| Find code from a description | Press **⌘ K** or **Ctrl K**, choose [Semantic](docs/intelligence.md) and try `in:src format count` |
+| Trace a bug from a symptom | Choose [Auri → Investigate with Auri](docs/intelligence.md) to collect evidence locally. On desktop, save repository notes, request a model review or continue into diagnosis |
+| Follow a value across files | Open `src/Counter.tsx` in the demo and choose [Flow → Data flow](docs/dataflow.md) to trace `count` through parameters and return values |
+| Find frequently changed, poorly tested code | On desktop, use [Review → Time machine](docs/evolution.md) to replay Git history and optionally import Cobertura coverage |
+| Triage a failing pull request | On desktop, open [Review → GitHub](docs/github.md) and load a PR to inspect patches, head checks and annotations. The integration is read-only |
+
 ## Auri
 
 Open **Auri** in the workspace header or press **⌘ J** on macOS or **Ctrl J** on Windows and Linux. Start from a symbol, call site, matching stack frame, impacted file or review patch. Keep the panel beside the code as you follow evidence, or expand it to review a fix.
@@ -81,11 +91,13 @@ Read [CLI commands and cache controls](docs/cli.md) for more options. Pass `--no
 | `npm run check` | Type-check the renderer, main process and preload, run Vitest, rebuild all targets and exercise real CLI and worker processes |
 | `npm start` | Run the built application without Vite |
 | `npm run test:desktop` | Build and run Playwright against Electron with an isolated user profile and the checkout as a Git fixture |
+| `npm run test:intelligence` | Verify semantic search, memory, Auri investigation, data flow, history and GitHub review using local fixtures |
 | `npm run test:diagnosis` | Verify linked search, local drafts, regression checks, confirmation and undo in two temporary repositories |
 | `npm run test:exploration` | Verify the new views and Auri's reviewed edit workflow with a temporary Git checkout and a loopback model fixture |
 | `npm run test:browser` | Build and test in Chromium. Set `CHROMIUM_PATH` if the executable is outside `/usr/bin/chromium` |
 | `npm run package` | Build an unsigned application directory for the current platform under `release/` |
 | `npm run benchmark` | Measure the local index on generated TypeScript files |
+| `npm run benchmark:semantic` | Measure local vector indexing and retrieval for 100,000 synthetic files |
 | `npm run benchmark:polyglot` | Exercise five languages, high fan-out, and an 800-file change |
 | `npm run test:scale` | Build and exercise 100,000 generated modules through the Electron UI |
 

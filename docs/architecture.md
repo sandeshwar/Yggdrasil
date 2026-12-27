@@ -82,3 +82,9 @@ The query protocol now exposes versioned neighborhood graphs, local inspections,
 `investigate` runs against a small search, detail and source interface in both workers and the CLI. It issues bounded literal searches, ranks unique files, adds direct neighbors and scans a limited source sample for repeated blocks. The result contains locations and metadata. Source previews use a separate indexed query. Attached lines are read-only context and the desktop controller verifies them against the active workspace before a request. An attachment cannot authorize an edit.
 
 The Activity worker validates imported logs and passes only supported fields to the renderer. Auri outcomes are kept in a separate per-workspace memory buffer across refresh, with no model payloads. The notebook persists portable discussion events independently. Offline merges use identifiers and parent links to preserve concurrent replies. Neither names in logs nor discussion authors are authenticated identities.
+
+## Optional analysis and hosted review
+
+The browser worker and desktop worker share [semantic ranking](intelligence.md) and [data flow](dataflow.md). Each builds vectors in memory using bundled weights. On desktop the SQLite workspace also holds explicitly saved Auri notes. Investigation planning runs in the renderer over a fixed set of local queries. The desktop controller validates any approved model evidence against the active index. It accepts requests for more evidence only by number within that catalog.
+
+[Time machine](evolution.md) uses local Git objects and reconstructs file inventories from first-parent changes. Playback and optional coverage overlays run in the renderer. The [GitHub integration](github.md) uses a separate desktop bridge restricted to read operations on the GitHub.com API. Its temporary credential and review data are independent of Auri model settings and saved notes.

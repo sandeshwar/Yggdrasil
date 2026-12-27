@@ -2,6 +2,8 @@
 
 Open a Git worktree in the desktop app and choose **Review**. Comparisons and history use local Git objects. The checkout stays on its current branch. The browser and the packaged demo do not provide a Git worktree.
 
+Choose [Time machine](evolution.md) for historical structure, churn, ownership and coverage. The separate [GitHub tab](github.md) reads hosted pull requests and CI on demand. You can open a PR there without fetching its branch.
+
 ## Changes
 
 Enter **Base** and **Head** and choose **Compare**. The initial range shows the latest commit relative to its first parent. To inspect a feature branch, set Base to your local copy of the target branch, for example `origin/main`, and Head to the feature branch or `HEAD`. Branch tips must already be available locally. Git 2.31 or newer is recommended.

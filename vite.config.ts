@@ -33,7 +33,7 @@ export default defineConfig({
   define: { __YGGDRASIL_DEMO__: JSON.stringify(readDemo()) },
   resolve: { alias: { 'node:path': 'path-browserify' } },
   build: { outDir: 'dist', target: 'es2022' },
-  optimizeDeps: { include: ['typescript', 'path-browserify', 'ignore'] },
+  optimizeDeps: { exclude: ['mini-semantic-search'], include: ['typescript', 'path-browserify', 'ignore'] },
   worker: { format: 'es' },
   server: { port: 5173, strictPort: true, host: '127.0.0.1' },
 });

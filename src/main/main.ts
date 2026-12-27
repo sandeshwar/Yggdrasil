@@ -1,3 +1,4 @@
+import { GitHub } from './github.js';
 import { Repositories } from './assistant/repositories.js';
 import { AssistantController } from './assistant/controller.js';
 import {
@@ -27,6 +28,7 @@ let win: BrowserWindow | undefined;
 let active: Session | undefined;
 type OpenRequest = { owner: BrowserWindow; pending?: Session; cancelled: boolean };
 let operation: OpenRequest | undefined;
+const github = new GitHub();
 const repositories = new Repositories(() => active, [app.getPath('userData')]);
 const assistant = new AssistantController(
   () => (operation ? undefined : active),
@@ -124,6 +126,7 @@ async function open(id: unknown) {
     request.pending = candidate;
     const workspace = await candidate.load();
     if (!current()) return null;
+    github.cancel();
     assistant.reset(id === 'refresh');
     active?.close();
     active = candidate;
@@ -182,6 +185,7 @@ function show() {
   window.once('ready-to-show', () => window.show());
   window.on('closed', () => {
     cancel();
+    github.cancel();
     assistant.reset();
     repositories.reset();
     active?.close();
@@ -238,6 +242,14 @@ else
       if (!active || operation || active.project.id !== id) throw new Error('Reopen your workspace.');
       return active;
     }
+    ipcMain.handle('github:request', (e, req) => {
+      check(e);
+      requireWorkspace(req?.workspace);
+      return github.request(req);
+    });
+    ipcMain.on('github:cancel', (e) => {
+      if (trusted(e)) github.cancel();
+    });
     ipcMain.handle('lab:list', (e, id) => {
       check(e);
       requireWorkspace(id);
@@ -287,6 +299,10 @@ else
         if (!operation) repositories.cancel();
         assistant.cancel();
       }
+    });
+    ipcMain.handle('assistant:inquire', (e, req) => {
+      check(e);
+      return assistant.inquire(req);
     });
     ipcMain.handle('assistant:ask', (e, req) => {
       check(e);

@@ -14,7 +14,10 @@ import { focused } from '../../shared/knowledge/focus';
 import type { Detail, Workspace } from '../../shared/platform';
 import { base, download, type Go, number, Pending, useQuery } from '../ui';
 import { Recorded, recordedActive, suspendTrace } from './Recorded';
+import { DataFlow } from './DataFlow';
 import './flow.css';
+
+const activeValues = new WeakSet<object>();
 
 interface Props {
   detail: Detail;
@@ -38,7 +41,17 @@ export function Flow({ detail, go, line, workspace }: Props) {
 function Investigation({ detail, go, line, workspace }: Props) {
   const session = workspace ?? detail;
   const [recorded, setRecorded] = useState(() => recordedActive(session));
+  const [values, setValues] = useState(() => activeValues.has(session));
+  function showValues(show: boolean) {
+    if (show) {
+      activeValues.add(session);
+      setRecorded(false);
+      suspendTrace(session);
+    } else activeValues.delete(session);
+    setValues(show);
+  }
   function showGraph(show: boolean) {
+    showValues(false);
     setRecorded(false);
     suspendTrace(session);
     setGraph(show);
@@ -49,7 +62,7 @@ function Investigation({ detail, go, line, workspace }: Props) {
   const [graph, setGraph] = useState(false);
   const path = detail.path;
   const request: KnowledgeQuery = { type: 'knowledge', path, line, depth, direction };
-  const { data, error } = useQuery(recorded ? null : request);
+  const { data, error } = useQuery(recorded || values ? null : request);
   const incoming = direction === 'in';
   const snapshot = useMemo(() => {
     if (!data || !entry || !data.nodes.some((node) => node.id === entry)) return data;
@@ -70,17 +83,26 @@ function Investigation({ detail, go, line, workspace }: Props) {
     <section className="flow scroll" aria-label="Execution flow">
       <header>
         <div className="flow-tabs">
-          <button aria-pressed={!recorded && !graph} onClick={() => showGraph(false)}>
+          <button aria-pressed={!recorded && !values && !graph} onClick={() => showGraph(false)}>
             {calls ? 'Call tree' : 'Import tree'}
           </button>
-          <button aria-pressed={!recorded && graph} onClick={() => showGraph(true)}>
+          <button aria-pressed={!recorded && !values && graph} onClick={() => showGraph(true)}>
             Knowledge graph
           </button>
-          <button aria-pressed={recorded} onClick={() => setRecorded(true)}>
+          <button aria-pressed={values} onClick={() => showValues(true)}>
+            Data flow
+          </button>
+          <button
+            aria-pressed={recorded}
+            onClick={() => {
+              showValues(false);
+              setRecorded(true);
+            }}
+          >
             Recorded trace
           </button>
         </div>
-        {!recorded && (
+        {!recorded && !values && (
           <button
             className="small"
             disabled={!snapshot}
@@ -97,7 +119,9 @@ function Investigation({ detail, go, line, workspace }: Props) {
           </button>
         )}
       </header>
-      {recorded ? (
+      {values ? (
+        <DataFlow path={path} line={line} go={go} />
+      ) : recorded ? (
         <Recorded session={session} go={go} />
       ) : (
         <>

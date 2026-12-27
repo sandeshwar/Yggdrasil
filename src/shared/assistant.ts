@@ -1,3 +1,4 @@
+import type { InquiryRequest, InquiryAnswer } from './inquiry.js';
 import type { Comparison } from './platform.js';
 
 export interface Connection {
@@ -31,6 +32,7 @@ export interface Answer {
   note?: string;
 }
 export interface AssistantBridge {
+  inquire(req: InquiryRequest): Promise<InquiryAnswer>;
   ask(request: ModelRequest): Promise<Answer>;
   cancel(): void;
   apply(id: string): Promise<boolean>;

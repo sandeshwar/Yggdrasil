@@ -1,0 +1,592 @@
+import { useState, useRef, useEffect, type ReactNode } from 'react';
+import { ArrowLeft, ArrowUpRight, Route, NotebookPen, ChevronRight } from 'lucide-react';
+import type { Workspace } from '../../shared/platform';
+import type { Connection, Reference, Attachment } from '../../shared/assistant';
+import { inquiryPrompt, catalog, type InquiryAnswer } from '../../shared/inquiry';
+import { memoryLimit, type MemoryEntry, type RecallQuery } from '../../shared/recall';
+import { api, message, download, type Go } from '../ui';
+import { record } from './recording';
+import { brief, research, type ResearchResult } from './agent';
+import './investigation.css';
+
+export type Handoff = { question: string; samples: Attachment[] };
+type Props = {
+  workspace: Workspace;
+  pin: Reference;
+  go: Go;
+  back: () => void;
+  settings: ReactNode;
+  connection: Connection;
+  diagnose?: (data: Handoff) => void;
+};
+export function Investigation({ workspace, pin, go, back, settings, connection, diagnose }: Props) {
+  const bridge = api().assistant;
+  const id = workspace.id;
+  const [question, ask] = useState('');
+  const [pinned, setPinned] = useState(false);
+  const [results, report] = useState<ResearchResult>();
+  const [answer, respond] = useState<InquiryAnswer>();
+  const [selected, select] = useState<string[]>([]);
+  const [status, setStatus] = useState('');
+  const [error, fail] = useState('');
+  const running = useRef<AbortController>(undefined);
+  const [memories, setMemories] = useState<MemoryEntry[]>([]);
+  const [saving, save] = useState(false);
+  const [title, name] = useState('');
+  const [note, edit] = useState('');
+  const [deleting, remove] = useState('');
+  const [notice, inform] = useState('');
+  const [query, filter] = useState('');
+  const [useNotes, refer] = useState(true);
+  const output = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const busy = !!status || saving;
+  const excerpts =
+    results?.evidence.filter((item) => selected.includes(item.path)).map((item) => item.sample) ?? [];
+  useEffect(() => {
+    let alive = true;
+    if (bridge)
+      api()
+        .query({ type: 'recall', workspace: id, action: 'list' })
+        .then(
+          (list) => {
+            if (alive) setMemories(list);
+          },
+          (e) => {
+            if (alive) fail(message(e));
+          },
+        );
+    return () => {
+      alive = false;
+      running.current?.abort();
+      bridge?.cancel();
+    };
+  }, [id]);
+  useEffect(() => {
+    select([]);
+    respond(undefined);
+  }, [connection.endpoint]);
+  function stop() {
+    running.current?.abort();
+    running.current = undefined;
+    bridge?.cancel();
+    setStatus('');
+  }
+  async function run(task: (signal: AbortSignal) => Promise<void>) {
+    if (busy) return;
+    const controller = (running.current = new AbortController());
+    fail('');
+    inform('');
+    try {
+      await task(controller.signal);
+    } catch (e) {
+      if (!controller.signal.aborted) fail(message(e));
+    } finally {
+      if (running.current === controller) {
+        running.current = undefined;
+        setStatus('');
+      }
+    }
+  }
+  function clearEvidence() {
+    select([]);
+    report(undefined);
+    respond(undefined);
+    fail('');
+    inform('');
+  }
+  function start(goal: string, anchor: boolean) {
+    if (!goal.trim()) return;
+    run(async (signal) => {
+      clearEvidence();
+      setStatus('Starting');
+      const data = await research(
+        api(),
+        goal,
+        anchor ? pin : undefined,
+        useNotes ? memories : [],
+        signal,
+        setStatus,
+      );
+      signal.throwIfAborted();
+      report(data);
+      requestAnimationFrame(() => output.current?.scrollIntoView({ block: 'nearest' }));
+    });
+  }
+  function follow() {
+    if (!bridge || !results || !excerpts.length) return;
+    run(async (signal) => {
+      respond(undefined);
+      setStatus('Auri is reviewing the selected evidence');
+      try {
+        const result = await bridge.inquire({
+          workspace: id,
+          connection,
+          question: results.question,
+          excerpts,
+        });
+        signal.throwIfAborted();
+        respond(result);
+        record(workspace, 'answered', '');
+        requestAnimationFrame(() => output.current?.scrollIntoView({ block: 'nearest' }));
+      } catch (e) {
+        record(workspace, 'interrupted', '');
+        throw e;
+      }
+    });
+  }
+  const [anchors, anchor] = useState<Reference[]>();
+  async function update(request: RecallQuery) {
+    if (busy) return;
+    save(true);
+    fail('');
+    inform('');
+    try {
+      const list = await api().query(request);
+      setMemories(list);
+      if (request.action === 'save') {
+        name('');
+        edit('');
+        anchor(undefined);
+        inform('Saved to repository memory.');
+      } else {
+        remove('');
+        inform('Repository memory updated.');
+      }
+    } catch (e) {
+      fail(message(e));
+    } finally {
+      save(false);
+    }
+  }
+  function source({ path, line }: Reference) {
+    return (
+      <button className="auri-link wrap" onClick={() => go(path, 'Source', line)}>
+        {path} · L{line}
+        <ArrowUpRight size={13} />
+      </button>
+    );
+  }
+  const related = memories.filter((entry) => results?.memories.includes(entry.id));
+  const description = results ? (answer ? answer.answer + '\n\n' : '') + brief(results) : '';
+  function createDraft() {
+    if (!results) return;
+    name(results.question.slice(0, 140));
+    edit(description.slice(0, 8000));
+    anchor(results.evidence.map(({ path, line }) => ({ path, line })));
+    requestAnimationFrame(() => editor.current?.focus());
+  }
+  const listed = memories.filter((entry) =>
+    [entry.title, entry.note, ...entry.refs.map((r) => r.path)].some((s) =>
+      s.toLowerCase().includes(query.trim().toLowerCase()),
+    ),
+  );
+  return (
+    <div className="auri scroll inquiry">
+      <div className="lab-bar">
+        <button className="auri-link" disabled={busy} onClick={back}>
+          <ArrowLeft size={15} />
+          Back to Auri
+        </button>
+        {status && (
+          <span role="status" className="wrap">
+            {status}…{' '}
+            <button className="small" onClick={stop}>
+              Stop
+            </button>
+          </span>
+        )}
+        {error && (
+          <span role="alert" className="wrap warning">
+            {error}
+          </span>
+        )}
+        {notice && <span role="status">{notice}</span>}
+      </div>
+      <div className="auri-layout">
+        <section>
+          <h3>Autonomous investigation</h3>
+          <p>
+            Auri searches by meaning, follows callers and dependencies, and checks for tests and repeated
+            code. The first pass runs locally and collects up to eight excerpts.
+          </p>
+          <fieldset disabled={busy}>
+            <label>
+              Investigation question
+              <textarea
+                value={question}
+                maxLength={256}
+                placeholder="Where do we handle expired sessions?"
+                onChange={(e) => {
+                  clearEvidence();
+                  ask(e.target.value.replace(/\s*[\r\n]+\s*/g, ' '));
+                }}
+              />
+            </label>
+            <div className="auri-options">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={pinned}
+                  onChange={(e) => {
+                    clearEvidence();
+                    setPinned(e.target.checked);
+                  }}
+                />
+                Start at pinned line
+              </label>
+              {bridge && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={useNotes}
+                    onChange={(e) => {
+                      clearEvidence();
+                      refer(e.target.checked);
+                    }}
+                  />
+                  Use repository memory
+                </label>
+              )}
+            </div>
+            <button className="primary" disabled={!question.trim()} onClick={() => start(question, pinned)}>
+              <Route size={16} />
+              Run investigation
+            </button>
+          </fieldset>
+          {results && (
+            <>
+              <h3>Evidence · {results.evidence.length}</h3>
+              <p className="wrap">{results.question}</p>
+              {results.evidence.length > 0 && bridge && (
+                <p>Select only the excerpts you want to share with the model or carry into diagnosis.</p>
+              )}
+              {results.evidence.map((item) => (
+                <article key={item.path}>
+                  <div className="spread">
+                    {source(item)}
+                    {bridge && (
+                      <div className="auri-options">
+                        <label>
+                          <input
+                            disabled={busy}
+                            aria-label={'Select ' + item.path}
+                            checked={selected.includes(item.path)}
+                            type="checkbox"
+                            onChange={(e) => {
+                              select(
+                                e.target.checked
+                                  ? [...selected, item.path]
+                                  : selected.filter((p) => p !== item.path),
+                              );
+                              respond(undefined);
+                            }}
+                          />
+                          Select
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                  <details>
+                    <summary className="wrap">
+                      {item.why}
+                      {item.test ? ' · test candidate' : ''}
+                    </summary>
+                    <pre>
+                      {item.sample.text
+                        .split('\n')
+                        .map((s, i) => String(i + item.sample.start).padStart(4) + '  ' + s)
+                        .join('\n')}
+                    </pre>
+                  </details>
+                </article>
+              ))}
+              {bridge && results.evidence.length > 0 && (
+                <>
+                  <h3>Model review · {excerpts.length} selected</h3>
+                  <fieldset disabled={busy}>
+                    {settings}
+                    <details>
+                      <summary>Review sharing scope</summary>
+                      <pre>
+                        {JSON.stringify(
+                          {
+                            model: connection.model,
+                            instructions: inquiryPrompt,
+                            question: results.question,
+                            catalog: catalog(excerpts),
+                            approved: excerpts,
+                          },
+                          null,
+                          2,
+                        )}
+                      </pre>
+                    </details>
+                    <p className="wrap">
+                      Up to three requests to <b>{connection.endpoint}</b>. The model receives your question,
+                      selected paths and line ranges, and the first excerpt. It can request more selected
+                      excerpts by number. Note bodies stay local. A reused title is part of your question.
+                    </p>
+                    <button
+                      className="primary"
+                      disabled={!excerpts.length || !connection.endpoint.trim() || !connection.model.trim()}
+                      onClick={follow}
+                    >
+                      Investigate with model
+                    </button>
+                    {diagnose && (
+                      <button
+                        className="small"
+                        disabled={!excerpts.length}
+                        onClick={() => diagnose({ question: results.question, samples: excerpts })}
+                      >
+                        Continue in diagnosis <ChevronRight size={15} />
+                      </button>
+                    )}
+                  </fieldset>
+                </>
+              )}
+            </>
+          )}
+        </section>
+        <section>
+          <div className="inquiry-report" ref={output} aria-live="polite">
+            {answer && (
+              <>
+                <h3>Model findings</h3>
+                <div className="auri-answer wrap">{answer.answer}</div>
+                {answer.findings.map((item, i) => (
+                  <article key={i}>
+                    {source(item)}
+                    <strong className="wrap">{item.title}</strong>
+                    <p className="wrap">{item.detail}</p>
+                  </article>
+                ))}
+                {answer.verification.map((step) => (
+                  <p key={step} className="wrap">
+                    {step}
+                  </p>
+                ))}
+                <details>
+                  <summary>Evidence requests · {answer.rounds.length}</summary>
+                  {answer.rounds.map((ids, i) => (
+                    <p key={i} className="wrap">
+                      Round {i + 1} · {ids.map((index) => excerpts[index]?.path).join(', ')}
+                    </p>
+                  ))}
+                </details>
+              </>
+            )}
+            {results && (
+              <>
+                <h3>Local findings</h3>
+                <div className="wrap">{results.summary}</div>
+                {results.trail.length > 0 && (
+                  <details open>
+                    <summary>Static evidence · {results.trail.length}</summary>
+                    {results.trail.map((entry, i) => (
+                      <article key={i}>
+                        {source(entry)}
+                        <div className="wrap">{entry.text}</div>
+                      </article>
+                    ))}
+                  </details>
+                )}
+                {related.length > 0 && (
+                  <details>
+                    <summary>Related memories · {related.length}</summary>
+                    {related.map((entry) => (
+                      <article key={entry.id}>
+                        <strong className="wrap">{entry.title}</strong>
+                        {entry.refs.some((r) => r.state !== 'current') && (
+                          <p>Recheck sources · changed or missing at last refresh</p>
+                        )}
+                        <p className="wrap">{entry.note}</p>
+                      </article>
+                    ))}
+                  </details>
+                )}
+                <details>
+                  <summary>Steps and limits · {results.steps.length}</summary>
+                  <ol>
+                    {results.steps.map((s, i) => (
+                      <li key={i} className="wrap">
+                        {s}
+                      </li>
+                    ))}
+                  </ol>
+                  {results.warnings.map((s) => (
+                    <p key={s}>{s}</p>
+                  ))}
+                </details>
+                <p>Static leads can be incomplete. Confirm the behavior with a test.</p>
+                <div className="auri-options">
+                  <button
+                    className="small"
+                    onClick={() =>
+                      download('auri-investigation.txt', results.question + '\n\n' + description)
+                    }
+                  >
+                    Save report
+                  </button>
+                  {bridge && (
+                    <button
+                      className="small"
+                      disabled={busy || !results.evidence.length || !!title || !!note}
+                      onClick={createDraft}
+                    >
+                      <NotebookPen size={14} />
+                      Draft memory
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+          {bridge ? (
+            <>
+              <h3>
+                Repository memory · {memories.length}/{memoryLimit}
+              </h3>
+              <p>
+                Save an architecture decision or investigation in this checkout’s desktop index. Notes persist
+                between sessions. Links reflect the last index refresh. Remove any secrets before saving.
+              </p>
+              <fieldset disabled={busy}>
+                <label>
+                  Memory title
+                  <input
+                    value={title}
+                    maxLength={140}
+                    placeholder="Why the cache lives here"
+                    onChange={(e) => name(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Repository note
+                  <textarea
+                    ref={editor}
+                    value={note}
+                    maxLength={8000}
+                    placeholder="Decision, evidence and follow-up"
+                    onChange={(e) => edit(e.target.value)}
+                  />
+                </label>
+                <small className="wrap">
+                  {anchors ? anchors.length + ' evidence links' : pin.path + ' · L' + pin.line}
+                </small>
+                <div className="auri-options">
+                  <button
+                    className="small"
+                    disabled={!title.trim() || !note.trim()}
+                    onClick={() =>
+                      update({
+                        workspace: id,
+                        type: 'recall',
+                        action: 'save',
+                        draft: { title, note, refs: anchors ?? [pin] },
+                      })
+                    }
+                  >
+                    Save memory
+                  </button>
+                  {(title || note) && (
+                    <button
+                      className="small"
+                      onClick={() => {
+                        anchor(undefined);
+                        name('');
+                        edit('');
+                      }}
+                    >
+                      Discard draft
+                    </button>
+                  )}
+                </div>
+              </fieldset>
+              {memories.length > 0 && (
+                <>
+                  <label className="inquiry-filter">
+                    Search memories
+                    <input
+                      type="search"
+                      value={query}
+                      onChange={(e) => filter(e.target.value)}
+                      maxLength={256}
+                    />
+                  </label>
+                  {!listed.length && <p>No matching notes.</p>}
+                  {listed.map((entry) => (
+                    <details key={entry.id}>
+                      <summary className="wrap">
+                        {entry.title}
+                        {entry.refs.some((r) => r.state !== 'current') ? ' · Recheck sources' : ''}
+                      </summary>
+                      <small>{new Date(entry.time).toLocaleString()}</small>
+                      <div className="auri-answer wrap">{entry.note}</div>
+                      {entry.refs.map((r, i) => (
+                        <div key={i}>
+                          {r.state === 'current' ? (
+                            source(r)
+                          ) : (
+                            <p className="wrap">
+                              {r.path} ·{' '}
+                              {r.state === 'missing' ? 'No longer indexed' : 'Changed since saving'}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                      <div className="auri-options">
+                        <button
+                          className="small"
+                          disabled={busy}
+                          onClick={() => {
+                            ask(entry.title);
+                            setPinned(false);
+                            start(entry.title, false);
+                          }}
+                        >
+                          Investigate using title as question
+                        </button>
+                        {deleting === entry.id ? (
+                          <>
+                            <button
+                              className="small"
+                              disabled={busy}
+                              onClick={() =>
+                                update({ type: 'recall', workspace: id, action: 'delete', id: entry.id })
+                              }
+                            >
+                              Confirm delete
+                            </button>
+                            <button className="small" onClick={() => remove('')}>
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <button className="small" disabled={busy} onClick={() => remove(entry.id)}>
+                            Delete memory
+                          </button>
+                        )}
+                      </div>
+                    </details>
+                  ))}
+                </>
+              )}
+            </>
+          ) : (
+            !results && (
+              <>
+                <h3>Local analysis</h3>
+                <p>
+                  Run an investigation to see the source evidence. The desktop app also supports persistent
+                  notes and optional model review.
+                </p>
+              </>
+            )
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

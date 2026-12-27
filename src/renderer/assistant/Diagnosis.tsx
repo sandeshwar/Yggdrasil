@@ -1,3 +1,4 @@
+import type { Handoff } from './Investigation';
 import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, FolderPlus, Play, X } from 'lucide-react';
 import type { AssistantBridge, Connection } from '../../shared/assistant';
@@ -19,6 +20,7 @@ import { record } from './recording';
 import './diagnosis.css';
 
 type Props = {
+  initial?: Handoff;
   workspace: Workspace;
   lab: LabBridge;
   bridge: AssistantBridge;
@@ -103,6 +105,7 @@ function Outcomes({ results }: { results: VerificationResult }) {
   );
 }
 export function DiagnosisPanel({
+  initial,
   workspace,
   lab,
   bridge,
@@ -115,14 +118,16 @@ export function DiagnosisPanel({
 }: Props) {
   const id = workspace.id;
   const [repos, list] = useState<RepoInfo[]>([]);
-  const [report, describe] = useState('');
+  const [report, describe] = useState(initial?.question ?? '');
   const [query, search] = useState('');
   const [trace, found] = useState<RepoSearch>();
   const [preview, show] = useState<Scope>();
   const [first, startAt] = useState(1);
   const [length, count] = useState(60);
   const [loadedLength, markLoaded] = useState(60);
-  const [drafts, select] = useState<Draft[]>([]);
+  const [drafts, select] = useState<Draft[]>(
+    () => initial?.samples.map((sample) => ({ ...sample, repo: 'r0', editable: false })) ?? [],
+  );
   const [result, review] = useState<Diagnosis>();
   const [probe, setProbe] = useState('');
   const [results, outcomes] = useState<VerificationResult>();

@@ -1589,6 +1589,9 @@ main {
   min-width: 0;
 }
 .review-switch {
+  flex: none;
+  overflow-x: auto;
+  white-space: nowrap;
   display: flex;
   gap: 16px;
   padding: 8px 20px;

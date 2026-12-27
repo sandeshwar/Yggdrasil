@@ -19,6 +19,7 @@
   flex-wrap: wrap;
 }
 .flow-tabs {
+  flex-wrap: wrap;
   gap: 2px;
 }
 .flow-tabs button {

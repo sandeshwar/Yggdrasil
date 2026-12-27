@@ -1,3 +1,6 @@
+import { SemanticIndex, semanticSearch } from '../../shared/meaning.js';
+import { StaticModel } from 'mini-semantic-search';
+import { dataflow } from '../../shared/dataflow.js';
 import { investigate } from '../../shared/investigate.js';
 import { inspect } from '../../shared/inspection.js';
 import { knowledge } from '../../shared/knowledge.js';
@@ -170,8 +173,23 @@ export class MemoryIndex implements GraphSource {
       : file.outgoing.slice(0, limit);
   }
 
-  private *files() {
-    for (const { detail } of this.data.values()) yield detail;
+  private meanings?: SemanticIndex;
+  private model?: StaticModel;
+  private meaningDir = '';
+  private loading?: Promise<void>;
+  async loadMeanings() {
+    this.loading ??= StaticModel.load()
+      .then((model) => {
+        this.model = model;
+      })
+      .catch((error) => {
+        this.loading = undefined;
+        throw error;
+      });
+    await this.loading;
+  }
+  private *files(dir = '') {
+    for (const { detail } of this.data.values()) if (!dir || detail.path.startsWith(dir + '/')) yield detail;
   }
 
   private *edges() {
@@ -182,13 +200,14 @@ export class MemoryIndex implements GraphSource {
     }
   }
 
-  private search(mode: SearchMode, query: string) {
+  private search(mode: SearchMode, query: string, dir = '') {
     if (query.length > 256 || /[\r\n\0]/.test(query))
       throw new Error('Search one line up to 256 characters.');
     const hits: Hit[] = [];
     if (mode === 'text' && [...query].length < 3) return hits;
     const needle = query.toLowerCase();
     for (const [path, { detail, body }] of this.data) {
+      if (dir && !path.startsWith(dir + '/')) continue;
       if (mode === 'files' && path.toLowerCase().includes(needle)) {
         hits.push({ path, line: 1, label: path, kind: detail.language });
       } else if (mode === 'symbols') {
@@ -227,6 +246,16 @@ export class MemoryIndex implements GraphSource {
     switch (q.type) {
       case 'list':
         return this.children.get(q.dir)?.slice(q.offset, q.offset + PAGE_SIZE) ?? [];
+      case 'recall':
+        throw new Error('Repository memory requires the desktop app.');
+      case 'semantic':
+        if (!this.model) throw new Error('Load the local search model first.');
+        if (this.meaningDir !== (q.dir ?? '')) {
+          this.meanings = undefined;
+          this.meaningDir = q.dir ?? '';
+        }
+        this.meanings ??= new SemanticIndex(this.model, this.files(q.dir));
+        return semanticSearch(this.meanings, q.query, (word) => this.search('symbols', word, q.dir));
       case 'investigate':
         return investigate(
           {
@@ -245,6 +274,14 @@ export class MemoryIndex implements GraphSource {
           },
           q.path,
         );
+      case 'dataflow':
+        return dataflow(
+          {
+            detail: (path) => this.execute({ type: 'detail', path }) as Detail,
+            readSource: (path) => this.file(path).body,
+          },
+          q,
+        );
       case 'knowledge':
         return knowledge(
           {
@@ -253,6 +290,7 @@ export class MemoryIndex implements GraphSource {
           },
           q,
         );
+      case 'evolution':
       case 'timeline':
       case 'review':
         throw new Error('Git comparisons require the desktop app.');

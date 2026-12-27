@@ -78,6 +78,8 @@ export class Session {
 
   query(q: unknown) {
     validate(q);
+    if (q.type === 'recall' && q.workspace !== this.project.id)
+      throw new Error('Workspace changed. Reopen Auri.');
     return this.call<Results[keyof Results]>(q);
   }
 

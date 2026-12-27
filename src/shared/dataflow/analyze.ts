@@ -1,0 +1,484 @@
+import ts from 'typescript';
+import { createProgram } from '../knowledge/bind.js';
+import type { Detail } from '../platform.js';
+import type { DataflowResult, Position, ValueEdge, ValueNode } from '../dataflow.js';
+
+type Binding = { id: number; name?: string };
+type Signature = { name: string; parameters: Binding[][]; rest: boolean; results: number[] };
+type Callable = ts.FunctionLikeDeclaration;
+const LIMIT = 2400;
+const MAX_EDGES = 5000;
+const limit = new Error('Data flow limit.');
+const clean = (s: string) => s.slice(0, 96).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '');
+const identifier = (name?: ts.Node) =>
+  name && (ts.isIdentifier(name) || ts.isPrivateIdentifier(name)) ? name.text : undefined;
+function targetLabel(n: ts.Node): string {
+  if (ts.isPropertyAccessExpression(n))
+    return (
+      (n.expression.kind === ts.SyntaxKind.ThisKeyword ? 'this' : (identifier(n.expression) ?? '…')) +
+      '.' +
+      (identifier(n.name) ?? 'property')
+    );
+  return identifier(n) ?? 'dynamic';
+}
+function callable(n: ts.Node): n is Callable {
+  return (
+    ts.isArrowFunction(n) ||
+    ts.isConstructorDeclaration(n) ||
+    ts.isGetAccessorDeclaration(n) ||
+    ts.isSetAccessorDeclaration(n) ||
+    ts.isFunctionExpression(n) ||
+    ts.isFunctionDeclaration(n) ||
+    ts.isMethodDeclaration(n)
+  );
+}
+function literalLabel(n: ts.Expression) {
+  if (ts.isNumericLiteral(n) || ts.isBigIntLiteral(n)) return 'Number';
+  if (n.kind === ts.SyntaxKind.TrueKeyword || n.kind === ts.SyntaxKind.FalseKeyword) return 'Boolean';
+  if (n.kind === ts.SyntaxKind.NullKeyword) return 'null';
+  if (ts.isStringLiteralLike(n)) return 'String';
+  if (ts.isRegularExpressionLiteral(n)) return 'Pattern';
+}
+function erased(symbol: ts.Symbol | undefined) {
+  return symbol?.declarations?.some(
+    (d) =>
+      (ts.isImportSpecifier(d) && (d.isTypeOnly || d.parent.parent.isTypeOnly)) ||
+      (ts.isImportClause(d) && d.isTypeOnly) ||
+      (ts.isNamespaceImport(d) && d.parent.isTypeOnly) ||
+      (ts.isExportSpecifier(d) && (d.isTypeOnly || d.parent.parent.isTypeOnly)),
+  );
+}
+
+// Two passes keep lexical identity and exact call sites. Node IDs are indexes
+// into one immutable response. Source snippets and literal values stay local.
+export function analyze(files: Map<string, Detail>, sources: Map<string, string>, result: DataflowResult) {
+  const program = createProgram(files, sources);
+  const checker = program.getTypeChecker();
+  const declarations = new Map<ts.Node, number>();
+  const functions = new Map<ts.Node, Signature>();
+  const owners = new Map<ts.Node, string>();
+  const expressions = new Map<ts.Expression, number>();
+  const jobs: (() => void)[] = [];
+  let work = 50_000;
+  let capacity = LIMIT / 2;
+  const tick = () => {
+    if (--work < 0) throw limit;
+  };
+  function position(n: ts.Node): Position {
+    const file = n.getSourceFile();
+    const at = file.getLineAndCharacterOfPosition(n.getStart(file));
+    return { path: file.fileName.slice(1), line: at.line + 1, column: at.character + 1 };
+  }
+  function node(n: ts.Node, kind: ValueNode['kind'], label: string) {
+    const id = result.nodes.length;
+    if (id >= capacity) throw limit;
+    let owner = 'module';
+    for (let p = n.parent; p; p = p.parent) {
+      tick();
+      const fn = owners.get(p);
+      if (fn) {
+        owner = fn;
+        break;
+      }
+    }
+    result.nodes.push({ id, kind, label: clean(label), owner: clean(owner), ...position(n) });
+    return id;
+  }
+  function field(action: 'put' | 'take', key: string | undefined): ValueEdge['field'] {
+    // Keys are identifiers or constant array positions, never string literal contents.
+    return key && key.length <= 96 ? { action, key } : undefined;
+  }
+  function link(
+    from: number,
+    to: number,
+    kind: ValueEdge['kind'],
+    at: ts.Node,
+    site?: number,
+    field?: ValueEdge['field'],
+  ) {
+    if (result.edges.length >= MAX_EDGES) throw limit;
+    result.edges.push({
+      from,
+      to,
+      kind,
+      ...position(at),
+      ...(site === undefined ? {} : { site }),
+      ...(field ? { field } : {}),
+    });
+  }
+  function resolve<T>(n: ts.Expression, lookup: Map<ts.Node, T>): T | undefined {
+    const local = lookup.get(n);
+    if (local !== undefined) return local;
+    if (!ts.isIdentifier(n) && !ts.isPropertyAccessExpression(n)) return;
+    if (
+      ts.isPropertyAccessExpression(n) &&
+      ts.isIdentifier(n.expression) &&
+      erased(checker.getSymbolAtLocation(n.expression))
+    )
+      return;
+    const symbol =
+      ts.isShorthandPropertyAssignment(n.parent) && n.parent.name === n
+        ? checker.getShorthandAssignmentValueSymbol(n.parent)
+        : checker.getSymbolAtLocation(ts.isPropertyAccessExpression(n) ? n.name : n);
+    if (!symbol || erased(symbol)) return;
+    const bound = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    let found: T | undefined;
+    for (const decl of bound.declarations ?? []) {
+      tick();
+      const item = lookup.get(decl);
+      if (item === undefined) continue;
+      if (found !== undefined && found !== item) return;
+      found = item;
+    }
+    return found;
+  }
+  function declare(
+    d: ts.VariableDeclaration | ts.BindingElement | ts.ParameterDeclaration,
+    kind: 'binding' | 'parameter',
+    name?: string,
+  ): Binding[] {
+    const { initializer, name: pattern } = d;
+    const entries: Binding[] = [];
+    if (ts.isIdentifier(pattern)) {
+      const id = node(pattern, kind, pattern.text);
+      declarations.set(d, id);
+      entries.push({ id, name });
+    } else {
+      for (const [index, item] of pattern.elements.entries()) {
+        tick();
+        if (!ts.isBindingElement(item)) continue;
+        const prop =
+          name ??
+          (item.dotDotDotToken
+            ? undefined
+            : ts.isObjectBindingPattern(pattern)
+              ? identifier(item.propertyName ?? item.name)
+              : String(index));
+        entries.push(...declare(item, kind, prop));
+      }
+    }
+    if (initializer) {
+      jobs.push(() => {
+        const source = value(initializer);
+        for (const e of entries)
+          link(
+            source,
+            e.id,
+            ts.isVariableDeclaration(d) ? 'initialize' : 'default',
+            initializer,
+            undefined,
+            ts.isBindingElement(d) ? undefined : field('take', e.name),
+          );
+      });
+    }
+    return entries;
+  }
+  function register(n: Callable): Signature {
+    const parent = n.parent;
+    const container =
+      ts.isVariableDeclaration(parent) || ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent)
+        ? parent
+        : undefined;
+    const name = ts.isConstructorDeclaration(n)
+      ? 'constructor'
+      : ts.isGetAccessorDeclaration(n)
+        ? 'get ' + (identifier(n.name) ?? 'property')
+        : ts.isSetAccessorDeclaration(n)
+          ? 'set ' + (identifier(n.name) ?? 'property')
+          : (identifier(n.name) ??
+            identifier(container?.name) ??
+            (ts.isFunctionDeclaration(n) ? 'default' : 'callback'));
+    const fn: Signature = { name, parameters: [], rest: false, results: [] };
+    owners.set(n, name);
+    // Scope parameters and writes in accessors and constructors without
+    // treating their implicit invocations as ordinary function calls.
+    if (!ts.isConstructorDeclaration(n) && !ts.isGetAccessorDeclaration(n) && !ts.isSetAccessorDeclaration(n))
+      functions.set(n, fn);
+    if (container && container.initializer === n) functions.set(container, fn);
+    if (ts.isExportAssignment(parent)) functions.set(parent, fn);
+    for (const p of n.parameters) {
+      if (identifier(p.name) === 'this') continue;
+      fn.parameters.push(declare(p, 'parameter'));
+      fn.rest ||= !!p.dotDotDotToken;
+    }
+    return fn;
+  }
+  function returned(expr: ts.Expression, fn: Signature, at: ts.Node) {
+    const id = node(at, 'return', 'return · ' + fn.name);
+    fn.results.push(id);
+    jobs.push(() => link(value(expr), id, 'return', expr));
+  }
+  function collect(n: ts.Node, owner?: Signature) {
+    tick();
+    if (ts.isTypeNode(n) || ts.isImportDeclaration(n)) return;
+    if (callable(n)) {
+      if (!n.body) return;
+      owner = register(n);
+      if (ts.isArrowFunction(n) && !ts.isBlock(n.body)) returned(n.body, owner, n.body);
+    } else if (ts.isFunctionLike(n)) {
+      // Ignore signatures without a concrete implementation.
+      owner = undefined;
+    }
+    if (ts.isVariableDeclaration(n)) {
+      const bindings = declare(n, 'binding');
+      const statement = n.parent.parent;
+      if (ts.isForOfStatement(statement) || ts.isForInStatement(statement))
+        jobs.push(() => {
+          for (const item of bindings)
+            link(value(statement.expression), item.id, 'read', statement.expression);
+        });
+    } else if (ts.isReturnStatement(n) && owner && n.expression) {
+      returned(n.expression, owner, n);
+    } else if (
+      ts.isCallExpression(n) ||
+      ts.isNewExpression(n) ||
+      ts.isExpressionStatement(n) ||
+      ts.isJsxElement(n) ||
+      ts.isJsxSelfClosingElement(n)
+    ) {
+      jobs.push(() => {
+        value(ts.isExpressionStatement(n) ? n.expression : n);
+      });
+    } else if (ts.isThrowStatement(n) || ts.isExportAssignment(n)) {
+      jobs.push(() =>
+        link(
+          value(n.expression),
+          node(n, 'output', ts.isThrowStatement(n) ? 'throw' : 'export'),
+          ts.isThrowStatement(n) ? 'throw' : 'write',
+          n,
+        ),
+      );
+    } else if (
+      ts.isIfStatement(n) ||
+      ts.isWhileStatement(n) ||
+      ts.isDoStatement(n) ||
+      ts.isSwitchStatement(n)
+    ) {
+      jobs.push(() =>
+        link(
+          value(n.expression),
+          node(n, 'branch', ts.isIfStatement(n) ? 'if' : ts.isSwitchStatement(n) ? 'switch' : 'loop'),
+          'test',
+          n.expression,
+        ),
+      );
+    } else if (ts.isForStatement(n)) {
+      for (const test of [n.initializer, n.condition, n.incrementor])
+        if (test && ts.isExpression(test))
+          jobs.push(() => {
+            value(test);
+          });
+    }
+    ts.forEachChild(n, (child) => collect(child, owner));
+  }
+  function call(expr: ts.CallExpression | ts.NewExpression) {
+    const callee = expr.expression;
+    const fn = ts.isCallExpression(expr) ? resolve(callee, functions) : undefined;
+    const id = node(expr, fn ? 'call' : 'external', targetLabel(callee) + '()');
+    expressions.set(expr, id);
+    if (!fn && ts.isPropertyAccessExpression(callee))
+      link(value(callee.expression), id, 'external', callee.expression);
+    if (!fn && ts.isIdentifier(callee)) {
+      const receiver = resolve(callee, declarations);
+      if (receiver !== undefined) link(receiver, id, 'external', callee);
+    }
+    let spread = false;
+    for (const [i, arg] of (expr.arguments ?? []).entries()) {
+      const source = value(arg);
+      spread ||= ts.isSpreadElement(arg);
+      if (!fn) link(source, id, 'external', arg);
+      else {
+        const slot = fn.rest ? Math.min(i, fn.parameters.length - 1) : i;
+        if (spread && !fn.rest) {
+          result.truncated = true;
+          continue;
+        }
+        if (spread && i < fn.parameters.length - 1) {
+          result.truncated = true;
+          continue;
+        }
+        for (const param of fn.parameters[slot] ?? [])
+          link(source, param.id, 'argument', arg, id, field('take', param.name));
+      }
+    }
+    for (const ret of fn?.results ?? []) link(ret, id, 'result', expr, id);
+    return id;
+  }
+  function jsx(expr: ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment) {
+    const tag = ts.isJsxElement(expr)
+      ? expr.openingElement
+      : ts.isJsxSelfClosingElement(expr)
+        ? expr
+        : undefined;
+    const id = node(expr, 'render', tag ? '<' + targetLabel(tag.tagName) + '>' : 'Fragment');
+    expressions.set(expr, id);
+    const fn =
+      tag &&
+      !ts.isJsxNamespacedName(tag.tagName) &&
+      (!ts.isIdentifier(tag.tagName) || !/^[a-z]/.test(tag.tagName.text))
+        ? resolve(tag.tagName, functions)
+        : undefined;
+    function prop(at: ts.Node, source: number, name?: string) {
+      if (!fn) {
+        link(source, id, 'display', at);
+        return;
+      }
+      for (const binding of fn.parameters[0] ?? []) {
+        tick();
+        if (!name || !binding.name || name === binding.name) link(source, binding.id, 'argument', at, id);
+      }
+    }
+    for (const attr of tag?.attributes.properties ?? []) {
+      if (ts.isJsxSpreadAttribute(attr)) prop(attr, value(attr.expression));
+      else {
+        const init = attr.initializer;
+        if (init && ts.isJsxExpression(init) && !init.expression) continue;
+        const content = init && ts.isJsxExpression(init) ? init.expression : init;
+        prop(attr, content ? value(content) : node(attr, 'literal', 'Boolean'), identifier(attr.name));
+      }
+    }
+    if (!ts.isJsxSelfClosingElement(expr))
+      for (const child of expr.children) {
+        if (ts.isJsxExpression(child)) {
+          if (child.expression) prop(child, value(child.expression), 'children');
+        } else if (ts.isJsxText(child)) {
+          if (child.text.trim()) prop(child, node(child, 'literal', 'Text'), 'children');
+        } else prop(child, value(child), 'children');
+      }
+    for (const ret of fn?.results ?? []) link(ret, id, 'result', expr, id);
+    return id;
+  }
+  function compute(
+    expr: ts.Expression,
+    label: string,
+    inputs: readonly ts.Expression[],
+    kind: ValueEdge['kind'] = 'compute',
+  ) {
+    const id = node(expr, 'operation', label);
+    for (const input of inputs) link(value(input), id, kind, input);
+    return id;
+  }
+  function assign(expr: ts.Expression, ref: ts.Expression, rhs?: ts.Expression, compound = true) {
+    const id = node(expr, 'write', targetLabel(ref) + ' ←');
+    const binding = resolve(ref, declarations);
+    if (rhs) link(value(rhs), id, 'write', rhs);
+    if (compound) link(value(ref), id, 'compute', ref);
+    if (binding !== undefined) link(id, binding, 'write', ref);
+    return id;
+  }
+  function expression(expr: ts.Expression): number {
+    if (ts.isIdentifier(expr)) return resolve(expr, declarations) ?? node(expr, 'input', expr.text);
+    const label = literalLabel(expr);
+    if (label) return node(expr, 'literal', label);
+    if (ts.isCallExpression(expr) || ts.isNewExpression(expr)) return call(expr);
+    if (ts.isJsxElement(expr) || ts.isJsxSelfClosingElement(expr) || ts.isJsxFragment(expr)) return jsx(expr);
+    if (
+      ts.isParenthesizedExpression(expr) ||
+      ts.isAsExpression(expr) ||
+      ts.isTypeAssertionExpression(expr) ||
+      ts.isSatisfiesExpression(expr) ||
+      ts.isNonNullExpression(expr)
+    )
+      return value(expr.expression);
+    if (ts.isPropertyAccessExpression(expr) || ts.isElementAccessExpression(expr)) {
+      const named = ts.isPropertyAccessExpression(expr);
+      const bound = named ? resolve(expr, declarations) : undefined;
+      if (bound !== undefined) return bound;
+      const id = node(expr, 'operation', named ? targetLabel(expr) : 'Read item');
+      const key = named
+        ? identifier(expr.name)
+        : ts.isNumericLiteral(expr.argumentExpression)
+          ? expr.argumentExpression.text
+          : undefined;
+      link(value(expr.expression), id, 'read', expr, undefined, field('take', key));
+      if (!named && key === undefined)
+        link(value(expr.argumentExpression), id, 'read', expr.argumentExpression);
+      return id;
+    }
+    if (ts.isBinaryExpression(expr)) {
+      const op = expr.operatorToken.kind;
+      if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment)
+        return assign(expr, expr.left, expr.right, op !== ts.SyntaxKind.EqualsToken);
+      if (op === ts.SyntaxKind.CommaToken) {
+        value(expr.left);
+        return value(expr.right);
+      }
+      return compute(expr, ts.tokenToString(op) ?? 'Binary operation', [expr.left, expr.right]);
+    }
+    if (ts.isPrefixUnaryExpression(expr) || ts.isPostfixUnaryExpression(expr)) {
+      if (expr.operator === ts.SyntaxKind.PlusPlusToken || expr.operator === ts.SyntaxKind.MinusMinusToken)
+        return assign(expr, expr.operand);
+      return compute(expr, ts.tokenToString(expr.operator) ?? 'Unary operation', [expr.operand]);
+    }
+    if (ts.isConditionalExpression(expr))
+      return compute(expr, 'Conditional', [expr.condition, expr.whenTrue, expr.whenFalse]);
+    if (ts.isTemplateExpression(expr))
+      return compute(
+        expr,
+        'Interpolate text',
+        expr.templateSpans.map((s) => s.expression),
+      );
+    if (ts.isArrayLiteralExpression(expr)) {
+      const id = node(expr, 'operation', 'Build array');
+      let spread = false;
+      for (const [i, item] of expr.elements.entries()) {
+        spread ||= ts.isSpreadElement(item);
+        if (!ts.isOmittedExpression(item))
+          link(value(item), id, 'compute', item, undefined, spread ? undefined : field('put', String(i)));
+      }
+      return id;
+    }
+    if (ts.isObjectLiteralExpression(expr)) {
+      const id = node(expr, 'operation', 'Build object');
+      for (const p of expr.properties) {
+        if (ts.isShorthandPropertyAssignment(p) || ts.isPropertyAssignment(p)) {
+          const input = ts.isPropertyAssignment(p) ? p.initializer : p.name;
+          link(value(input), id, 'compute', input, undefined, field('put', identifier(p.name)));
+        } else if (ts.isSpreadAssignment(p)) link(value(p.expression), id, 'compute', p);
+      }
+      return id;
+    }
+    if (ts.isAwaitExpression(expr) || ts.isSpreadElement(expr) || ts.isTypeOfExpression(expr))
+      return compute(
+        expr,
+        ts.isAwaitExpression(expr) ? 'await' : ts.isTypeOfExpression(expr) ? 'typeof' : 'Spread',
+        [expr.expression],
+      );
+    if (ts.isFunctionExpression(expr) || ts.isArrowFunction(expr)) return node(expr, 'input', 'Function');
+    if (expr.kind === ts.SyntaxKind.ThisKeyword) return node(expr, 'input', 'this');
+    return node(expr, 'input', 'Other expression');
+  }
+  function value(expr: ts.Expression): number {
+    tick();
+    const cached = expressions.get(expr);
+    if (cached !== undefined) return cached;
+    const id = expression(expr);
+    expressions.set(expr, id);
+    return id;
+  }
+  const trees = [...sources.keys()].map((path) => program.getSourceFile('/' + path));
+  // Skip broken trees to avoid presenting parser recovery as lexical evidence.
+  // Processing declaration and edge work separately keeps the root file useful
+  // even when a large dependency would otherwise exhaust the node allowance.
+  try {
+    for (const tree of trees) {
+      if (!tree || program.getSyntacticDiagnostics(tree).length) {
+        result.truncated = true;
+        result.notice = 'Some source files contain syntax errors and were skipped.';
+        continue;
+      }
+      collect(tree);
+    }
+  } catch (error) {
+    if (error !== limit) throw error;
+    result.truncated = true;
+  }
+  work = 50_000;
+  capacity = LIMIT;
+  try {
+    for (const job of jobs) job();
+  } catch (error) {
+    if (error !== limit) throw error;
+    result.truncated = true;
+  }
+}

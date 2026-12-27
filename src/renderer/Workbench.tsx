@@ -32,6 +32,8 @@ import { MapFilter } from './MapFilter';
 import { filterMap, unfiltered } from './map/filters';
 const Flow = lazy(() => import('./flow/Flow').then((m) => ({ default: m.Flow })));
 const Activity = lazy(() => import('./activity/Activity').then((m) => ({ default: m.Activity })));
+const Evolution = lazy(() => import('./evolution/Evolution').then((m) => ({ default: m.Evolution })));
+const GitHubReview = lazy(() => import('./github/GitHubReview').then((m) => ({ default: m.GitHubReview })));
 const Timeline = lazy(() => import('./review/Timeline').then((m) => ({ default: m.Timeline })));
 const Notebook = lazy(() => import('./investigations/Notebook').then((m) => ({ default: m.Notebook })));
 const Review = lazy(() => import('./review/Review').then((m) => ({ default: m.Review })));
@@ -66,6 +68,34 @@ export function Workbench({
   const { path, view, line, root, depth, dir, grouped = false, folder, route } = current;
   const [mode, setMode] = useState<'2d' | '3d'>(start?.mode ?? '2d');
   const wide = view === 'Zoom' || view === 'Review';
+  const reviewTabs = {
+    changes: 'Changes',
+    timeline: 'Timeline',
+    evolution: 'Time machine',
+    github: 'GitHub',
+    activity: 'Activity',
+  };
+  const section = current.activity
+    ? 'activity'
+    : current.timeline
+      ? 'timeline'
+      : current.evolution
+        ? 'evolution'
+        : current.github
+          ? 'github'
+          : 'changes';
+  function openReview(tab: string, reviewRange = current.reviewRange) {
+    dispatch({
+      to: {
+        timeline: tab === 'timeline',
+        activity: tab === 'activity',
+        evolution: tab === 'evolution',
+        github: tab === 'github',
+        reviewRange,
+      },
+    });
+  }
+  const compareReview = (base: string, head: string) => openReview('changes', { base, head });
   const recorded = useRecording(workspace);
   const auri = useAuri({ path, line }, start?.auri);
   const [profileLoaded, loadProfile] = useState(view === 'Profile');
@@ -398,40 +428,30 @@ export function Workbench({
                     <Suspense fallback={<Pending />}>
                       <div className="review-hub">
                         <div className="review-switch">
-                          <button
-                            aria-pressed={!current.timeline && !current.activity}
-                            onClick={() => dispatch({ to: { timeline: false, activity: false } })}
-                          >
-                            Changes
-                          </button>
-                          <button
-                            aria-pressed={!!current.timeline}
-                            onClick={() => dispatch({ to: { timeline: true, activity: false } })}
-                          >
-                            Timeline
-                          </button>
-                          <button
-                            aria-pressed={!!current.activity}
-                            onClick={() => dispatch({ to: { activity: true, timeline: false } })}
-                          >
-                            Activity
-                          </button>
+                          {Object.entries(reviewTabs).map(([id, name]) => (
+                            <button key={id} aria-pressed={section === id} onClick={() => openReview(id)}>
+                              {name}
+                            </button>
+                          ))}
                         </div>
-                        {current.activity ? (
+                        {section === 'evolution' ? (
+                          <Evolution workspace={workspace} go={go} compare={compareReview} />
+                        ) : section === 'github' ? (
+                          <GitHubReview
+                            workspace={workspace}
+                            go={go}
+                            compare={compareReview}
+                            ask={(path, line) => auri.open({ path, line, task: 'Debug' })}
+                          />
+                        ) : section === 'activity' ? (
                           <Activity
                             workspace={workspace}
                             go={go}
                             recorded={recorded}
                             onClearRecording={() => clearRecording(workspace)}
                           />
-                        ) : current.timeline ? (
-                          <Timeline
-                            workspace={workspace}
-                            go={go}
-                            compare={(base, head) =>
-                              dispatch({ to: { timeline: false, reviewRange: { base, head } } })
-                            }
-                          />
+                        ) : section === 'timeline' ? (
+                          <Timeline workspace={workspace} go={go} compare={compareReview} />
                         ) : (
                           <Review
                             initialRange={current.reviewRange}
@@ -623,6 +643,8 @@ export function Workbench({
                   comparison: undefined,
                   reviewRange: undefined,
                   timeline: undefined,
+                  github: undefined,
+                  evolution: undefined,
                   activity: undefined,
                   zoom: undefined,
                   route: undefined,

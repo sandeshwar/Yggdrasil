@@ -1,0 +1,58 @@
+.inquiry .auri-layout {
+  padding-top: 14px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.inquiry article {
+  padding-block: 6px;
+  min-width: 0;
+}
+.inquiry article .auri-link {
+  flex: 1;
+  text-align: left;
+}
+.inquiry article details {
+  border-top: 0;
+}
+.inquiry .inquiry-report {
+  scroll-margin-top: 68px;
+}
+.inquiry .inquiry-report details {
+  margin-block: 12px;
+}
+.inquiry .inquiry-report article {
+  border-top: 1px solid var(--line);
+  padding-bottom: 14px;
+}
+.inquiry .inquiry-report article div {
+  font-size: 13px;
+}
+.inquiry .auri-options {
+  gap: 8px 14px;
+  margin-block: 4px;
+}
+.inquiry .auri-answer {
+  margin-block: 12px;
+}
+.inquiry .auri-connect {
+  margin: 0;
+}
+.inquiry .inquiry-filter {
+  margin-block: 14px;
+}
+.inquiry .auri-layout h3:first-child {
+  margin-top: 6px;
+}
+.inquiry .auri-layout .lab-bar {
+  gap: 10px;
+}
+.inquiry .lab-bar [role='status'] {
+  color: var(--dim);
+}
+.inquiry .lab-bar [role='status'] button {
+  margin-left: 8px;
+}
+@container (max-width:730px) {
+  .inquiry .auri-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

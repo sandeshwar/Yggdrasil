@@ -1,3 +1,5 @@
+import { inquire } from './inquiry.js';
+import type { InquiryRequest } from '../../shared/inquiry.js';
 import type { Session } from '../session.js';
 import type { Answer, ModelRequest } from '../../shared/assistant.js';
 import type { Detail } from '../../shared/platform.js';
@@ -58,6 +60,24 @@ export class AssistantController {
     if (this.busy) throw new Error('Wait for the current operation to finish.');
     this.cancel();
     if (this.undo?.aliases.includes(alias)) this.undo = undefined;
+  }
+  async inquire(request: InquiryRequest) {
+    const session = this.active();
+    if (!session || this.busy) throw new Error('Cannot start an investigation now.');
+    this.pending = undefined;
+    const controller = (this.running = new AbortController());
+    const timer = setTimeout(() => controller.abort(), 90000);
+    try {
+      const result = await inquire(session, request, controller.signal);
+      if (session !== this.active()) throw new Error('Workspace changed. Start a new investigation.');
+      return result;
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error('Investigation cancelled or timed out.');
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      this.running = undefined;
+    }
   }
   async diagnose(request: DiagnosisRequest) {
     const session = this.active();

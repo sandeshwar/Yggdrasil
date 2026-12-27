@@ -1,3 +1,4 @@
+import { Investigation, type Handoff } from './Investigation';
 import { DiagnosisPanel } from './Diagnosis';
 import { record } from './recording';
 import { useState, useEffect, useRef } from 'react';
@@ -60,6 +61,8 @@ export default function Assistant({
 }: Props) {
   const bridge = api().assistant;
   const lab = api().lab;
+  const [investigating, investigate] = useState(false);
+  const [handoff, transfer] = useState<Handoff>();
   const [diagnosing, setDiagnosing] = useState(false);
   const path = detail.path;
   const [history, setHistory] = useState(() => replies.get(workspace) ?? []);
@@ -289,12 +292,31 @@ export default function Assistant({
       </fieldset>
     </details>
   );
+  if (investigating)
+    return (
+      <Investigation
+        {...{ workspace, go, settings, connection }}
+        pin={{ path, line }}
+        back={() => investigate(false)}
+        diagnose={
+          lab && bridge && workspace.id !== 'demo'
+            ? (data) => {
+                transfer(data);
+                investigate(false);
+                setDiagnosing(true);
+              }
+            : undefined
+        }
+      />
+    );
   if (diagnosing && lab && bridge)
     return (
       <DiagnosisPanel
+        initial={handoff}
         {...{ workspace, lab, bridge, path, line, settings, connection, refresh }}
         back={() => {
           setDiagnosing(false);
+          transfer(undefined);
           bridge.lastEdit(workspace.id).then(last, (e) => fail(message(e)));
         }}
       />
@@ -318,20 +340,34 @@ export default function Assistant({
               {busy ? 'Request in progress' : answer ? 'Model response available' : 'Local analysis'}
             </span>
           </div>
-          {lab && bridge && workspace.id !== 'demo' && (
+          <div className="auri-options">
             <button
               className="small diagnose-trigger"
               disabled={locked}
               onClick={() => {
-                bridge.cancel();
+                bridge?.cancel();
                 if (answer?.suggestion) show({ ...answer, suggestion: undefined });
                 expand();
-                setDiagnosing(true);
+                investigate(true);
               }}
             >
-              Diagnose a bug <ArrowUpRight size={14} />
+              Investigate with Auri <ArrowUpRight size={14} />
             </button>
-          )}
+            {lab && bridge && workspace.id !== 'demo' && (
+              <button
+                className="small diagnose-trigger"
+                disabled={locked}
+                onClick={() => {
+                  bridge.cancel();
+                  if (answer?.suggestion) show({ ...answer, suggestion: undefined });
+                  expand();
+                  setDiagnosing(true);
+                }}
+              >
+                Diagnose a bug <ArrowUpRight size={14} />
+              </button>
+            )}
+          </div>
           {history.length > (answer ? 1 : 0) && (
             <details className="auri-history">
               <summary>

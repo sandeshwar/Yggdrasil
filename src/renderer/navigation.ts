@@ -5,6 +5,8 @@ import type { View } from './ui';
 
 export type Location = {
   timeline?: boolean;
+  evolution?: boolean;
+  github?: boolean;
   activity?: boolean;
   reviewRange?: { base: string; head: string };
   comparison?: { base: string; head: string };

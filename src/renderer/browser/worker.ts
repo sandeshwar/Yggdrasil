@@ -26,6 +26,7 @@ function report(progress: Progress) {
 async function execute(action: Action) {
   if ('query' in action) {
     if (!index) throw new Error('Open a project first.');
+    if (action.query.type === 'semantic') await index.loadMeanings();
     return index.execute(action.query);
   }
   const selection = action.selection ?? example();
