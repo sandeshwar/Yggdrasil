@@ -14,15 +14,16 @@ import {
   type GitHubFile,
 } from '../../shared/github';
 import { api, message, number, type Go } from '../ui';
+import { PullSignals } from './PullSignals';
 import './github.css';
 
 type Props = {
   workspace: Workspace;
   go: Go;
-  ask?: (path: string, line: number) => void;
+  ask?: (path: string, line: number, incident?: true) => void;
   compare?: (base: string, head: string) => void;
 };
-type Local = (path: string, line: number, auri?: boolean) => void;
+type Local = (path: string, line: number, auri?: boolean | 'incident') => void;
 type Snapshot = {
   repository: string;
   state: PullState;
@@ -252,6 +253,11 @@ function Checks({
                         </button>
                       )}
                       <LocalButtons path={note.path} line={note.line} local={local} allowAsk={allowAsk} />
+                      {allowAsk && validGitHubPath(note.path) && note.line <= 2000000 && (
+                        <button className="small" onClick={() => local(note.path, note.line, 'incident')}>
+                          Trace failure with Auri
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -352,7 +358,7 @@ export function GitHubReview({ workspace, go, ask, compare }: Props) {
       if (seq.current === id) working('');
     }
   }
-  async function local(path: string, line: number, auri = false) {
+  async function local(path: string, line: number, auri: boolean | 'incident' = false) {
     if (busy || !validGitHubPath(path)) return;
     const id = ++seq.current;
     working('Checking workspace…');
@@ -364,7 +370,8 @@ export function GitHubReview({ workspace, go, ask, compare }: Props) {
         fail('The indexed copy has no matching line. Check the revision and refresh the index.');
         return;
       }
-      if (auri) ask?.(path, line);
+      if (auri === 'incident') ask?.(path, line, true);
+      else if (auri) ask?.(path, line);
       else go(path, 'Source', line);
     } catch {
       if (seq.current === id)
@@ -583,6 +590,13 @@ export function GitHubReview({ workspace, go, ask, compare }: Props) {
                     {view.loadedAt && 'PR loaded ' + new Date(view.loadedAt).toLocaleString() + '. '}Local
                     links use the current workspace. The checkout and line numbers may differ.
                   </p>
+                  <PullSignals
+                    data={review}
+                    annotations={annotations?.items}
+                    displayPath={displayPath}
+                    inspect={(file) => update({ ci: false, file, focus: undefined })}
+                    showChecks={() => update({ ci: true })}
+                  />
                   <div className="gh-tabs">
                     <button aria-pressed={!ci} onClick={() => update({ ci: false })}>
                       Changed files <small>{number(pull.files)}</small>

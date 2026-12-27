@@ -27,6 +27,7 @@ export async function research(
   memories: MemoryEntry[],
   signal: AbortSignal,
   progress: (step: string) => void,
+  anchors?: (Reference & { why: string })[],
 ): Promise<ResearchResult> {
   const term = question.replace(/\s+/g, ' ').trim().slice(0, 256);
   if (!term) throw new Error('Describe the behavior to investigate.');
@@ -46,12 +47,32 @@ export async function research(
     frontier.set(ref.path, { path: ref.path, line: ref.line, why, weight, depth });
   }
   if (pin) offer(pin, 'Pinned starting point', 200);
-  say('Looking for related definitions and saved evidence');
+  // Stack and CI coordinates outrank search results. Leave room in the
+  // excerpt budget for callers and tests even for a long stack.
+  const anchored = new Set<string>();
+  for (const point of anchors ?? []) {
+    if (anchored.has(point.path)) continue;
+    offer(point, point.why, 180 - anchored.size);
+    anchored.add(point.path);
+    if (anchored.size >= 5) break;
+  }
+  say(
+    anchors
+      ? 'Finding similar definitions in the local index'
+      : 'Looking for related definitions and saved evidence',
+  );
   const semantic = await api.query({ type: 'semantic', query: term, withMemory: !!memories.length });
   signal.throwIfAborted();
   if (semantic.partial) warnings.add('Semantic results were limited.');
-  for (const [i, hit] of semantic.hits.slice(0, 6).entries()) {
-    if (hit.score >= 0.18) offer(hit, 'Semantic match · ' + hit.label, 62 + hit.score * 38 - i * 3);
+  // Stack-free failure descriptions are usually prose. Fuse semantic and
+  // literal ranks rather than comparing cosine scores with keyword counts.
+  // Keep exact reported locations above both, even for a long stack.
+  const semanticRanks = new Map<string, number>();
+  for (const [i, hit] of semantic.hits.slice(0, anchors ? maxExcerpts : 6).entries()) {
+    if (hit.score < 0.18) continue;
+    const weight = anchors ? 80 + 80 / (i + 2) : 62 + hit.score * 38 - i * 3;
+    semanticRanks.set(hit.path, weight);
+    offer(hit, 'Semantic match · ' + hit.label, weight);
   }
   for (const id of semantic.memories ?? []) {
     const memo = memories.find((item) => item.id === id);
@@ -64,7 +85,13 @@ export async function research(
     if (local.partial) warnings.add('Only a sample of text and import matches was examined.');
     for (const [i, lead] of local.matches.entries()) {
       const weight = lead.reason.startsWith('Definition') ? 92 : lead.test ? 70 : 66;
-      offer(lead, lead.reason, weight + lead.terms.length * 2 - i * 3);
+      if (anchors) {
+        const semantic = semanticRanks.get(lead.path);
+        if (semantic) {
+          const existing = frontier.get(lead.path)!;
+          offer(existing, existing.why + ' and literal match', semantic + 32 / (i + 2));
+        } else offer(lead, lead.reason, 76 + 32 / (i + 2));
+      } else offer(lead, lead.reason, weight + lead.terms.length * 2 - i * 3);
     }
     for (const related of local.related) offer(related, related.reason, 52);
   }
@@ -107,7 +134,7 @@ export async function research(
     }
     const test = looksLikeTest(path);
     evidence.push({ path, line, why, test, sample: { path, start: start + offset, text } });
-    if (test || depth > 1 || expanded >= 3) continue;
+    if ((test && !anchored.has(path)) || depth > 1 || expanded >= 3) continue;
     expanded++;
     say('Tracing callers, dependencies and local checks for ' + path);
     const facts = await api.query({ type: 'inspect', path });
@@ -127,7 +154,7 @@ export async function research(
     if (facts.partial || facts.truncated)
       warnings.add('Some neighbors or affected files exceeded inspection limits.');
     for (const [i, testPath] of facts.tests.slice(0, 3).entries())
-      offer({ path: testPath, line: 1 }, 'Possible test for ' + path, 84 - i * 7, depth + 1);
+      offer({ path: testPath, line: 1 }, 'Possible test for ' + path, (anchors ? 94 : 84) - i * 7, depth + 1);
     for (const direction of ['out', 'in'] as const) {
       signal.throwIfAborted();
       const graph = await api.query({ type: 'knowledge', path, line, direction, depth: 2 });

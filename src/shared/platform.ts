@@ -1,4 +1,8 @@
+import type { BoardBridge } from './board.js';
+import type { ReachQuery, ReachResult } from './reach.js';
 import type { Overview, OverviewQuery } from './overview.js';
+import type { TelemetryBridge } from './telemetry.js';
+import type { WorkingQuery, WorkingResult } from './working.js';
 import type { FleetBridge } from './fleet.js';
 import type { DebugBridge } from './debugger.js';
 import type { FeedBridge } from './live.js';
@@ -104,6 +108,8 @@ export interface Impact {
   truncated: boolean;
 }
 export type Query =
+  | ReachQuery
+  | { type: 'fileVersion'; path: string }
   | OverviewQuery
   | PlanQuery
   | SystemsQuery
@@ -114,6 +120,7 @@ export type Query =
   | DataflowQuery
   | KnowledgeQuery
   | TimelineQuery
+  | WorkingQuery
   | ReviewQuery
   | { type: 'inspect'; path: string }
   | { type: 'list'; dir: string; offset: number }
@@ -127,6 +134,8 @@ export type Query =
   | { type: 'impact'; path: string; excludeTypes?: boolean }
   | { type: 'trace'; path: string; target: string; excludeTypes?: boolean };
 export interface Results {
+  reach: ReachResult;
+  fileVersion: string;
   overview: Overview;
   systems: SystemsResult;
   simulation: PlanResult;
@@ -137,6 +146,7 @@ export interface Results {
   dataflow: DataflowResult;
   evolution: EvolutionResult;
   knowledge: KnowledgeResult;
+  working: WorkingResult;
   review: ReviewResult;
   timeline: TimelineResult;
   list: Entry[];
@@ -153,6 +163,7 @@ export interface Results {
 export type ThemePreference = 'light' | 'dark' | 'system';
 
 export interface Platform {
+  board?: BoardBridge;
   fleet?: FleetBridge;
   monitor?: {
     status(id: string, enabled?: boolean): Promise<IndexStatus>;
@@ -160,6 +171,7 @@ export interface Platform {
   };
   debugger?: DebugBridge;
   feed?: FeedBridge;
+  telemetry?: TelemetryBridge;
   github?: GitHubBridge;
   lab?: LabBridge;
   assistant?: AssistantBridge;

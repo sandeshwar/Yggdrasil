@@ -166,14 +166,41 @@ function* requests(text: string): Generator<unknown> {
   }
 }
 
-export function parseOTLP(text: string): RecordedTrace[] {
+// Each service can export a separate fragment of a trace. Rebuild parent
+// links on copies so a bad fragment cannot alter an earlier good capture.
+export function joinTrace(previous: RecordedTrace, fragment: RecordedTrace): RecordedTrace {
+  if (previous.id !== fragment.id) throw new TraceError('The trace IDs differ.');
+  const spans = new Map<string, RecordedSpan>();
+  for (const item of previous.spans) spans.set(item.id, { ...item, depth: 0 });
+  for (const item of fragment.spans) {
+    const prior = spans.get(item.id);
+    if (!prior) {
+      spans.set(item.id, { ...item, depth: 0 });
+      continue;
+    }
+    if (
+      prior.parent !== item.parent ||
+      prior.start !== item.start ||
+      prior.duration !== item.duration ||
+      prior.status !== item.status ||
+      prior.service !== item.service ||
+      prior.name !== item.name ||
+      prior.source?.line !== item.source?.line ||
+      prior.source?.file !== item.source?.file
+    )
+      throw new TraceError('Conflicting span IDs in live trace.');
+  }
+  return spans.size === previous.spans.length ? previous : order(previous.id, spans);
+}
+
+export function parseOTLP(text: string, singleRequest = false): RecordedTrace[] {
   if (!text || text.length > MAX_TRACE_BYTES || new TextEncoder().encode(text).byteLength > MAX_TRACE_BYTES)
     throw new TraceError('Choose a non-empty OTLP trace up to 8 MiB.');
   const traces = new Map<string, Map<string, RecordedSpan>>();
   const services = new Set<string>();
   let total = 0,
     groups = 0;
-  for (const request of requests(text)) {
+  for (const request of singleRequest ? [JSON.parse(text)] : requests(text)) {
     for (const group of items(record(request).resourceSpans)) {
       if (++groups > 20_000) throw new TraceError('Too many OTLP resource or scope groups.');
       const resource = record(group);

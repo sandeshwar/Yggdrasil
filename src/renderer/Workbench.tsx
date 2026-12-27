@@ -1,3 +1,4 @@
+import { TraceIndicator } from './flow/TraceIndicator';
 import { WatchControl } from './WatchControl';
 import { useRecording, clearRecording } from './assistant/recording';
 import { AuriDock, useAuri, type AuriFocus } from './assistant/Dock';
@@ -536,7 +537,7 @@ export function Workbench({
                             workspace={workspace}
                             go={go}
                             compare={compareReview}
-                            ask={(path, line) => auri.open({ path, line, task: 'Debug' })}
+                            ask={(path, line, incident) => auri.open({ path, line, task: 'Debug', incident })}
                           />
                         ) : section === 'live' && api().feed ? (
                           <Live
@@ -560,6 +561,8 @@ export function Workbench({
                           <Timeline workspace={workspace} go={go} compare={compareReview} />
                         ) : (
                           <Review
+                            desktop={desktop}
+                            onInspect={(path, line) => auri.open({ path, line, task: 'Review' })}
                             initialRange={current.reviewRange}
                             go={go}
                             workspace={workspace}
@@ -711,6 +714,7 @@ export function Workbench({
           </button>
         )}
         {desktop && workspace.id !== 'demo' && api().monitor && <WatchControl id={workspace.id} />}
+        {desktop && workspace.id !== 'demo' && api().telemetry && <TraceIndicator id={workspace.id} />}
         {desktop && api().feed && <FeedIndicator id={workspace.id} open={() => openReview('live')} />}
         <span className="storage">
           {desktop ? <HardDrive size={13} /> : <Database size={13} />}

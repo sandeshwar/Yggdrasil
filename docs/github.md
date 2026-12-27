@@ -9,6 +9,8 @@ Use **Review → GitHub** in the desktop app. Opening the tab makes no network r
 5. **View annotated patch** highlights matching head lines in a GitHub patch on the loaded file page. An annotation can point outside a diff hunk. In that case, Yggdrasil shows the message and explains that the lines are missing from the patch.
 6. **Open local file** and **Ask Auri about local code** look for the same relative path and line in your current index. These actions check that the location exists. Verify that you have the right repository and revision before relying on it. Opening Auri pins the local location and sends nothing to a model.
 
+Expand **Review signals** to prioritize files and open failing checks from the loaded pages. The panel combines [review rules](changes.md) for changed paths and line counts with removed JavaScript or TypeScript export and route lines, plus matching failure annotations you have already loaded. It makes no requests. Removed lines can indicate a rewrite or move. Partial file lists suppress the test-gap warning. Omitted or clipped patches reduce coverage. The remote summary never assumes that local importers describe this PR.
+
 Use **Compare local commits** to open the [local review](review.md) for those two commit IDs. Both commits and their common ancestor must already exist in the current Git checkout. No branch changes, downloads of Git objects, workflow reruns, comments, approvals or merges occur.
 
 ## Reading CI results

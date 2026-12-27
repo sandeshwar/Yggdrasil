@@ -9,6 +9,7 @@ import './dock.css';
 const Assistant = lazy(() => import('./Assistant'));
 export type AuriFocus = Reference & {
   linked?: Reference & { repo: string };
+  incident?: true;
   comparison?: { base: string; head: string };
   task?: 'Improve' | 'Debug' | 'Review';
 };
@@ -49,7 +50,7 @@ export function useAuri(selection: Reference, restore?: AuriFocus, workspace?: W
     expand(false);
   }
   function open(focus: AuriFocus) {
-    if (focus.linked) {
+    if (focus.linked || focus.incident) {
       reopen((value) => value + 1);
       expand(true);
     }
@@ -169,6 +170,7 @@ export function AuriDock({
           <Assistant
             key={JSON.stringify([target, state.generation])}
             linked={target.linked}
+            incident={target.incident}
             review={state.review}
             workspace={workspace}
             detail={pinned}

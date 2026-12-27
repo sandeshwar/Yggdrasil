@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, ChevronLeft, ChevronRight, FileUp, MessageSquareText, X } from 'lucide-react';
+import { Radio, ArrowUp, ChevronLeft, ChevronRight, FileUp, MessageSquareText, X } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { captures, TRACE_PAGE_SIZE as page, type Capture } from './captures';
+import { captures, duration, TRACE_PAGE_SIZE as page, type Capture } from './captures';
 import type { RecordedSpan, RecordedTrace } from '../../shared/otlp';
+import { traceTiming } from '../../shared/traceTiming';
 import { resolveLocation } from '../Search';
-import { number, type Go } from '../ui';
+import { api, number, type Go } from '../ui';
 import './recorded.css';
+import { LiveTraces } from './LiveTraces';
 
 type Job = { worker: Worker; timer: number };
 type Result = { traces: RecordedTrace[] } | { error: string };
@@ -27,6 +29,9 @@ export function Recorded({
   go: Go;
   view?: (capture: Capture, save: (next: Capture) => void) => ReactNode;
 }) {
+  const id = 'id' in session && typeof session.id === 'string' ? session.id : '';
+  const receiver = id && id !== 'demo' ? api()?.telemetry : undefined;
+  const [live, listen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const job = useRef<Job>();
   // Automatic refresh replaces the workspace object while a local import
@@ -113,6 +118,12 @@ export function Recorded({
         <h3 className="clip" title={capture?.filename}>
           {capture?.filename ?? 'OpenTelemetry'}
         </h3>
+        {receiver && (
+          <button className="small" aria-expanded={live} onClick={() => listen(!live)}>
+            <Radio size={14} />
+            Live traces
+          </button>
+        )}
         {busy ? (
           <button
             className="small"
@@ -144,6 +155,32 @@ export function Recorded({
           </button>
         )}
       </div>
+      {receiver && live && (
+        <LiveTraces
+          key={id}
+          id={id}
+          bridge={receiver}
+          importing={busy}
+          capture={(traces) => {
+            if (job.current) return;
+            fail('');
+            save({
+              filename: 'Live snapshot',
+              traces,
+              live: true,
+              index: 0,
+              selected: traces[0].spans[0].id,
+              service: '',
+              offset: 0,
+              active: !view,
+            });
+            listen(false);
+          }}
+          clear={() => {
+            if (captures.get(currentSession.current)?.live) save();
+          }}
+        />
+      )}
       {busy && (
         <p className="flow-note" role="status">
           Reading spans…
@@ -154,6 +191,12 @@ export function Recorded({
           {error}
         </p>
       )}
+      {capture?.live && (
+        <p className="flow-note" role="status">
+          Snapshot of {number(capture.traces.length)} {capture.traces.length === 1 ? 'trace' : 'traces'}. Open
+          Live traces to inspect newer spans or clear the receiver buffer.
+        </p>
+      )}
       {capture ? (
         view ? (
           view(capture, save)
@@ -162,20 +205,16 @@ export function Recorded({
         )
       ) : (
         <p className="flow-note">
-          Choose an OTLP JSON file up to 8 MiB to inspect recorded spans, timing and service boundaries.
-          Processing stays on this device. Clearing the trace or reloading the workspace discards it.
+          Choose an OTLP JSON file up to 8 MiB{receiver ? ' or receive local live traces' : ''} to inspect
+          recorded spans, timing and service boundaries. Processing stays on this device. Clearing the trace
+          or reloading the workspace discards it.
         </p>
       )}
     </div>
   );
 }
 
-export function duration(ns: bigint) {
-  if (ns < 1000n) return ns + ' ns';
-  if (ns < 1_000_000n) return +(Number(ns) / 1e3).toFixed(2) + ' μs';
-  if (ns < 1_000_000_000n) return +(Number(ns) / 1e6).toFixed(2) + ' ms';
-  return +(Number(ns) / 1e9).toFixed(3) + ' s';
-}
+export { duration };
 function Jump({ span, go }: { span: RecordedSpan; go: Go }) {
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState('');
@@ -232,6 +271,15 @@ function Waterfall({ capture, save, go }: { capture: Capture; save: (next: Captu
   const services = useMemo(() => [...new Set(trace.spans.map((s) => s.service))].sort(), [trace]);
   const current = rows.find((s) => s.id === selected) ?? rows[0];
   const parent = trace.spans.find((s) => s.id === current.parent);
+  const timings = useMemo(() => traceTiming(trace), [trace]);
+  const timing = timings.get(current.id)!;
+  const longest = useMemo(
+    () => rows.reduce((best, row) => (timings.get(row.id)!.self > timings.get(best.id)!.self ? row : best)),
+    [timings, rows],
+  );
+  const currentIndex = rows.indexOf(current);
+  const nextError =
+    rows.find((s, i) => i > currentIndex && s.status === 'Error') ?? rows.find((s) => s.status === 'Error');
   const update = (changes: Partial<Capture>) => save({ ...capture, ...changes, active: true });
   const percent = (ns: bigint) => (trace.duration ? (100 * Number(ns)) / Number(trace.duration) : 0);
   function changeService(service: string) {
@@ -241,8 +289,14 @@ function Waterfall({ capture, save, go }: { capture: Capture; save: (next: Captu
   function changeTrace(index: number) {
     update({ index, offset: 0, service: '', selected: traces[index].spans[0].id });
   }
-  function jumpParent(span: RecordedSpan) {
-    update({ offset: page * Math.floor(trace.spans.indexOf(span) / page), selected: span.id, service: '' });
+  function jump(span: RecordedSpan) {
+    const visible = rows.indexOf(span);
+    const index = visible === -1 ? trace.spans.indexOf(span) : visible;
+    update({
+      offset: page * Math.floor(index / page),
+      selected: span.id,
+      service: visible === -1 ? '' : service,
+    });
   }
   return (
     <>
@@ -288,6 +342,13 @@ function Waterfall({ capture, save, go }: { capture: Capture; save: (next: Captu
           {current.service} · {current.status} · starts at +{duration(current.start - trace.start)} · lasts{' '}
           {duration(current.duration)}
         </p>
+        <p className="flow-note">
+          {duration(timing.self)} estimated self time · wall time outside {timing.children} recorded child{' '}
+          {timing.children === 1 ? 'span' : 'spans'}
+        </p>
+        {timing.clipped && (
+          <p className="flow-note warning">Child timing extends outside this span. Check service clocks.</p>
+        )}
         {current.source && (
           <code className="wrap">
             {current.source.file} · L{current.source.line}
@@ -295,8 +356,21 @@ function Waterfall({ capture, save, go }: { capture: Capture; save: (next: Captu
         )}
         <div className="recorded-actions">
           <Jump key={JSON.stringify([trace.id, current.id, current.source])} span={current} go={go} />
+          <button
+            className="small"
+            title="Select the longest estimated self time in the current service filter"
+            disabled={current === longest}
+            onClick={() => jump(longest)}
+          >
+            Longest self time
+          </button>
+          {nextError && (
+            <button className="small" disabled={nextError === current} onClick={() => jump(nextError)}>
+              Next error
+            </button>
+          )}
           {parent ? (
-            <button title={parent.name} className="small" onClick={() => jumpParent(parent)}>
+            <button title={parent.name} className="small" onClick={() => jump(parent)}>
               <ArrowUp size={14} />
               Parent span
             </button>

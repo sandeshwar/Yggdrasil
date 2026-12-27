@@ -1,0 +1,36 @@
+.gh-signals {
+  border-top: 1px solid var(--line);
+  padding-block: 2px;
+}
+.gh-signals[open] {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+.gh-signals p.muted {
+  margin: 0 0 10px;
+}
+.gh-signals button.small {
+  margin-bottom: 10px;
+}
+.gh-signals .gh-signal {
+  width: 100%;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 14px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  text-align: left;
+}
+.gh-signal span {
+  color: var(--dim);
+}
+@container (max-width: 540px) {
+  .gh-signals .gh-signal {
+    grid-template-columns: minmax(0, 1fr) 14px;
+  }
+  .gh-signal span {
+    grid-row: 2;
+  }
+}

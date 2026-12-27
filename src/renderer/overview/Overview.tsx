@@ -1,7 +1,9 @@
+import { Board } from './Board';
 import { useEffect, useState, useMemo } from 'react';
 import {
   ArrowUpRight,
   Clipboard,
+  ClipboardList,
   GitCommitHorizontal,
   Activity,
   Users,
@@ -133,6 +135,8 @@ function HistoryStrip({ report, compare }: { report: Report; compare: Props['com
 }
 
 export default function Overview({ workspace, go, openReview, recorded, ask, compare }: Props) {
+  const board = workspace.id === 'demo' ? undefined : api().board;
+  const [assignment, assign] = useState<string>();
   const [role, select] = useState<(typeof perspectives)[number]>('Developer');
   const [limit, windowSize] = useState<OverviewQuery['limit']>(30);
   const [owner, filter] = useState('');
@@ -161,6 +165,19 @@ export default function Overview({ workspace, go, openReview, recorded, ask, com
   useEffect(() => {
     if (owner && owner !== '?' && data && !owners.includes(owner)) filter('');
   }, [data]);
+  if (assignment !== undefined && board)
+    return (
+      <Board
+        key={workspace.id}
+        workspace={workspace.id}
+        bridge={board}
+        initial={assignment}
+        files={data?.files ?? []}
+        back={() => assign(undefined)}
+        go={go}
+        ask={ask}
+      />
+    );
   if (!data) return <Pending error={error} />;
   const commits = data.commits;
   const selected = rows.find((r) => r.path === selection) ?? rows[0];
@@ -249,6 +266,11 @@ export default function Overview({ workspace, go, openReview, recorded, ask, com
               </button>
             );
           })}
+          {board && (
+            <button className="board-tab" onClick={() => assign('')}>
+              <ClipboardList size={15} /> Review board
+            </button>
+          )}
         </div>
         <section className="ov-stats">
           {stats.map(([value, label]) => (
@@ -374,6 +396,7 @@ export default function Overview({ workspace, go, openReview, recorded, ask, com
               <div>
                 <button onClick={() => go(selected.path, 'Impact')}>View impact</button>
                 <button onClick={() => ask(selected.path)}>Ask Auri</button>
+                {board && <button onClick={() => assign(selected.path)}>Assign review</button>}
               </div>
             </section>
           )}

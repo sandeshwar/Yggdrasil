@@ -1,0 +1,176 @@
+.board p {
+  color: var(--dim);
+  margin: 10px 0;
+  line-height: 1.55;
+}
+.board p.warning {
+  color: var(--warning);
+}
+.board-back,
+.board-info,
+.board-info span,
+.board-title,
+.board-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.board-back {
+  color: var(--accent);
+  margin: 0 0 10px;
+  padding: 3px 0;
+  text-align: left;
+}
+.board h3 {
+  font-size: 15px;
+  color: var(--ink);
+  letter-spacing: -0.2px;
+}
+.board-intro {
+  max-width: 520px;
+  margin: 44px 0;
+}
+.board-intro h3 {
+  font-size: 20px;
+  margin-top: 12px;
+}
+.board-intro button {
+  margin: 20px 0;
+}
+.board-info {
+  margin-top: 18px;
+  border-block: 1px solid var(--line);
+  padding: 12px 0;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+  color: var(--dim);
+}
+.board-info span:first-child {
+  color: var(--ink);
+  font-weight: 600;
+}
+.board-info span:last-child {
+  margin-left: auto;
+}
+.board-columns {
+  display: grid;
+  grid-template-columns: minmax(230px, 30%) minmax(0, 1fr);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 15px;
+}
+.board-columns aside {
+  padding: 18px 18px 18px 0;
+  border-right: 1px solid var(--line);
+  min-width: 0;
+}
+.board-columns section {
+  padding: 18px 0 18px 24px;
+}
+.board-columns label {
+  display: grid;
+  gap: 5px;
+  color: var(--body);
+  font-weight: 500;
+  min-width: 0;
+}
+.board-columns :is(input, textarea, select) {
+  font-family: inherit;
+  font-weight: 400;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 7px 9px;
+  min-width: 0;
+}
+.board-columns textarea {
+  resize: vertical;
+}
+.board-columns label select {
+  max-width: 100%;
+}
+.board-list {
+  max-height: 400px;
+  margin: 10px 0 15px;
+}
+.board-list button {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  padding: 9px;
+  border-radius: 2px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.board-list button[aria-pressed='true'] {
+  background: var(--wash);
+}
+.board-list button span {
+  font-size: 12px;
+}
+.board-list [data-state='Blocked'] {
+  color: var(--warning);
+}
+.board-list [data-state='Reviewed'] {
+  color: var(--success);
+}
+.board-columns aside .spread {
+  margin-top: 22px;
+}
+.board-title,
+.board-actions {
+  flex-wrap: wrap;
+}
+.board-title h3 {
+  flex: 1 1 150px;
+  font: 500 14px var(--mono);
+}
+.board-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.board fieldset {
+  border: none;
+  padding: 0;
+  margin: 18px 0;
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.board article {
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+  padding: 13px 0;
+}
+.board article p {
+  color: var(--body);
+  white-space: pre-wrap;
+}
+.board-actions .primary {
+  justify-self: start;
+}
+.ov-roles .board-tab {
+  margin-left: auto;
+}
+@container (max-width: 740px) {
+  .board-columns {
+    grid-template-columns: 1fr;
+  }
+  .board-columns aside {
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    padding-right: 0;
+  }
+  .board-columns section {
+    padding-left: 0;
+  }
+  .board-list {
+    max-height: 145px;
+  }
+  .board-fields {
+    grid-template-columns: 1fr;
+  }
+}

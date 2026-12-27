@@ -1,5 +1,7 @@
 # Trace requests between services
 
+For a running local service, [start the live receiver](runtime.md) and inspect a snapshot here.
+
 In **Architecture → Systems → Requests**, choose **Import trace** and select [the sample checkout trace](../scripts/fixtures/checkout.otlp.json) or your own OpenTelemetry OTLP JSON export. You can also use a trace opened in **Flow → Recorded trace**. Both views use the same local recording. See the [trace format and limits](knowledge.md).
 
 ## Follow an incident

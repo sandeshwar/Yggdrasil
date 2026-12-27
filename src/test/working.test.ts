@@ -1,0 +1,285 @@
+import { execFileSync } from 'node:child_process';
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  existsSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  realpathSync,
+} from 'node:fs';
+import { join, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { expect, it, describe, beforeEach, afterEach } from 'vitest';
+import { WorkspaceIndex } from '../main/core/index';
+import { working } from '../main/analysis/working';
+import { review } from '../main/analysis/review';
+import { contractChanges } from '../main/analysis/contracts';
+import { validate } from '../main/validation';
+import type { WorkingResult, WorkingScope } from '../shared/working';
+
+let root: string;
+let index: WorkspaceIndex;
+function git(...args: string[]) {
+  return execFileSync(
+    'git',
+    [
+      '-C',
+      root,
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      '-c',
+      'core.autocrlf=false',
+      '-c',
+      'commit.gpgsign=false',
+      '-c',
+      'core.hooksPath=.none',
+      ...args,
+    ],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  ).trim();
+}
+function save(file: string, source: string | Buffer) {
+  const target = join(root, file);
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, source);
+}
+function commit() {
+  git('add', '--all');
+  git('commit', '--quiet', '-m', 'fixture');
+}
+const summary = (scope: WorkingScope, dir = '') => working(root, index, { type: 'working', scope, dir });
+const patch = (report: WorkingResult, path: string) =>
+  working(root, index, {
+    type: 'working',
+    scope: report.scope,
+    dir: report.dir,
+    path,
+    snapshot: report.snapshot,
+  }).patch!;
+
+describe('working changes', { timeout: 20000 }, () => {
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'review-working-')));
+    index = new WorkspaceIndex(root, ':memory:');
+    git('init', '-q', '-b', 'main');
+  });
+  afterEach(() => {
+    index.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('keeps a partially staged file distinct from its working copy and detects compatibility evidence', () => {
+    save('src/price.ts', "export function price(id:string) { return id; }\napp.get('/old',price);\n");
+    save('src/price.test.ts', "import './price';\n");
+    commit();
+    save(
+      'src/price.ts',
+      "export function price(id:string,tax:number) { return tax; }\napp.post('/orders',price);\n",
+    );
+    git('add', 'src/price.ts');
+    save('src/price.ts', "export function total() { return 41; }\napp.post('/orders',total);\n");
+    index.refresh();
+    const staged = summary('staged');
+    expect(staged.files).toMatchObject([
+      { path: 'src/price.ts', directImporters: 1, additions: 2, deletions: 2 },
+    ]);
+    const selected = patch(staged, 'src/price.ts');
+    expect(selected.matchesWorkspace).toBe(false);
+    expect(selected.tests).toEqual(['src/price.test.ts']);
+    expect(selected.contracts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'Export',
+          name: 'price',
+          change: 'changed',
+          detail: 'Required parameters 1 → 2',
+        }),
+        expect.objectContaining({ kind: 'Route', name: 'GET /old', change: 'removed', line: 2 }),
+        expect.objectContaining({ kind: 'Route', name: 'POST /orders', change: 'added' }),
+      ]),
+    );
+    expect(JSON.stringify(selected.rows)).not.toContain('41');
+    const unstaged = summary('unstaged');
+    expect(unstaged.files).toHaveLength(1);
+    const copy = patch(unstaged, 'src/price.ts');
+    expect(copy.matchesWorkspace).toBe(true);
+    expect(copy.contracts).toContainEqual({ kind: 'Export', name: 'price', change: 'removed', line: 1 });
+    expect(copy.contracts).toContainEqual({ kind: 'Export', name: 'total', change: 'added', line: 1 });
+    expect(JSON.stringify(copy.rows)).not.toContain('/old');
+    expect(JSON.stringify(unstaged)).not.toContain('41;');
+  });
+
+  it('scopes nested workspaces and folders, untracked paths, deletions, binary and excluded files', () => {
+    save('top.ts', 'export const global = 0;');
+    save('app/pkg/keep.ts', 'line one\n');
+    save('app/pkg/gone.ts', 'gone\n');
+    save('app/pkg/sensitive.pem', 'private');
+    save('app/pkg/bytes.dat', Buffer.from([1, 0, 3]));
+    save('app/.gitignore', 'ignored.ts\n');
+    commit();
+    save('app/pkg/keep.ts', 'line one\r\n');
+    save('app/ignored.ts', 'skip');
+    save('app/pkg/local file.ts', 'export const extra = 1;');
+    save('app/pkg/sensitive.pem', 'new private');
+    save('app/pkg/bytes.dat', Buffer.from([1, 0, 4]));
+    save('app/other.ts', 'different folder');
+    save('top.ts', 'export const global = 1;');
+    unlinkSync(join(root, 'app/pkg/gone.ts'));
+    index.close();
+    root = join(root, 'app');
+    index = new WorkspaceIndex(root, ':memory:');
+    index.refresh();
+    try {
+      const result = summary('unstaged', 'pkg');
+      expect(result.files.map((file) => file.path).sort()).toEqual(['pkg/gone.ts', 'pkg/local file.ts']);
+      expect(result.skipped).toBeGreaterThanOrEqual(2);
+      expect(result.files.find((file) => file.status === 'A')).toMatchObject({
+        untracked: true,
+        indexed: true,
+      });
+      expect(patch(result, 'pkg/gone.ts')).toMatchObject({ deletions: 1, matchesWorkspace: false });
+      expect(patch(result, 'pkg/local file.ts')).toMatchObject({ additions: 1, matchesWorkspace: true });
+      git('add', 'pkg');
+      const staged = summary('staged', 'pkg');
+      expect(staged.files.find((file) => file.path.endsWith('.dat'))?.binary).toBe(true);
+      expect(staged.files.some((file) => file.path.endsWith('.pem'))).toBe(false);
+      expect(patch(staged, 'pkg/local file.ts').additions).toBe(1);
+      expect(() => patch(staged, 'pkg/bytes.dat')).toThrow(/Binary/);
+    } finally {
+      root = dirname(root);
+    }
+  });
+
+  it('supports an unborn branch and rejects stale, absent and mismatched selections', () => {
+    save('file.ts', 'original');
+    git('add', 'file.ts');
+    index.refresh();
+    const first = summary('staged');
+    expect(patch(first, 'file.ts').additions).toBe(1);
+    expect(() => patch(first, 'unlisted.ts')).toThrow(/Reload/);
+    expect(() => patch({ ...first, snapshot: 'f'.repeat(64) }, 'file.ts')).toThrow(/Reload/);
+    save('file.ts', 'changed in Git');
+    git('add', 'file.ts');
+    expect(() => patch(first, 'file.ts')).toThrow(/Reload/);
+    save('file.ts', 'edited');
+    index.refresh();
+    const current = summary('unstaged');
+    save('file.ts', 'unlisted later edit');
+    expect(() => patch(current, 'file.ts')).toThrow(/Reload/);
+    index.refresh();
+    expect(() => patch(current, 'file.ts')).toThrow(/Reload/);
+  });
+
+  it('never asks for git worktree diffs, external clean filters, filesystem monitors or text conversion', () => {
+    save('app.ts', 'const before = 1;\n');
+    commit();
+    save('app.ts', 'const now = 2;\n');
+    git('add', 'app.ts');
+    save('app.ts', 'const last = 3;\n');
+    save('.gitattributes', '*.ts filter=mark diff=mark\n');
+    const marker = join(root, 'ran.txt');
+    for (const key of [
+      'filter.mark.clean',
+      'diff.mark.textconv',
+      'diff.mark.command',
+      'core.fsmonitor',
+      'diff.external',
+    ]) {
+      git('config', key, 'echo invoked > ran.txt && cat');
+    }
+    index.refresh();
+    for (const mode of ['staged', 'unstaged'] as const) {
+      const report = summary(mode);
+      expect(patch(report, 'app.ts').additions).toBe(1);
+    }
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('handles a conflict without pairing its multiple Git index entries', () => {
+    save('conflict.ts', 'first');
+    commit();
+    git('switch', '-c', 'other');
+    save('conflict.ts', 'branch');
+    commit();
+    git('switch', 'main');
+    save('conflict.ts', 'main');
+    commit();
+    expect(() => git('merge', 'other')).toThrow();
+    index.refresh();
+    for (const mode of ['staged', 'unstaged'] as const) {
+      expect(summary(mode)).toMatchObject({ conflicts: 1, files: [] });
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('skips symbolic links and paths marked skip-worktree', () => {
+    save('first.ts', 'first');
+    save('hidden.ts', 'old');
+    commit();
+    git('update-index', '--skip-worktree', 'hidden.ts');
+    unlinkSync(join(root, 'first.ts'));
+    symlinkSync('hidden.ts', join(root, 'first.ts'));
+    save('hidden.ts', 'changed');
+    index.refresh();
+    expect(summary('unstaged')).toMatchObject({ files: [], skipped: 2 });
+  });
+
+  it('uses the same contract evidence on committed changes without attributing body-only edits to the API', () => {
+    save('src/db.sql', 'CREATE TABLE records(id INTEGER, old TEXT);');
+    save('src/fn.ts', 'export const undisturbed = (x:number) => 1;');
+    commit();
+    save('src/db.sql', 'CREATE TABLE records(id INTEGER, next TEXT);');
+    save('src/fn.ts', 'export const undisturbed = (x:number) => 42;');
+    commit();
+    index.refresh();
+    const sql = review(root, index, { type: 'review', path: 'src/db.sql' }).patch!;
+    expect(sql.contracts).toContainEqual(
+      expect.objectContaining({ kind: 'Column', name: 'records.old', change: 'removed' }),
+    );
+    expect(sql.contracts).toContainEqual(
+      expect.objectContaining({ kind: 'Column', name: 'records.next', change: 'added' }),
+    );
+    expect(review(root, index, { type: 'review', path: 'src/fn.ts' }).patch!.contracts).toEqual([]);
+  });
+});
+
+it('rejects unsafe review paths, scopes and invalid selectors before IPC', () => {
+  const input = { type: 'working', scope: 'unstaged', dir: 'pkg' };
+  expect(() => validate(input)).not.toThrow();
+  for (const bad of [
+    { dir: '..' },
+    { dir: 'C:\\tmp' },
+    { scope: 'HEAD' },
+    { scope: [] },
+    { dir: undefined },
+    { path: 'pkg/a.ts' },
+    { snapshot: '0'.repeat(64) },
+    { path: 'pkg/a.ts', snapshot: 'nope' },
+    { path: 'other/a.ts', snapshot: '0'.repeat(64) },
+    { path: 'pkg/../a.ts', snapshot: '0'.repeat(64) },
+  ])
+    expect(() => validate({ ...input, ...bad })).toThrow();
+});
+
+it('limits contract analysis and reports partial data rather than fabricated removals', () => {
+  const file = {
+    path: 'index.ts',
+    status: 'M' as const,
+    binary: false,
+    indexed: true,
+    additions: 0,
+    deletions: 0,
+    modeChanged: false,
+  };
+  expect(contractChanges(file, 'export const foo=1;', ' '.repeat(524289))).toEqual({
+    contracts: [],
+    contractsLimited: true,
+  });
+  const declarations = Array.from({ length: 100 }, (_, i) => 'export const fn' + i + ' = 1;').join('\n');
+  const changes = contractChanges(file, declarations, '');
+  expect(changes.contractsLimited).toBe(true);
+  expect(changes.contracts).toHaveLength(60);
+});

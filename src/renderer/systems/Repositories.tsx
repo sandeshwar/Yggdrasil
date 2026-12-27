@@ -1,3 +1,4 @@
+import { Reach } from './Impact';
 import { useContext, useEffect, useState } from 'react';
 import {
   ArrowLeft,
@@ -9,6 +10,7 @@ import {
   FolderOpen,
   Trash2,
   Bookmark,
+  HardDrive,
 } from 'lucide-react';
 import type { FleetAction, FleetBridge, FleetHit, FleetResponse } from '../../shared/fleet';
 import type { RepoInfo } from '../../shared/repositories';
@@ -26,6 +28,7 @@ type Saved = Pick<Props, 'bridge' | 'repos'> & {
 };
 
 export function SavedLinks({ bridge, repos, id, busy, setBusy, update }: Saved) {
+  const [bytes, setBytes] = useState(0);
   const [count, setCount] = useState(0);
   const [loading, load] = useState(true);
   const [error, warn] = useState('');
@@ -36,7 +39,10 @@ export function SavedLinks({ bridge, repos, id, busy, setBusy, update }: Saved) 
       .request({ kind: 'saved', workspace: id })
       .then(
         (out) => {
-          if (active && out.kind === 'links') setCount(out.saved);
+          if (active && out.kind === 'links') {
+            setCount(out.saved);
+            setBytes(out.cachedBytes ?? 0);
+          }
         },
         (e) => {
           if (active) warn(message(e));
@@ -49,7 +55,7 @@ export function SavedLinks({ bridge, repos, id, busy, setBusy, update }: Saved) 
       active = false;
     };
   }, [bridge, id]);
-  async function change(kind: 'save' | 'restore' | 'forget') {
+  async function change(kind: 'save' | 'restore' | 'restoreCached' | 'forget' | 'clearCache') {
     setBusy(true);
     tell('');
     try {
@@ -57,13 +63,18 @@ export function SavedLinks({ bridge, repos, id, busy, setBusy, update }: Saved) 
       if (out.kind === 'links' && !out.cancelled) {
         setCount(out.saved);
         warn('');
-        if (kind === 'restore') update(out.repos);
+        setBytes(out.cachedBytes ?? 0);
+        if (kind === 'restore' || kind === 'restoreCached') update(out.repos);
         tell(
-          kind === 'save'
-            ? 'Saved folder paths locally.'
-            : kind === 'restore'
-              ? 'Reopened saved repositories.'
-              : 'Saved paths removed.',
+          kind === 'clearCache'
+            ? 'Linked indexes cleared.'
+            : kind === 'restoreCached'
+              ? 'Reopened with disk caching.'
+              : kind === 'save'
+                ? 'Saved folder paths locally.'
+                : kind === 'restore'
+                  ? 'Reopened saved repositories.'
+                  : 'Saved paths removed.',
         );
       }
     } catch (e) {
@@ -86,6 +97,21 @@ export function SavedLinks({ bridge, repos, id, busy, setBusy, update }: Saved) 
         {count > 0 && repos.length === 1 && (
           <button className="small" disabled={busy} onClick={() => change('restore')}>
             <FolderOpen size={14} /> Reopen {count} saved {count === 1 ? 'link' : 'links'}
+          </button>
+        )}
+        {count > 0 && repos.length === 1 && (
+          <button className="small" disabled={busy} onClick={() => change('restoreCached')}>
+            <HardDrive size={14} /> Reopen with disk cache
+          </button>
+        )}
+        {bytes > 0 && (
+          <button
+            className="small"
+            disabled={busy || repos.some((r) => r.reused !== undefined)}
+            onClick={() => change('clearCache')}
+            title="Unlink cached repositories before clearing their indexes."
+          >
+            <Trash2 size={14} /> Clear linked indexes ({(bytes / 1048576).toFixed(1)} MiB)
           </button>
         )}
         {(count > 0 || error) && (
@@ -208,6 +234,7 @@ export function Repositories(props: Props) {
                 {number(r.files)} {r.files === 1 ? 'file' : 'files'}
                 {r.packageName ? ' · ' + r.packageName : ''}
               </small>
+              {r.reused !== undefined && <small>Disk cache · {number(r.reused)} reused</small>}
             </button>
           ))}
         </nav>
@@ -328,7 +355,11 @@ export function Repositories(props: Props) {
         </section>
         <div className="fleet-code">
           {active ? (
-            <Evidence {...props} linked point={active} />
+            repos.length > 1 ? (
+              <Reach {...props} key={JSON.stringify(active)} point={active} />
+            ) : (
+              <Evidence {...props} linked point={active} />
+            )
           ) : (
             <p className="sys-legend">
               Select a file to read its indexed source. Linked folders are read only in this view.

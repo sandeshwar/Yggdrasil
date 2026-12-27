@@ -69,6 +69,9 @@ export function initialize(db: DatabaseSync, root: string): void {
       `);
       db.prepare('INSERT INTO metadata(root,version) VALUES(?,?)').run(root, LANGUAGE_VERSION);
     }
+    db.exec(
+      'CREATE INDEX IF NOT EXISTS package_consumers ON dependencies(specifier,src,line) WHERE target IS NULL',
+    );
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');

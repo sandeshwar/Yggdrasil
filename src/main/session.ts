@@ -17,6 +17,7 @@ export class Session {
   private pending = new Map<number, Pending>();
   private serial = 0;
   private closed = false;
+  private termination?: Promise<number>;
   private monitoring = { enabled: false, watching: 0, limited: false };
   private requested?: boolean;
   private updating = false;
@@ -140,7 +141,7 @@ export class Session {
   }
 
   close(message = 'Workspace closed.') {
-    if (this.closed) return;
+    if (this.closed) return this.termination;
     this.closed = true;
     this.monitoring = { enabled: false, watching: 0, limited: false };
     this.updating = false;
@@ -154,6 +155,7 @@ export class Session {
       entry.reject(new Error(message));
     }
     this.pending.clear();
-    void this.worker.terminate();
+    this.termination = this.worker.terminate();
+    return this.termination;
   }
 }

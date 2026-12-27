@@ -37,6 +37,20 @@ const capture = async (name) => {
 try {
   await mkdir(root);
   await writeFile(file, source);
+  await mkdir(join(root, 'src'));
+  await writeFile(join(root, 'src', 'invoice.ts'), 'export const price = 1;\nexport const quantity = 3;\n');
+  const map = join(dir, 'invoice.cjs.map');
+  await writeFile(
+    map,
+    JSON.stringify({
+      version: 3,
+      file: 'invoice.cjs',
+      sources: ['../src/invoice.ts'],
+      names: [],
+      mappings: ';;AACA;AADA',
+      sourcesContent: ['This payload should be ignored.'],
+    }),
+  );
   const executablePath = process.env.YGGDRASIL_EXECUTABLE;
   app = await _electron.launch({
     executablePath,
@@ -91,12 +105,18 @@ try {
   await button('Inspect locals').click();
   await status('[masked]');
   await status('12');
+  await page.getByLabel('Choose source map').setInputFiles(map);
+  await status('src/invoice.ts · L2 · C1');
+  await status('export const quantity = 3;');
+  assert.equal(await page.getByText('This payload should be ignored.').count(), 0);
   await capture('debugger');
   await button('Step over').click();
   await page.locator('.debug-panel').getByText('invoice.cjs · L4', { exact: true }).waitFor();
   assert.equal(await page.getByText('[masked]').count(), 0);
   await button('Clear breakpoint on line 3').click();
   await status('Breakpoints · 0');
+  await status('src/invoice.ts · L1 · C1');
+  await status('export const price = 1;');
   await page.getByRole('combobox', { name: 'Theme' }).selectOption('dark');
   await capture('debugger-dark');
   assert.equal(stdout, '');

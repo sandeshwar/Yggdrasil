@@ -1,5 +1,7 @@
 # Auri
 
+For stack traces and failing CI checks, start with [Trace a failure](incident.md).
+
 For a reproducible defect, [run a bounded repair loop](repair.md) with a fixed assertion and review the proposed diff.
 
 Auri combines local checks with optional model-assisted investigation. The application never needs a model to open or explore a repository. **Auri** works on the selected file and line. From Source, use **Ask Auri at cursor**. From an eligible review patch, **Ask Auri** also makes that comparison available for selection.

@@ -24,9 +24,13 @@ For [browser mode](docs/browser.md), use `npm run dev:renderer` after `npm ci`. 
 
 | Goal | Where to start |
 | --- | --- |
+| Trace a failure | [Auri → Trace a failure](docs/incident.md) matches stack frames or CI annotations to source, tests and recent edits |
+| Review work before committing | [Review → Changes](docs/changes.md) separates staged, unstaged and committed patches and highlights possible contract changes |
+| Assign reviews | [Overview → Review board](docs/board.md) connects teammates through a trusted shared folder and checks file revisions |
+| Follow live requests | [Live traces](docs/runtime.md) receives local OTLP JSON with a temporary token and lets you inspect captured spans |
 | Decide what to review | Desktop [Overview](docs/overview.md) brings together recent commits, CODEOWNERS, dependency impact and agent activity. Switch between Developer, Maintainer and Leadership |
 | Catch a broken import after an edit | On desktop, open [Auri](docs/auri.md) and expand **Since last index** to inspect affected callers and investigate locally. Create a regression with [Generate regression tests](docs/repair.md) |
-| Browse multiple checkouts | Under [Architecture → Systems → Repositories](docs/linked.md), link folders, search across them and optionally remember the folder list |
+| Browse multiple checkouts | Under [Architecture → Systems → Repositories](docs/linked.md), link folders, check cross-package impact and optionally cache indexes |
 | Follow a recorded service failure | Import an [OTLP trace](docs/requests.md) in **Architecture → Systems → Requests**. Check the service crossings and jump to an indexed source or possible handler |
 | Inspect a live Node process | On desktop, open a local checkout and choose [Flow → Live debugger](docs/debugger.md) for breakpoints, stepping, stack frames and opt-in variable previews |
 | Follow a request across services | [Architecture → Systems](docs/systems.md) connects HTTP calls and routes, SQL and Prisma schemas, and message publishers and subscribers. Try the demo order service |
@@ -100,6 +104,8 @@ Read [CLI commands and cache controls](docs/cli.md) for more options. Pass `--no
 | `npm run check` | Type-check the renderer, main process and preload, run Vitest, rebuild all targets and exercise real CLI and worker processes |
 | `npm start` | Run the built application without Vite |
 | `npm run test:desktop` | Build and run Playwright against Electron with an isolated user profile and the checkout as a Git fixture |
+| `npm run test:connected` | Exercise shared reviews, cross-package impact, working tree review, live OTLP and Auri failure investigation |
+| `npm run benchmark:incidents` | Check retrieval and citations on fixtures, with optional historical Vue cases described in the [benchmark guide](docs/incident.md) |
 | `npm run test:continuous` | Exercise the desktop monitor, overview, change review, saved checkouts and recorded requests |
 | `npm run benchmark:continuous -- 1000000` | Generate one million TypeScript files on disk, build a worker index and verify an automatic edit. [Resource requirements and measurements](docs/continuous.md) |
 | `npm run test:control` | Build and exercise the Node debugger, repair loop, systems, simulator and live feed. The Docker step is opt-in |

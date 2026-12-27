@@ -228,3 +228,32 @@
     padding-inline: 6px;
   }
 }
+.reach-tools {
+  margin-bottom: 10px;
+}
+.reach-tools label {
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.reach {
+  border-bottom: 1px solid var(--rule);
+  padding: 0 0 12px;
+  margin: 0 0 14px;
+}
+.reach h4 {
+  font: 500 12px var(--mono);
+  margin: 10px 0 3px;
+  color: var(--dim);
+}
+.reach > .scroll {
+  max-height: 245px;
+}
+.reach [aria-pressed='true'] {
+  background: var(--wash);
+  color: var(--accent);
+}
+.reach .sys-legend {
+  margin: 8px 0;
+}

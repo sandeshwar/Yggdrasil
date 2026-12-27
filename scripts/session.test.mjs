@@ -332,3 +332,60 @@ test(
     }
   },
 );
+
+test(
+  'cached links require consent, reuse unchanged facts and reconcile offline changes before publishing',
+  { timeout: 60000 },
+  async (t) => {
+    const { root, create, write } = fixture(t);
+    const dir = path.dirname(root);
+    const profile = fs.mkdtempSync(path.join(dir, 'profile-'));
+    const library = fs.mkdtempSync(path.join(dir, 'lib-'));
+    write('app.ts', "import {add} from '@org/cart'");
+    fs.writeFileSync(path.join(library, 'package.json'), '{"name":"@org/cart","main":"lib.ts"}');
+    fs.writeFileSync(path.join(library, 'lib.ts'), 'export const add = 1');
+    fs.writeFileSync(path.join(library, 'gone.ts'), 'export const old = 1');
+    const primary = create();
+    const repos = new Repositories(() => primary, [profile]);
+    const request = (kind, consent = true) =>
+      repos.fleet({ workspace: 'test', kind }, profile, async () => consent);
+    try {
+      await repos.bind(await primary.load());
+      await repos.link(library);
+      await request('save');
+      repos.unlink('r1');
+      assert.equal((await request('restoreCached', false)).cancelled, true);
+      assert.equal((await request('saved')).cachedBytes, 0);
+      const first = await request('restoreCached');
+      assert.equal(first.repos[1].reused, 0);
+      assert(first.cachedBytes > 0);
+      const impact = await repos.fleet(
+        { workspace: 'test', kind: 'impact', alias: 'r2', path: 'lib.ts' },
+        profile,
+        async () => false,
+      );
+      assert.equal(impact.groups[0].sites[0].path, 'app.ts');
+      await assert.rejects(request('clearCache'), /Unlink/);
+      repos.unlink('r2');
+      fs.unlinkSync(path.join(library, 'gone.ts'));
+      fs.writeFileSync(path.join(library, 'lib.ts'), 'export const revised = 12');
+      const next = await request('restoreCached');
+      assert.equal(next.repos[1].files, 2);
+      assert.equal(next.repos[1].reused, 1);
+      assert.deepEqual(await repos.source('r3', 'lib.ts', 1, 1), ['export const revised = 12']);
+      assert.deepEqual(await repos.resolve('r3').query({ type: 'search', mode: 'files', query: 'gone' }), []);
+      await repos.refresh('r3');
+      assert.equal(repos.list()[1].reused, 2);
+      repos.unlink('r3');
+      await request('forget');
+      assert((await request('saved')).cachedBytes > 0);
+      assert((await request('clearCache', false)).cancelled);
+      assert((await request('saved')).cachedBytes > 0);
+      await request('clearCache');
+      assert.equal((await request('saved')).cachedBytes, 0);
+      assert(fs.existsSync(path.join(library, 'lib.ts')));
+    } finally {
+      repos.reset();
+    }
+  },
+);

@@ -1,5 +1,6 @@
 export const MAX_BYTES = 1024 * 1024;
 export const EXCLUDED_DIRS = new Set([
+  'Yggdrasil reviews',
   '.git',
   '.hg',
   '.svn',

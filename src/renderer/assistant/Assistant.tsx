@@ -29,10 +29,12 @@ const tasks = {
   Review:
     'Review the proposed changes for regressions and missing tests. Prioritize specific findings and propose a minimal fix only if justified.',
 };
+type Workflow = 'investigate' | 'failure' | 'annotation' | 'diagnose';
 type Reply = { path: string; line: number; question: string; answer: Answer };
 type Props = {
   selection: Reference;
   linked?: Reference & { repo: string };
+  incident?: true;
   review?: ChangeReview;
   task?: keyof typeof tasks;
   workspace: Workspace;
@@ -64,14 +66,16 @@ export default function Assistant({
   comparison,
   review,
   linked,
+  incident,
 }: Props) {
   const bridge = api().assistant;
   const lab = api().lab;
-  const [investigating, investigate] = useState(false);
+  const [workflow, choose] = useState<Workflow | undefined>(
+    linked ? 'diagnose' : incident ? 'annotation' : undefined,
+  );
   const [handoff, transfer] = useState<Handoff>();
   const [change, setChange] = useState<Lead>();
   const [preview, setPreview] = useState(linked);
-  const [diagnosing, setDiagnosing] = useState(!!linked);
   const path = detail.path;
   const [history, setHistory] = useState(() => replies.get(workspace) ?? []);
   const [question, setQuestion] = useState(tasks[task ?? 'Explain']);
@@ -305,47 +309,46 @@ export default function Assistant({
       </fieldset>
     </details>
   );
-  function followChange(item: Lead, mode: 'investigate' | 'diagnose') {
+  function startWorkflow(mode: Workflow, item?: Lead) {
     bridge?.cancel();
     if (answer?.suggestion) show({ ...answer, suggestion: undefined });
     expand();
     setChange(item);
-    if (mode === 'investigate') investigate(true);
-    else {
+    if (item && mode === 'diagnose') {
       setPreview({ repo: 'r0', path: item.path, line: item.line });
       transfer({ question: item.question, samples: [] });
-      setDiagnosing(true);
     }
+    choose(mode);
   }
-  if (investigating)
+  if (workflow && workflow !== 'diagnose')
     return (
       <Investigation
         {...{ workspace, go, settings, connection }}
         pin={change ?? { path, line }}
         initialQuestion={change?.question}
+        incident={workflow === 'investigate' ? undefined : { ci: workflow === 'annotation', stackText }}
         back={() => {
           setChange(undefined);
-          investigate(false);
+          choose(undefined);
         }}
         diagnose={
           lab && bridge && workspace.id !== 'demo'
             ? (data) => {
                 transfer(data);
-                investigate(false);
-                setDiagnosing(true);
+                choose('diagnose');
               }
             : undefined
         }
       />
     );
-  if (diagnosing && lab && bridge)
+  if (workflow === 'diagnose' && lab && bridge)
     return (
       <DiagnosisPanel
         initial={handoff}
         previewTarget={preview}
         {...{ workspace, lab, bridge, path, line, settings, connection, refresh }}
         back={() => {
-          setDiagnosing(false);
+          choose(undefined);
           setChange(undefined);
           setPreview(undefined);
           transfer(undefined);
@@ -372,30 +375,15 @@ export default function Assistant({
               {busy ? 'Request in progress' : answer ? 'Model response available' : 'Local analysis'}
             </span>
           </div>
-          <div className="auri-options">
-            <button
-              className="small diagnose-trigger"
-              disabled={locked}
-              onClick={() => {
-                bridge?.cancel();
-                if (answer?.suggestion) show({ ...answer, suggestion: undefined });
-                expand();
-                investigate(true);
-              }}
-            >
+          <div className="auri-options auri-workflows">
+            <button className="small" disabled={locked} onClick={() => startWorkflow('investigate')}>
               Investigate with Auri <ArrowUpRight size={14} />
             </button>
+            <button className="small" disabled={locked} onClick={() => startWorkflow('failure')}>
+              Trace a failure <ArrowUpRight size={14} />
+            </button>
             {lab && bridge && workspace.id !== 'demo' && (
-              <button
-                className="small diagnose-trigger"
-                disabled={locked}
-                onClick={() => {
-                  bridge.cancel();
-                  if (answer?.suggestion) show({ ...answer, suggestion: undefined });
-                  expand();
-                  setDiagnosing(true);
-                }}
-              >
+              <button className="small" disabled={locked} onClick={() => startWorkflow('diagnose')}>
                 Diagnose a bug <ArrowUpRight size={14} />
               </button>
             )}
@@ -406,10 +394,10 @@ export default function Assistant({
               review={review}
               go={go}
               locked={locked}
-              investigate={(item) => followChange(item, 'investigate')}
+              investigate={(item) => startWorkflow('investigate', item)}
               diagnose={
                 lab && bridge && workspace.id !== 'demo'
-                  ? (item) => followChange(item, 'diagnose')
+                  ? (item) => startWorkflow('diagnose', item)
                   : undefined
               }
             />

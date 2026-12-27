@@ -299,6 +299,8 @@ describe('GitHub review', { timeout: 15000 }, () => {
     expect(query).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Ask Auri about local code'));
     await waitFor(() => expect(props.ask).toHaveBeenCalledWith('cart.ts', 3));
+    fireEvent.click(screen.getByText('Trace failure with Auri'));
+    await waitFor(() => expect(props.ask).toHaveBeenLastCalledWith('cart.ts', 3, true));
     fireEvent.click(screen.getByText('Open local file'));
     await waitFor(() => expect(props.go).toHaveBeenCalledWith('cart.ts', 'Source', 3));
     tab.unmount();

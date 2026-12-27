@@ -7,6 +7,8 @@ import { memoryLimit, type MemoryEntry, type RecallQuery } from '../../shared/re
 import { api, message, download, type Go } from '../ui';
 import { record } from './recording';
 import { brief, research, type ResearchResult } from './agent';
+import { FailureInput, FailureFindings } from './FailureView';
+import { traceFailure, type FailureReport, type Incident } from './failure';
 import './investigation.css';
 
 export type Handoff = { question: string; samples: Attachment[] };
@@ -14,6 +16,7 @@ type Props = {
   workspace: Workspace;
   pin: Reference;
   initialQuestion?: string;
+  incident?: Incident;
   go: Go;
   back: () => void;
   settings: ReactNode;
@@ -29,12 +32,13 @@ export function Investigation({
   connection,
   diagnose,
   initialQuestion,
+  incident,
 }: Props) {
   const bridge = api().assistant;
   const id = workspace.id;
   const [question, ask] = useState(initialQuestion ?? '');
   const [pinned, setPinned] = useState(!!initialQuestion);
-  const [results, report] = useState<ResearchResult>();
+  const [results, report] = useState<ResearchResult & { incident?: FailureReport['incident'] }>();
   const [answer, respond] = useState<InquiryAnswer>();
   const [selected, select] = useState<string[]>([]);
   const [status, setStatus] = useState('');
@@ -55,7 +59,7 @@ export function Investigation({
     results?.evidence.filter((item) => selected.includes(item.path)).map((item) => item.sample) ?? [];
   useEffect(() => {
     let alive = true;
-    if (bridge)
+    if (bridge && !incident)
       api()
         .query({ type: 'recall', workspace: id, action: 'list' })
         .then(
@@ -110,6 +114,31 @@ export function Investigation({
     respond(undefined);
     fail('');
     inform('');
+  }
+  const generation = useRef(workspace.summary?.updated);
+  useEffect(() => {
+    if (!incident || generation.current === workspace.summary?.updated) return;
+    generation.current = workspace.summary?.updated;
+    if (running.current || results) {
+      stop();
+      clearEvidence();
+      inform('The index changed. Trace again to review current source.');
+    }
+  }, [workspace.summary?.updated]);
+  function trace(log: string, history: boolean) {
+    if (!incident) return;
+    run(async (signal) => {
+      clearEvidence();
+      const result = await traceFailure(
+        api(),
+        { log, history, ci: incident.ci ? pin : undefined, changes: workspace.changes },
+        signal,
+        setStatus,
+      );
+      signal.throwIfAborted();
+      report(result);
+      requestAnimationFrame(() => output.current?.scrollIntoView({ block: 'nearest' }));
+    });
   }
   function start(goal: string, anchor: boolean) {
     if (!goal.trim()) return;
@@ -228,65 +257,82 @@ export function Investigation({
       </div>
       <div className="auri-layout">
         <section>
-          <h3>Autonomous investigation</h3>
-          <p>
-            Auri searches by meaning, follows callers and dependencies, and checks for tests and repeated
-            code. The first pass runs locally and collects up to eight excerpts.
-          </p>
-          <fieldset disabled={busy || (!!initialQuestion && !ready)}>
-            <label>
-              Investigation question
-              <textarea
-                value={question}
-                maxLength={256}
-                placeholder="Where do we handle expired sessions?"
-                onChange={(e) => {
-                  clearEvidence();
-                  ask(e.target.value.replace(/\s*[\r\n]+\s*/g, ' '));
-                }}
-              />
-            </label>
-            <div className="auri-options">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={pinned}
-                  onChange={(e) => {
-                    clearEvidence();
-                    setPinned(e.target.checked);
-                  }}
-                />
-                {initialQuestion ? (
-                  <span className="wrap">
-                    Start at {pin.path} · L{pin.line}
-                  </span>
-                ) : (
-                  'Start at pinned line'
-                )}
-              </label>
-              {bridge && (
+          {incident ? (
+            <FailureInput
+              incident={incident}
+              pin={pin}
+              desktop={!!bridge && id !== 'demo'}
+              busy={busy}
+              reset={clearEvidence}
+              run={trace}
+            />
+          ) : (
+            <>
+              <h3>Autonomous investigation</h3>
+              <p>
+                Auri searches by meaning, follows callers and dependencies, and checks for tests and repeated
+                code. The first pass runs locally and collects up to eight excerpts.
+              </p>
+              <fieldset disabled={busy || (!!initialQuestion && !ready)}>
                 <label>
-                  <input
-                    type="checkbox"
-                    checked={useNotes}
+                  Investigation question
+                  <textarea
+                    value={question}
+                    maxLength={256}
+                    placeholder="Where do we handle expired sessions?"
                     onChange={(e) => {
                       clearEvidence();
-                      refer(e.target.checked);
+                      ask(e.target.value.replace(/\s*[\r\n]+\s*/g, ' '));
                     }}
                   />
-                  Use repository memory
                 </label>
-              )}
-            </div>
-            <button className="primary" disabled={!question.trim()} onClick={() => start(question, pinned)}>
-              <Route size={16} />
-              Run investigation
-            </button>
-          </fieldset>
+                <div className="auri-options">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={pinned}
+                      onChange={(e) => {
+                        clearEvidence();
+                        setPinned(e.target.checked);
+                      }}
+                    />
+                    {initialQuestion ? (
+                      <span className="wrap">
+                        Start at {pin.path} · L{pin.line}
+                      </span>
+                    ) : (
+                      'Start at pinned line'
+                    )}
+                  </label>
+                  {bridge && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={useNotes}
+                        onChange={(e) => {
+                          clearEvidence();
+                          refer(e.target.checked);
+                        }}
+                      />
+                      Use repository memory
+                    </label>
+                  )}
+                </div>
+                <button
+                  className="primary"
+                  disabled={!question.trim()}
+                  onClick={() => start(question, pinned)}
+                >
+                  <Route size={16} />
+                  Run investigation
+                </button>
+              </fieldset>
+            </>
+          )}
           {results && (
             <>
               <h3>Evidence · {results.evidence.length}</h3>
-              <p className="wrap">{results.question}</p>
+              {!incident && <p className="wrap">{results.question}</p>}
               {results.evidence.length > 0 && bridge && (
                 <p>Select only the excerpts you want to share with the model or carry into diagnosis.</p>
               )}
@@ -334,6 +380,19 @@ export function Investigation({
                 <>
                   <h3>Model review · {excerpts.length} selected</h3>
                   <fieldset disabled={busy}>
+                    {incident && (
+                      <label>
+                        Question for the model or diagnosis
+                        <textarea
+                          maxLength={2000}
+                          value={results.question}
+                          onChange={(event) => {
+                            report({ ...results, question: event.target.value });
+                            respond(undefined);
+                          }}
+                        />
+                      </label>
+                    )}
                     {settings}
                     <details>
                       <summary>Review sharing scope</summary>
@@ -354,11 +413,19 @@ export function Investigation({
                     <p className="wrap">
                       Up to three requests to <b>{connection.endpoint}</b>. The model receives your question,
                       selected paths and line ranges, and the first excerpt. It can request more selected
-                      excerpts by number. Note bodies stay local. A reused title is part of your question.
+                      excerpts by number.{' '}
+                      {incident
+                        ? 'The input log and Git history stay local. Check your question and selections for secrets.'
+                        : 'Note bodies stay local. A reused title is part of your question.'}
                     </p>
                     <button
                       className="primary"
-                      disabled={!excerpts.length || !connection.endpoint.trim() || !connection.model.trim()}
+                      disabled={
+                        !results.question.trim() ||
+                        !excerpts.length ||
+                        !connection.endpoint.trim() ||
+                        !connection.model.trim()
+                      }
                       onClick={follow}
                     >
                       Investigate with model
@@ -366,7 +433,7 @@ export function Investigation({
                     {diagnose && (
                       <button
                         className="small"
-                        disabled={!excerpts.length}
+                        disabled={!results.question.trim() || !excerpts.length}
                         onClick={() => diagnose({ question: results.question, samples: excerpts })}
                       >
                         Continue in diagnosis <ChevronRight size={15} />
@@ -408,8 +475,14 @@ export function Investigation({
             )}
             {results && (
               <>
-                <h3>Local findings</h3>
-                <div className="wrap">{results.summary}</div>
+                {results.incident ? (
+                  <FailureFindings report={results.incident} summary={results.summary} source={source} />
+                ) : (
+                  <>
+                    <h3>Local findings</h3>
+                    <div className="wrap">{results.summary}</div>
+                  </>
+                )}
                 {results.trail.length > 0 && (
                   <details open>
                     <summary>Static evidence · {results.trail.length}</summary>
@@ -458,7 +531,7 @@ export function Investigation({
                   >
                     Save report
                   </button>
-                  {bridge && (
+                  {bridge && !incident && (
                     <button
                       className="small"
                       disabled={busy || !results.evidence.length || !!title || !!note}
@@ -472,7 +545,22 @@ export function Investigation({
               </>
             )}
           </div>
-          {bridge ? (
+          {incident ? (
+            !results && (
+              <>
+                <h3>How the trace works</h3>
+                <p>
+                  Auri checks up to eight reported locations against indexed files and line numbers. Ambiguous
+                  paths stay unresolved.
+                </p>
+                <p>
+                  Local symbol and semantic search add callers, dependencies and possible tests. Review up to
+                  eight excerpts before sharing any source.
+                </p>
+                <p>The trace runs without a model and does not run tests or change files.</p>
+              </>
+            )
+          ) : bridge ? (
             <>
               <h3>
                 Repository memory · {memories.length}/{memoryLimit}

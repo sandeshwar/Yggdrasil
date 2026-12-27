@@ -7,21 +7,40 @@ import {
   Folder,
   GitCompareArrows,
   GitPullRequest,
+  RefreshCw,
+  GitCommitHorizontal,
+  Files,
+  FilePenLine,
   X,
 } from 'lucide-react';
 import type { Workspace } from '../../shared/platform';
 import { looksLikeTest } from '../../shared/reports';
-import { validRef, type ReviewFile, type ReviewResult } from '../../shared/review';
+import { validRef, validReviewPath, type ReviewFile, type ReviewResult } from '../../shared/review';
 import { download, number, Pending, useQuery, type Go } from '../ui';
+import type { WorkingScope, WorkingResult } from '../../shared/working';
+import { Contracts, ReviewFirst } from './ReviewHints';
 import './review.css';
 
-type Analyze = { onAnalyze?: (file: string, base: string, head: string) => void };
+type ReportData = ReviewResult | WorkingResult;
+type Mode = WorkingScope | 'commits';
+type Analyze = {
+  onInspect?: (path: string, line: number) => void;
+  onAnalyze?: (file: string, base: string, head: string) => void;
+};
 type Range = { base: string; head: string };
-type Session = { range: Range; key?: string; selected?: string; seen?: Set<string> };
+type Session = {
+  mode: Mode;
+  dir?: string;
+  range: Range;
+  key?: string;
+  selected?: string;
+  seen?: Set<string>;
+};
 // Keep progress while following links to Source. No review content or paths
 // are written to storage. Refreshing the workspace creates a new session.
 const sessions = new WeakMap<Workspace, Session>();
 const labels = { A: 'Added', D: 'Deleted', M: 'Modified', R: 'Renamed', T: 'Type changed' };
+const description = (file: ReviewFile) => (file.untracked ? 'Untracked' : labels[file.status]);
 const folder = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/'))) || '.';
 
 export function Review({
@@ -29,7 +48,17 @@ export function Review({
   go,
   onAnalyze,
   initialRange,
-}: { workspace: Workspace; go: Go; initialRange?: Range } & Analyze) {
+  desktop,
+  onInspect,
+}: { workspace: Workspace; go: Go; initialRange?: Range; desktop?: boolean } & Analyze) {
+  const local = desktop && workspace.id !== 'demo';
+  const saved = local && !initialRange ? sessions.get(workspace) : undefined;
+  const [mode, choose] = useState<Mode>(saved?.mode ?? 'commits');
+  const [folder, editFolder] = useState(saved?.dir ?? '');
+  const [dir, scan] = useState(folder);
+  const path = folder.trim().replace(/\/+$/, '');
+  const validFolder = !folder.trim() || validReviewPath(path);
+
   const [initial] = useState(
     () => initialRange || sessions.get(workspace)?.range || { base: 'HEAD~1', head: 'HEAD' },
   );
@@ -44,44 +73,96 @@ export function Review({
         className="pr-bar"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!valid) return;
-          compare(inputs);
+          if (mode === 'commits') {
+            if (!valid) return;
+            compare(inputs);
+          } else {
+            if (!validFolder) return;
+            scan(path);
+          }
           reload((n) => n + 1);
         }}
       >
-        <h2>
-          <GitPullRequest size={18} />
-          Review
-        </h2>
-        {(['base', 'head'] as const).map((field) => (
-          <label key={field}>
-            {field === 'base' ? 'Base' : 'Head'}
-            <input
-              value={inputs[field]}
-              spellCheck={false}
-              autoComplete="off"
-              list="review-refs"
-              maxLength={256}
-              aria-invalid={!validRef(inputs[field])}
-              onChange={(e) => edit({ ...inputs, [field]: e.target.value })}
-            />
-          </label>
-        ))}
-        <datalist id="review-refs">
-          {['HEAD', 'HEAD~1', ...refs].map((name) => (
-            <option value={name} key={name} />
-          ))}
-        </datalist>
-        <button className="primary" disabled={!valid}>
-          <GitCompareArrows size={15} />
-          Compare
-        </button>
-        <small className={valid ? 'muted' : 'warning'}>
-          {valid ? 'Local commits only' : 'Use a branch, tag, commit or HEAD~N'}
-        </small>
+        {local ? (
+          <div className="pr-source" role="group" aria-label="Change source">
+            <button type="button" aria-pressed={mode === 'commits'} onClick={() => choose('commits')}>
+              <GitCommitHorizontal size={14} />
+              Commits
+            </button>
+            <button type="button" aria-pressed={mode === 'staged'} onClick={() => choose('staged')}>
+              <Files size={14} />
+              Staged
+            </button>
+            <button type="button" aria-pressed={mode === 'unstaged'} onClick={() => choose('unstaged')}>
+              <FilePenLine size={14} />
+              Unstaged
+            </button>
+          </div>
+        ) : (
+          <h2>
+            <GitPullRequest size={18} />
+            Review
+          </h2>
+        )}
+        {mode === 'commits' ? (
+          <>
+            {(['base', 'head'] as const).map((field) => (
+              <label key={field}>
+                {field === 'base' ? 'Base' : 'Head'}
+                <input
+                  value={inputs[field]}
+                  spellCheck={false}
+                  autoComplete="off"
+                  list="review-refs"
+                  maxLength={256}
+                  aria-invalid={!validRef(inputs[field])}
+                  onChange={(e) => edit({ ...inputs, [field]: e.target.value })}
+                />
+              </label>
+            ))}
+            <datalist id="review-refs">
+              {['HEAD', 'HEAD~1', ...refs].map((name) => (
+                <option value={name} key={name} />
+              ))}
+            </datalist>
+            <button className="primary" disabled={!valid}>
+              <GitCompareArrows size={15} />
+              Compare
+            </button>
+            <small className={valid ? 'muted' : 'warning'}>
+              {valid ? 'Local commits only' : 'Use a branch, tag, commit or HEAD~N'}
+            </small>
+          </>
+        ) : (
+          <>
+            <label>
+              Folder
+              <input
+                placeholder="Entire workspace"
+                aria-label="Review folder"
+                spellCheck={false}
+                autoComplete="off"
+                aria-invalid={!validFolder}
+                value={folder}
+                maxLength={4096}
+                onChange={(e) => editFolder(e.target.value)}
+              />
+            </label>
+            <button className="primary" disabled={!validFolder}>
+              <RefreshCw size={14} />
+              Reload changes
+            </button>
+            <small className={validFolder ? 'muted' : 'warning'}>
+              {validFolder ? 'Reload after staging or unstaging.' : 'Use a relative folder such as src/lib.'}
+            </small>
+          </>
+        )}
       </form>
       <Comparison
-        key={revision}
+        key={mode + '/' + revision}
+        mode={mode}
+        dir={dir}
+        onInspect={onInspect}
         range={range}
         workspace={workspace}
         go={go}
@@ -97,14 +178,35 @@ function Comparison({
   workspace,
   go,
   remember,
+  mode,
+  dir,
   onAnalyze,
-}: { range: Range; workspace: Workspace; go: Go; remember: (refs: string[]) => void } & Analyze) {
-  const { data, error } = useQuery({ type: 'review', ...range });
+  onInspect,
+}: {
+  mode: Mode;
+  dir: string;
+  range: Range;
+  workspace: Workspace;
+  go: Go;
+  remember: (refs: string[]) => void;
+} & Analyze) {
+  const { data, error } = useQuery(
+    mode === 'commits' ? { type: 'review', ...range } : { type: 'working', scope: mode, dir },
+  );
   useEffect(() => {
-    if (data) remember(data.refs);
+    if (data && 'refs' in data) remember(data.refs);
   }, [data, remember]);
   if (!data) return <Pending error={error} />;
-  return <Report report={data} workspace={workspace} range={range} go={go} onAnalyze={onAnalyze} />;
+  return (
+    <Report
+      onInspect={onInspect}
+      report={data}
+      workspace={workspace}
+      range={range}
+      go={go}
+      onAnalyze={onAnalyze}
+    />
+  );
 }
 
 function Report({
@@ -113,8 +215,9 @@ function Report({
   go,
   workspace,
   onAnalyze,
-}: { report: ReviewResult; range: Range; go: Go; workspace: Workspace } & Analyze) {
-  const key = report.mergeBase + '..' + report.head;
+  onInspect,
+}: { report: ReportData; range: Range; go: Go; workspace: Workspace } & Analyze) {
+  const key = 'snapshot' in report ? report.snapshot : report.mergeBase + '..' + report.head;
   const last = sessions.get(workspace);
   const [selected, select] = useState(last?.key === key ? last.selected : undefined);
   const [seen, mark] = useState(() => (last?.key === key && last.seen ? last.seen : new Set<string>()));
@@ -123,8 +226,15 @@ function Report({
   const [kind, change] = useState('all');
   const [limit, show] = useState(75);
   useEffect(() => {
-    sessions.set(workspace, { range, key, selected, seen });
-  }, [workspace, range, key, selected, seen]);
+    sessions.set(workspace, {
+      range,
+      key,
+      selected,
+      seen,
+      mode: 'scope' in report ? report.scope : 'commits',
+      dir: 'dir' in report ? report.dir : undefined,
+    });
+  }, [workspace, range, key, selected, seen, report]);
   const files = report.files;
   const file = files.find((item) => item.path === selected);
   const needle = filter.trim().toLowerCase();
@@ -134,6 +244,7 @@ function Report({
       (!needle || item.path.toLowerCase().includes(needle) || item.oldPath?.toLowerCase().includes(needle)) &&
       (kind === 'all' ||
         kind === item.status ||
+        (kind === 'untracked' && item.untracked) ||
         (kind === 'tests' && looksLikeTest(item.path)) ||
         (kind === 'pending' && !seen.has(item.path))),
   );
@@ -153,24 +264,38 @@ function Report({
   return (
     <>
       <div className="pr-caption">
-        <span
-          className="clip"
-          title={
-            range.base +
-            ' (' +
-            report.base +
-            ') · merge base ' +
-            report.mergeBase +
-            ' → ' +
-            range.head +
-            ' (' +
-            report.head +
-            ')'
-          }
-        >
-          {range.base} … {range.head} · Merge base <code>{report.mergeBase.slice(0, 8)}</code> →{' '}
-          <code>{report.head.slice(0, 8)}</code>
-        </span>
+        {'scope' in report ? (
+          <>
+            <span className="clip">
+              {report.scope === 'staged'
+                ? 'Staged · Last commit → Git index'
+                : 'Unstaged · Git index → Indexed source, including untracked files'}
+              {report.dir && ' · ' + report.dir}
+            </span>
+            {report.conflicts > 0 && (
+              <strong className="warning">{number(report.conflicts)} conflicted paths omitted</strong>
+            )}
+          </>
+        ) : (
+          <span
+            className="clip"
+            title={
+              range.base +
+              ' (' +
+              report.base +
+              ') · merge base ' +
+              report.mergeBase +
+              ' → ' +
+              range.head +
+              ' (' +
+              report.head +
+              ')'
+            }
+          >
+            {range.base} … {range.head} · Merge base <code>{report.mergeBase.slice(0, 8)}</code> →{' '}
+            <code>{report.head.slice(0, 8)}</code>
+          </span>
+        )}
         {report.truncated && (
           <strong className="warning">Partial · first {number(files.length)} files</strong>
         )}
@@ -180,7 +305,7 @@ function Report({
           onClick={() =>
             download(
               'review.json',
-              JSON.stringify({ ...report, refs: undefined, reviewed: [...seen] }, null, 2),
+              JSON.stringify({ ...report, refs: undefined, patch: undefined, reviewed: [...seen] }, null, 2),
             )
           }
         >
@@ -193,8 +318,11 @@ function Report({
           <GitCompareArrows size={28} />
           <h3>No reviewable changes</h3>
           <p>
-            Compare a feature branch against its base using locally available Git history. Uncommitted edits
-            are excluded.
+            {'scope' in report
+              ? report.scope === 'staged'
+                ? 'Stage your changes in Git and choose Reload changes.'
+                : 'Save a file or try a different folder. Only readable indexed files and tracked deletions are eligible.'
+              : 'Compare a feature branch against its base using locally available Git history. Uncommitted edits are excluded.'}
           </p>
         </div>
       ) : (
@@ -232,6 +360,9 @@ function Report({
                     {name}
                   </option>
                 ))}
+                {'scope' in report && report.scope === 'unstaged' && (
+                  <option value="untracked">Untracked</option>
+                )}
                 <option value="tests">Likely tests</option>
               </select>
             </div>
@@ -257,9 +388,9 @@ function Report({
                   className="pr-item"
                   aria-pressed={selected === item.path}
                   onClick={() => select(item.path)}
-                  title={labels[item.status] + ' · ' + (item.oldPath ? item.oldPath + ' → ' : '') + item.path}
+                  title={description(item) + ' · ' + (item.oldPath ? item.oldPath + ' → ' : '') + item.path}
                 >
-                  <span className={'pr-indicator pr-' + item.status} aria-label={labels[item.status]}>
+                  <span className={'pr-indicator pr-' + item.status} aria-label={description(item)}>
                     {item.status}
                   </span>
                   <span className="pr-title">
@@ -277,7 +408,7 @@ function Report({
             </div>
           </section>
           {!file ? (
-            <Overview files={files} focus={focus} />
+            <Overview files={files} focus={focus} select={select} />
           ) : (
             <section className="pr-detail">
               <div className="pr-controls">
@@ -308,7 +439,7 @@ function Report({
               <div className="scroll pr-diff" key={file.path}>
                 <div className="pr-filename">
                   <span className="wrap">
-                    {labels[file.status]} · {file.oldPath && file.oldPath + ' → '}
+                    {description(file)} · {file.oldPath && file.oldPath + ' → '}
                     {file.path}
                     {file.modeChanged ? ' · permissions changed' : ''}
                   </span>
@@ -317,7 +448,7 @@ function Report({
                 {file.binary ? (
                   <p className="pr-note">Binary change. No inline patch.</p>
                 ) : (
-                  <Patch report={report} file={file} go={go} onAnalyze={onAnalyze} />
+                  <Patch onInspect={onInspect} report={report} file={file} go={go} onAnalyze={onAnalyze} />
                 )}
               </div>
             </section>
@@ -328,7 +459,8 @@ function Report({
   );
 }
 
-function Counts({ file }: { file: Pick<ReviewFile, 'additions' | 'deletions' | 'binary'> }) {
+function Counts({ file }: { file: Pick<ReviewFile, 'additions' | 'deletions' | 'binary' | 'countPending'> }) {
+  if (file.countPending) return <small className="muted">On open</small>;
   if (file.binary) return <small className="muted">Binary</small>;
   return (
     <span className="pr-counts">
@@ -338,7 +470,15 @@ function Counts({ file }: { file: Pick<ReviewFile, 'additions' | 'deletions' | '
   );
 }
 
-function Overview({ files, focus }: { files: ReviewFile[]; focus: (dir: string, group?: string) => void }) {
+function Overview({
+  files,
+  focus,
+  select,
+}: {
+  files: ReviewFile[];
+  select: (path: string) => void;
+  focus: (dir: string, group?: string) => void;
+}) {
   const [limit, more] = useState(15);
   const summary = useMemo(() => {
     type Group = { name: string; additions: number; deletions: number; count: number };
@@ -391,6 +531,12 @@ function Overview({ files, focus }: { files: ReviewFile[]; focus: (dir: string, 
           <b>{number(summary.tests)}</b>Likely tests
         </button>
       </div>
+      {files.some((file) => file.countPending) && (
+        <p className="warning">
+          Partial line totals. Open files marked “On open” to request individual patches.
+        </p>
+      )}
+      <ReviewFirst files={files} select={select} />
       <h3>Changed lines by folder</h3>
       <p className="muted">
         Select a folder to filter the file list. Counts include files directly inside each folder.
@@ -430,12 +576,24 @@ function Patch({
   file,
   go,
   onAnalyze,
-}: { report: ReviewResult; file: ReviewFile; go: Go } & Analyze) {
-  const { data, error } = useQuery({ type: 'review', base: report.base, head: report.head, path: file.path });
+  onInspect,
+}: { report: ReportData; file: ReviewFile; go: Go } & Analyze) {
+  const { data, error } = useQuery(
+    'scope' in report
+      ? { type: 'working', scope: report.scope, dir: report.dir, snapshot: report.snapshot, path: file.path }
+      : { type: 'review', base: report.base, head: report.head, path: file.path },
+  );
   const patch = data?.patch;
   if (!patch) return <Pending error={error} />;
   return (
     <>
+      {file.countPending && (
+        <p className="pr-note">
+          <Counts
+            file={{ ...file, additions: patch.additions, deletions: patch.deletions, countPending: false }}
+          />
+        </p>
+      )}
       {file.indexed && (
         <div className="pr-local">
           <button className="small" onClick={() => go(file.path, 'Impact')}>
@@ -451,13 +609,23 @@ function Patch({
               Open source
             </button>
           )}
-          {patch.matchesWorkspace && onAnalyze && (
+          {patch.matchesWorkspace && 'scope' in report && onInspect && (
+            <button
+              className="small"
+              onClick={() => onInspect(file.path, patch.rows.find((r) => r.type === 'add')?.after ?? 1)}
+              title="Open the current source in Auri"
+            >
+              Ask Auri
+            </button>
+          )}
+          {patch.matchesWorkspace && 'base' in report && onAnalyze && (
             <button className="small" onClick={() => onAnalyze(file.path, report.base, report.head)}>
               Ask Auri
             </button>
           )}
         </div>
       )}
+      <Contracts patch={patch} go={go} />
       {!!patch.tests.length && (
         <details className="pr-evidence">
           <summary>Likely tests in the workspace · {patch.tests.length} shown</summary>
@@ -501,7 +669,7 @@ function Patch({
         <p className="pr-note">
           {patch.matchesWorkspace
             ? 'Select a line in the new revision to open its workspace source.'
-            : 'Snapshot only. The indexed workspace has no matching copy of the head file.'}
+            : 'Snapshot only. The indexed workspace has no matching copy of this revision.'}
         </p>
       )}
       {patch.truncated && (

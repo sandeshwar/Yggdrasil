@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { overview } from './analysis/overview.js';
 import { DirectoryMonitor } from './core/monitor.js';
 import { simulate } from '../shared/simulation.js';
@@ -8,6 +9,7 @@ import { investigate } from '../shared/investigate.js';
 import { timeline } from './analysis/timeline.js';
 import { inspect } from '../shared/inspection.js';
 import { knowledge } from '../shared/knowledge.js';
+import { working } from './analysis/working.js';
 import { review } from './analysis/review.js';
 import { workerData, parentPort } from 'node:worker_threads';
 import { WorkspaceIndex } from './core/index.js';
@@ -47,6 +49,10 @@ function report(progress: Progress) {
 
 function execute(q: Query): Results[keyof Results] {
   switch (q.type) {
+    case 'reach':
+      return index.reach(q);
+    case 'fileVersion':
+      return createHash('sha256').update(index.readSource(q.path)).digest('hex');
     case 'overview':
       return overview(index, root, q.limit);
     case 'systems':
@@ -69,6 +75,8 @@ function execute(q: Query): Results[keyof Results] {
       return knowledge(index, q);
     case 'timeline':
       return timeline(root, q);
+    case 'working':
+      return working(root, index, q);
     case 'review':
       return review(root, index, q);
     case 'architecture':

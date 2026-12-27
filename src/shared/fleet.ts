@@ -1,16 +1,19 @@
+import type { LinkedImpact } from './reach.js';
 import type { Entry, Hit, SearchMode } from './platform.js';
 import type { RepoInfo } from './repositories.js';
 
 export type FleetAction =
+  | { kind: 'impact'; alias: string; path: string }
   | { kind: 'find'; mode: SearchMode; query: string }
   | { kind: 'browse'; alias: string; dir: string; offset: number }
-  | { kind: 'saved' | 'save' | 'restore' | 'forget' };
+  | { kind: 'saved' | 'save' | 'restore' | 'restoreCached' | 'clearCache' | 'forget' };
 export type FleetRequest = FleetAction & { workspace: string };
 export type FleetHit = Hit & { repo: string };
 export type FleetResponse =
+  | LinkedImpact
   | { kind: 'matches'; hits: FleetHit[]; partial: string[] }
   | { kind: 'entries'; entries: Entry[] }
-  | { kind: 'links'; saved: number; repos: RepoInfo[]; cancelled?: boolean };
+  | { kind: 'links'; saved: number; cachedBytes?: number; repos: RepoInfo[]; cancelled?: boolean };
 export interface FleetBridge {
   request(req: FleetRequest): Promise<FleetResponse>;
 }

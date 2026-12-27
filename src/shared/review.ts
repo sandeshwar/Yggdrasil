@@ -17,6 +17,10 @@ export interface ReviewFile {
   binary: boolean;
   indexed: boolean;
   modeChanged: boolean;
+  untracked?: boolean;
+  countPending?: boolean;
+  /** Current checkout, capped at 25 for summary ordering. */
+  directImporters?: number;
 }
 
 export interface ReviewEvidence {
@@ -24,6 +28,14 @@ export interface ReviewEvidence {
   change: 'added' | 'removed';
   name: string;
   line: number;
+}
+
+export interface ContractChange {
+  kind: 'Export' | 'Route' | 'Table' | 'Column' | 'Publisher' | 'Subscriber';
+  change: 'added' | 'removed' | 'changed';
+  name: string;
+  line: number;
+  detail?: string;
 }
 
 export interface ReviewResult {
@@ -40,6 +52,8 @@ export interface ReviewResult {
     /** Only a matching indexed copy supports exact line jumps. */
     matchesWorkspace: boolean;
     evidence: ReviewEvidence[];
+    contracts?: ContractChange[];
+    contractsLimited?: boolean;
     evidenceTruncated: boolean;
     evidenceUnavailable: boolean;
     dependents: number;

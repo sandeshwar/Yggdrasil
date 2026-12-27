@@ -12,10 +12,12 @@ Open **Flow** on the current file. The demo starts at `src/App.tsx`. Its call tr
 
 ## Inspect an observed trace
 
+On desktop you can [receive local OTLP spans](runtime.md) and take a snapshot for the waterfall. **Longest self time** and **Next error** work on both imported and live snapshots.
+
 Open **Flow → Recorded trace → Import trace** and choose an OpenTelemetry OTLP JSON export. A synthetic checkout example in [scripts/fixtures/checkout.otlp.json](../scripts/fixtures/checkout.otlp.json) contains six spans from two services with source locations in the demo. Its timing data is illustrative. The same recording is available in [Architecture → Systems → Requests](requests.md) for service comparisons and cross-repository source lookup.
 
 1. Select a trace if your export contains several. Each bar locates a recorded span between the earliest start and latest end. The elapsed time includes gaps, and overlapping spans can run concurrently. The bars use recorded wall-clock timestamps without correcting for clock differences between services.
-2. Choose a service to narrow the list. Rows follow parentage, then start time within each group of siblings. The timeline and total error count remain scoped to the entire trace. Click a span to see its duration, offset and status. An unset status gives no guarantee of success. **Parent span** clears the service filter and reveals the parent, including across services. Unavailable parents are flagged.
+2. Choose a service to narrow the list. Rows follow parentage, then start time within each group of siblings. The timeline and total error count remain scoped to the entire trace. Click a span to see its duration, offset and status. An unset status gives no guarantee of success. **Parent span** reveals the parent, clearing the filter for a cross-service jump. Unavailable parents are flagged.
 3. **Open source** appears when the instrumentation provides a valid file path and positive line. This action searches the current index and requires a unique path match. The checkout may have changed since recording. Use your source history to confirm the revision.
 4. **Clear trace** removes the recording from the session. Switching workspaces or manually refreshing also starts a new session. A background index update preserves the recording. Import runs in a local worker and does not send data to any service or attach the trace to model requests. The viewer keeps only service names, span names and IDs, parent links, timestamps, status codes and supported source fields in memory. Names and source paths may still contain sensitive information.
 

@@ -306,9 +306,13 @@ export class MemoryIndex implements GraphSource {
           },
           q,
         );
+      case 'reach':
+      case 'fileVersion':
+        throw new Error('This operation requires a desktop workspace.');
       case 'overview':
       case 'evolution':
       case 'timeline':
+      case 'working':
       case 'review':
         throw new Error('Git comparisons require the desktop app.');
       case 'architecture':

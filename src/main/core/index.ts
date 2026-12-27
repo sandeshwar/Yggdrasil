@@ -1,3 +1,5 @@
+import { reach } from './reach.js';
+import type { ReachQuery } from '../../shared/reach.js';
 import { StaticModel, DEFAULT_MODEL } from 'mini-semantic-search';
 import { SemanticIndex, semanticSearch, type Document } from '../../shared/meaning.js';
 import type { RecallQuery } from '../../shared/recall.js';
@@ -233,6 +235,10 @@ export class WorkspaceIndex {
     return (direction === 'in' ? this.incoming : this.outgoing)
       .all(path, excludeTypes ? 1 : 0, bounded(limit, 10001))
       .map((row) => String(row.path));
+  }
+
+  reach(q: ReachQuery) {
+    return reach(this.db, q);
   }
 
   architecture(dir: string, limit: number): Graph {

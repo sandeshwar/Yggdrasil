@@ -1,9 +1,11 @@
+import { validPackage } from '../shared/reach.js';
 import { validPlan } from '../shared/simulation.js';
 import { isRecall } from '../shared/recall.js';
 import { isEvolutionQuery } from '../shared/evolution.js';
 import { isDataflowQuery } from '../shared/dataflow/validate.js';
 import { isTimelineQuery } from '../shared/timeline.js';
 import { isKnowledgeQuery } from '../shared/knowledge/validate.js';
+import { isWorkingQuery } from '../shared/working.js';
 import { isReviewQuery } from '../shared/review.js';
 import type { Query } from '../shared/platform.js';
 
@@ -22,6 +24,18 @@ export function validate(value: unknown): asserts value is Query {
   if (value && typeof value === 'object') {
     const q = value as Query;
     switch (q.type) {
+      case 'reach':
+        if (
+          q.seed &&
+          typeof q.seed === 'object' &&
+          (q.entry === undefined || validPath(q.entry)) &&
+          ('path' in q.seed ? validPath(q.seed.path) : validPackage(q.seed.name))
+        )
+          return;
+        break;
+      case 'fileVersion':
+        if (validPath(q.path)) return;
+        break;
       case 'overview':
         if ([10, 30, 75].includes(q.limit)) return;
         break;
@@ -42,6 +56,9 @@ export function validate(value: unknown): asserts value is Query {
         break;
       case 'timeline':
         if (isTimelineQuery(q)) return;
+        break;
+      case 'working':
+        if (isWorkingQuery(q)) return;
         break;
       case 'review':
         if (isReviewQuery(q)) return;

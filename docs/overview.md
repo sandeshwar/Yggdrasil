@@ -1,5 +1,7 @@
 # Engineering overview
 
+Use the [shared review board](board.md) to request a review of a specific file version and follow replies.
+
 Open a checkout in the desktop app and choose **Overview**. The three perspectives use the same local index, recent Git history and reported agent events. Switch between them to change which questions come first.
 
 - **Developer** highlights paths touched by the latest index update and callers of removed files, then frequently changed code. Select a row to see its importers, likely tests and owners. Open the source, inspect impact or ask Auri to review it.

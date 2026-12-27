@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { Platform, Progress } from '../shared/platform.js';
 
 const bridge: Platform = {
+  board: { request: (req) => ipcRenderer.invoke('board:request', req) },
   fleet: { request: (req) => ipcRenderer.invoke('fleet:request', req) },
   monitor: {
     status: (id, enabled) => ipcRenderer.invoke('project:monitor', id, enabled),
@@ -25,6 +26,14 @@ const bridge: Platform = {
       const handler = (_: unknown, workspace: string) => fn(workspace);
       ipcRenderer.on('feed:change', handler);
       return () => ipcRenderer.removeListener('feed:change', handler);
+    },
+  },
+  telemetry: {
+    request: (req) => ipcRenderer.invoke('telemetry:request', req),
+    onChange: (fn) => {
+      const handler = (_: unknown, workspace: string) => fn(workspace);
+      ipcRenderer.on('telemetry:change', handler);
+      return () => ipcRenderer.removeListener('telemetry:change', handler);
     },
   },
   github: {

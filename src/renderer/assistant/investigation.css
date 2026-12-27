@@ -56,3 +56,19 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.inquiry .failure-input textarea {
+  font: 12px/1.65 var(--mono);
+  white-space: pre;
+  overflow-wrap: normal;
+  tab-size: 2;
+}
+.inquiry .failure-input .spread {
+  min-height: 26px;
+  gap: 4px 12px;
+}
+.inquiry .failure-input .spread small {
+  margin: 0;
+}
+.inquiry .failure-input .auri-link {
+  padding: 0;
+}

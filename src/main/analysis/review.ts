@@ -10,19 +10,20 @@ import {
 } from '../../shared/review.js';
 import type { WorkspaceIndex } from '../core/index.js';
 import { analyze, type Analysis } from '../languages/index.js';
+import { contractChanges } from './contracts.js';
 import { compare } from './compare.js';
 
 const FILES = 1000;
 const EVIDENCE = 60;
 const MALFORMED = 'Git returned unexpected comparison data.';
-interface Entry {
+export interface Entry {
   file: ReviewFile;
   previous: string;
   current: string;
   allowed: boolean;
 }
 
-function parseDiff(raw: string) {
+export function parseDiff(raw: string) {
   const records = raw.split('\0');
   let i = 0;
   const changes: Entry[] = [];
@@ -115,7 +116,12 @@ function evidence(file: ReviewFile, previous: string, current: string) {
   }
 }
 
-function patch(git: ReadGit, index: WorkspaceIndex, entry: Entry): NonNullable<ReviewResult['patch']> {
+export function patch(
+  git: ReadGit,
+  index: WorkspaceIndex,
+  entry: Entry,
+  workingText?: string,
+): NonNullable<ReviewResult['patch']> {
   const { file } = entry;
   if (file.binary) throw new Error('Binary file. Inline review requires UTF-8 source.');
   const blob = (id: string) =>
@@ -124,7 +130,7 @@ function patch(git: ReadGit, index: WorkspaceIndex, entry: Entry): NonNullable<R
       'A revision is unavailable. Inline review requires local UTF-8 files up to 1 MiB.',
     );
   const previous = file.status === 'A' ? '' : blob(entry.previous);
-  const current = file.status === 'D' ? '' : blob(entry.current);
+  const current = file.status === 'D' ? '' : (workingText ?? blob(entry.current));
   const diff = compare(previous, current);
   let matchesWorkspace = false;
   if (file.indexed && file.status !== 'D') {
@@ -141,10 +147,16 @@ function patch(git: ReadGit, index: WorkspaceIndex, entry: Entry): NonNullable<R
     path: file.path,
     matchesWorkspace,
     ...evidence(file, previous, current),
+    ...contractChanges(file, previous, current),
     dependents: Math.min(500, dependents.length),
     dependentsTruncated: dependents.length > 500,
     tests: dependents.slice(0, 500).filter(looksLikeTest).slice(0, 12),
   };
+}
+
+export function markIndexed(index: WorkspaceIndex, file: ReviewFile) {
+  file.indexed = index.contains(file.path);
+  if (file.indexed) file.directImporters = index.neighbors(file.path, 'in', 25).length;
 }
 
 type Snapshot = { result: ReviewResult; entries: Entry[]; updated: number };
@@ -181,12 +193,7 @@ function summarize(git: ReadGit, index: WorkspaceIndex, base: string, head: stri
   const visible = changes.filter((entry) => entry.allowed);
   const entries = visible.slice(0, FILES);
   for (const { file } of entries) {
-    try {
-      index.language(file.path);
-      file.indexed = true;
-    } catch {
-      /* Absent from the current index. */
-    }
+    markIndexed(index, file);
   }
   const refs = git(
     ['for-each-ref', '--count=64', '--format=%(refname:short)', 'refs/heads', 'refs/remotes', 'refs/tags'],

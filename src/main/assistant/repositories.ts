@@ -1,3 +1,5 @@
+import { linkedImpact } from './linkedImpact.js';
+import { validPackage, type ReachResult } from '../../shared/reach.js';
 import { realpath } from 'node:fs/promises';
 import { isBuiltin } from 'node:module';
 import { basename, isAbsolute, relative, sep } from 'node:path';
@@ -12,10 +14,12 @@ import {
 import type { Investigation } from '../../shared/investigate.js';
 import type { RepoInfo, RepoLink, RepoSearch } from '../../shared/repositories.js';
 import type { FleetRequest, FleetResponse } from '../../shared/fleet.js';
+import { linkedCache } from './linkedCache.js';
 import { savedLinks } from './savedLinks.js';
 import { Session } from '../session.js';
 
-type Repository = { info: RepoInfo; session: Session; revision?: number };
+type Cache = ReturnType<typeof linkedCache>;
+type Repository = { cache?: Cache; info: RepoInfo; session: Session; revision?: number };
 type Operation = { candidate?: Session; staged?: Map<string, Repository> };
 const maxLinked = 3;
 const maxLinks = 64;
@@ -57,12 +61,7 @@ async function describe(session: Session, alias: string, workspace: Workspace): 
   } catch {
     return info;
   }
-  if (
-    typeof pkg?.name !== 'string' ||
-    pkg.name.length > 214 ||
-    !/^(?:@[a-zA-Z0-9][\w.-]*\/)?[a-zA-Z0-9][\w.-]*$/.test(pkg.name)
-  )
-    return info;
+  if (!validPackage(pkg?.name)) return info;
   info.packageName = pkg.name;
   const entry = pkg.exports?.['.'] ?? pkg.exports;
   const declared = [pkg.source, entry, entry?.import, entry?.default, entry?.require, pkg.module, pkg.main];
@@ -96,6 +95,7 @@ export class Repositories {
   private pending?: Operation;
   private version = 0;
   private managing = false;
+  private retiring = new Set<Promise<number>>();
 
   constructor(
     private readonly active: () => Session | undefined,
@@ -138,15 +138,23 @@ export class Repositories {
       const fallback = { alias: state.id, name: workspace.name, files: workspace.summary.files };
       const info = await describe(record.session, state.id, workspace).catch(() => fallback);
       if (record.revision !== revision) return;
-      record.info = info;
+      record.info = record.cache ? { ...info, reused: record.info.reused } : info;
     }
     if (this.linked.get(state.id) !== record) return;
     this.publish(workspace ? { alias: state.id, total: workspace.changes?.total ?? 0 } : undefined);
   }
 
+  private retire(session?: Session, message?: string) {
+    const wait = session?.close(message);
+    if (!wait) return;
+    this.retiring.add(wait);
+    const done = () => this.retiring.delete(wait);
+    void wait.then(done, done);
+  }
+
   cancel() {
     this.version++;
-    this.pending?.candidate?.close('Repository operation cancelled.');
+    this.retire(this.pending?.candidate, 'Repository operation cancelled.');
     if (this.pending) this.pending.candidate = undefined;
     this.pending = undefined;
   }
@@ -154,7 +162,7 @@ export class Repositories {
   reset() {
     this.cancel();
     this.primary = undefined;
-    for (const { session } of this.linked.values()) session.close();
+    for (const { session } of this.linked.values()) this.retire(session);
     this.linked.clear();
   }
 
@@ -202,7 +210,7 @@ export class Repositories {
     const session = this.resolve(alias);
     this.cancel();
     this.linked.delete(alias);
-    session.close();
+    this.retire(session);
     this.publish({ alias, total: 0 });
     return this.list();
   }
@@ -240,6 +248,7 @@ export class Repositories {
     staged: Map<string, Repository>,
     replace?: string,
     exact = false,
+    cache?: Cache,
   ): Promise<Repository> {
     const primary = this.check(version);
     const location = await canonical(root);
@@ -254,12 +263,15 @@ export class Repositories {
     const alias = replace ?? 'r' + this.next++;
     const project = { id: alias, name: basename(location), location };
     const initial = { alias, name: project.name, files: 0 };
+    const database = cache ? await cache.file(location) : ':memory:';
+    this.check(version);
     const record: Repository = {
+      cache,
       info: initial,
       session: new Session(
         project,
         location,
-        ':memory:',
+        database,
         () => {},
         this.notify
           ? (state) => {
@@ -277,6 +289,7 @@ export class Repositories {
       throw new Error('Repository moved. Choose the folder again.');
     this.check(version);
     if (record.info === initial) record.info = info;
+    if (cache) record.info.reused = workspace.summary.reused ?? 0;
     return record;
   }
 
@@ -284,30 +297,35 @@ export class Repositories {
     const primary = this.check();
     if (primary.session.project.id === 'demo')
       throw new Error('Open a local workspace to link repositories.');
-    if (this.pending) throw new Error('A repository is already being indexed.');
+    if (this.pending || this.managing) throw new Error('A repository is already being indexed.');
     const op: Operation = {};
     const version = this.version;
     this.pending = op;
+    const prior = replace ? this.linked.get(replace) : undefined;
+    const pause = prior?.cache && this.notify && prior.session.status().enabled ? prior : undefined;
+    pause?.session.status(false);
     try {
-      const candidate = await this.prepare(root, version, op, this.linked, replace);
+      const candidate = await this.prepare(root, version, op, this.linked, replace, false, prior?.cache);
       this.check(version);
       const alias = candidate.info.alias;
       const previous = this.linked.get(alias);
       this.linked.set(alias, candidate);
       op.candidate = undefined;
-      previous?.session.close();
+      this.retire(previous?.session);
       this.version++;
       this.publish({ alias, total: 0 });
       return this.list();
     } finally {
-      op.candidate?.close();
+      if (pause && this.linked.get(pause.info.alias) === pause && primary.session.status().enabled)
+        pause.session.status(true);
+      this.retire(op.candidate);
       if (this.pending === op) this.pending = undefined;
     }
   }
 
   // Do not expose a partially reopened set, or silently replace a repository
   // already referenced by an Auri draft. Publish only after every worker loads.
-  private async restore(roots: string[], version: number) {
+  private async restore(roots: string[], version: number, cache?: Cache) {
     this.check(version);
     if (this.pending || this.linked.size)
       throw new Error('Unlink current repositories before reopening a saved list.');
@@ -317,7 +335,7 @@ export class Repositories {
     op.staged = staged;
     try {
       for (const root of roots) {
-        const candidate = await this.prepare(root, version, op, staged, undefined, true);
+        const candidate = await this.prepare(root, version, op, staged, undefined, true, cache);
         this.check(version);
         staged.set(candidate.info.alias, candidate);
         op.candidate = undefined;
@@ -326,8 +344,8 @@ export class Repositories {
       this.version++;
       this.publish({ alias: '', total: 0 });
     } finally {
-      op.candidate?.close();
-      if (this.linked !== staged) for (const item of staged.values()) item.session.close();
+      this.retire(op.candidate);
+      if (this.linked !== staged) for (const item of staged.values()) this.retire(item.session);
       if (this.pending === op) this.pending = undefined;
     }
   }
@@ -341,6 +359,16 @@ export class Repositories {
     const version = this.version;
     const invalid = new Error('Invalid repository request.');
     if (!req || req.workspace !== primary.session.project.id || req.workspace === 'demo') throw invalid;
+    if (req.kind === 'impact') {
+      const revisions = [primary, ...this.linked.values()].map((item) => [item, item.revision] as const);
+      return linkedImpact(this.list(), req.alias, req.path, async (alias, q) => {
+        const data = (await this.resolve(alias).query(q)) as ReachResult;
+        this.check(version);
+        if (revisions.some(([item, rev]) => rev !== item.revision))
+          throw new Error('Repository changed during impact analysis. Try again.');
+        return data;
+      });
+    }
     if (req.kind === 'find') {
       const { query, mode } = req;
       if (
@@ -374,47 +402,79 @@ export class Repositories {
       this.check(version);
       return { kind: 'entries', entries };
     }
-    if (!['saved', 'save', 'restore', 'forget'].includes(req.kind)) throw invalid;
+    if (!['saved', 'save', 'restore', 'restoreCached', 'clearCache', 'forget'].includes(req.kind))
+      throw invalid;
+    const cache = linkedCache(profile, primary.session.root);
+    const restoring = req.kind === 'restore' || req.kind === 'restoreCached';
     const store = savedLinks(profile, primary.session.root, maxLinked);
     const current = () => this.check(version);
     if (req.kind === 'saved') {
       const saved = (await store.load()).length;
+      const cachedBytes = await cache.bytes();
       current();
-      return { kind: 'links', saved, repos: this.list() };
+      return { kind: 'links', saved, cachedBytes, repos: this.list() };
     }
     if (this.managing || this.pending) throw new Error('Wait for the current repository operation.');
     this.managing = true;
     try {
+      // Wait for unlinked workers to release their SQLite handles before
+      // reopening the same database or removing its files.
+      if (req.kind === 'clearCache' || req.kind === 'restoreCached') {
+        await Promise.all(this.retiring);
+        current();
+      }
+      if (req.kind === 'clearCache') {
+        if ([...this.linked.values()].some((item) => item.cache))
+          throw new Error('Unlink cached repositories before removing their indexes.');
+        const approved = await confirm(
+          'Clear linked indexes?',
+          'Delete all cached linked indexes for this workspace. Saved folder paths and source files will stay in place.',
+        );
+        current();
+        if (approved) await cache.clear(current);
+        return {
+          kind: 'links',
+          saved: (await store.load()).length,
+          repos: this.list(),
+          cachedBytes: approved ? 0 : await cache.bytes(),
+          cancelled: !approved,
+        };
+      }
       const roots =
         req.kind === 'save'
           ? [...this.linked.values()].map((item) => item.session.root)
-          : req.kind === 'restore'
+          : restoring
             ? await store.load()
             : [];
       current();
       if (req.kind !== 'forget') store.check(roots);
-      if (req.kind === 'restore' && this.linked.size)
+      if (restoring && this.linked.size)
         throw new Error('Unlink current repositories before reopening a saved list.');
       const title =
         req.kind === 'save'
           ? 'Remember linked repositories?'
-          : req.kind === 'restore'
-            ? 'Open saved repositories?'
-            : 'Forget saved repositories?';
+          : req.kind === 'restoreCached'
+            ? 'Open and cache linked repositories?'
+            : restoring
+              ? 'Open saved repositories?'
+              : 'Forget saved repositories?';
       const explanation =
         req.kind === 'save'
           ? 'Save these folder paths in your private profile for this workspace. This replaces its previous list. Opening these folders again requires confirmation.'
-          : req.kind === 'restore'
-            ? 'Verify each path before allowing Yggdrasil and Auri to index these folders locally.'
-            : 'Remove the list for this workspace. Current links and repository files will stay in place.';
+          : req.kind === 'restoreCached'
+            ? 'Store paths, symbols, import records and search data derived from source in this private profile until you clear linked indexes. Indexes can contain sensitive information. Verify every folder before continuing.'
+            : restoring
+              ? 'Verify each path before allowing Yggdrasil and Auri to index these folders locally.'
+              : 'Remove the list for this workspace. Current links and repository files will stay in place.';
       const approved = await confirm(title, [explanation, ...roots].join('\n\n'));
       current();
       if (!approved) return { kind: 'links', saved: 0, repos: this.list(), cancelled: true };
       if (req.kind === 'save') await store.save(roots, current);
       else if (req.kind === 'forget') await store.forget(current);
-      else await this.restore(roots, version);
-      this.check(req.kind === 'restore' ? version + 1 : version);
-      return { kind: 'links', saved: roots.length, repos: this.list() };
+      else await this.restore(roots, version, req.kind === 'restoreCached' ? cache : undefined);
+      const cachedBytes = await cache.bytes();
+      this.check(restoring ? version + 1 : version);
+      return { kind: 'links', saved: roots.length, cachedBytes, repos: this.list() };
     } finally {
       this.managing = false;
     }

@@ -38,6 +38,8 @@ vi.mock('../main/session.js', () => ({
     async query(q: unknown) {
       validate(q);
       switch (q.type) {
+        case 'reach':
+          return this.db.reach(q);
         case 'list':
           return this.db.list(q.dir, q.offset, 100);
         case 'investigate':
@@ -255,7 +257,7 @@ describe('multi-repository workspace', () => {
   }
   const approved = async () => true;
   const saved = (
-    kind: 'save' | 'saved' | 'restore' | 'forget',
+    kind: 'save' | 'saved' | 'restore' | 'forget' | 'clearCache',
     confirm: (title: string, detail: string) => Promise<boolean> = approved,
   ) => repos.fleet({ kind, workspace: 'local' }, profile(), confirm);
   it('searches every live checkout and scopes tree navigation to valid alias and directory', async () => {
@@ -295,6 +297,28 @@ describe('multi-repository workspace', () => {
     await repos.updatePrimary(await active.load());
     expect(repos.list()[0].files).toBe(3);
     expect(repos.resolve('r1')).toBe(linked);
+  });
+
+  it('waits for the unlinked SQLite worker to exit before clearing cached files', async () => {
+    await repos.link(library);
+    const worker = repos.resolve('r1');
+    const close = worker.close;
+    let release!: (code: number) => void;
+    const exiting = new Promise<number>((resolve) => {
+      release = resolve;
+    });
+    worker.close = () => {
+      close();
+      return exiting;
+    };
+    repos.unlink('r1');
+    const confirm = vi.fn(approved);
+    const clear = saved('clearCache', confirm);
+    await Promise.resolve();
+    expect(confirm).not.toHaveBeenCalled();
+    release(0);
+    await expect(clear).resolves.toMatchObject({ cachedBytes: 0 });
+    expect(confirm).toHaveBeenCalledTimes(1);
   });
 
   it('saves only after native confirmation, restores to fresh aliases, forgets without unlinking', async () => {
@@ -357,5 +381,52 @@ describe('multi-repository workspace', () => {
     expect(repos.list()).toHaveLength(1);
     await saved('forget');
     expect(readdirSync(profile())).toEqual([]);
+  });
+});
+
+describe('linked package impact', () => {
+  it('connects a package entry to direct and downstream consumers with an exact site', async () => {
+    await repos.link(library);
+    await repos.link(
+      folder('mobile', {
+        'package.json': '{"name":"mobile","main":"index.js"}',
+        'index.js': "import { checkout } from 'shopping-cart';",
+        'cart.test.js': "import './index.js';",
+      }),
+    );
+    const result = await repos.fleet(
+      { workspace: 'local', kind: 'impact', alias: 'r1', path: 'src/bill.ts' },
+      folder('profile'),
+      async () => false,
+    );
+    expect(result).toMatchObject({
+      kind: 'impact',
+      partial: false,
+      groups: [
+        { repo: 'r0', sites: [{ path: 'src/index.ts', line: 1, via: '@org/ledger', provider: 'r1' }] },
+        {
+          repo: 'r2',
+          sites: [
+            { path: 'index.js', via: 'shopping-cart', provider: 'r0' },
+            { path: 'cart.test.js', via: 'index.js', test: true },
+          ],
+        },
+      ],
+    });
+  });
+  it('does not invent edges for ambiguous packages, invalid aliases or unmatched subpaths', async () => {
+    await repos.link(library);
+    await repos.link(folder('other', { 'package.json': '{"name":"@org/ledger"}' }));
+    const req = { workspace: 'local', kind: 'impact' as const, alias: 'r1', path: 'src/bill.ts' };
+    const result = await repos.fleet(req, folder('profile'), async () => false);
+    expect(result).toMatchObject({
+      kind: 'impact',
+      groups: [],
+      notes: [expect.stringContaining('Multiple')],
+    });
+    for (const extra of [{ alias: 'r18' }, { path: '../file' }, { path: 'absent.ts' }])
+      await expect(repos.fleet({ ...req, ...extra }, folder('profile'), async () => false)).rejects.toThrow();
+    for (const seed of [{ name: '../path' }, { name: '*' }, { name: 'a/b' }, { path: '/tmp' }])
+      expect(() => validate({ type: 'reach', seed })).toThrow();
   });
 });

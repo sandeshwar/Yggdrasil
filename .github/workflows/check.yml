@@ -61,6 +61,18 @@ jobs:
       - name: Verify linked checkouts and recorded service requests
         if: runner.os == 'macOS'
         run: node scripts/fleet-smoke.mjs
+      - name: Verify team review and linked impact
+        if: runner.os == 'macOS'
+        run: node scripts/board-smoke.mjs
+      - name: Verify working tree changes and API evidence
+        if: runner.os == 'macOS'
+        run: node scripts/working-smoke.mjs
+      - name: Verify local trace intake and service navigation
+        if: runner.os == 'macOS'
+        run: node scripts/runtime-smoke.mjs
+      - name: Verify Auri incident investigation
+        if: runner.os == 'macOS'
+        run: node scripts/incident-smoke.mjs
       - name: Package and verify Electron security settings
         run: node scripts/package.mjs
       - name: Verify startup of the locked package

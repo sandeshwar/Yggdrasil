@@ -8,6 +8,7 @@ export interface RepoInfo {
   files: number;
   packageName?: string;
   entry?: string;
+  reused?: number;
 }
 
 export interface RepoLink {

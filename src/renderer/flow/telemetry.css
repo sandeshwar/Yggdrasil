@@ -1,0 +1,79 @@
+.trace-intake {
+  padding: 13px 0;
+  margin: 0 0 16px;
+  border-block: 1px solid var(--line);
+  font-size: 13px;
+}
+.trace-line,
+.trace-line strong,
+.trace-setting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--dim);
+}
+.trace-line strong {
+  font-weight: 620;
+  color: var(--ink);
+}
+.trace-line .warning {
+  color: var(--warning);
+}
+.trace-setting {
+  margin: 9px 0;
+  font-weight: 530;
+}
+.trace-setting input {
+  flex: 1 1 240px;
+  min-width: 0;
+  padding: 7px;
+  font: 12px var(--mono);
+  color: var(--body);
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+}
+.trace-counts {
+  margin: 10px 0;
+  font-variant-numeric: tabular-nums;
+}
+.trace-counts > span:first-child {
+  color: var(--body);
+  margin-right: auto;
+}
+.trace-rows {
+  max-height: 180px;
+  border-bottom: 1px solid var(--line);
+}
+.trace-rows button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 112px 68px 82px;
+  gap: 6px;
+  text-align: left;
+  color: var(--body);
+  width: 100%;
+  padding: 8px 4px;
+  border-radius: 0;
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.trace-rows button > span:first-child {
+  color: var(--ink);
+  font-weight: 560;
+}
+.trace-rows button > span:last-child {
+  text-align: right;
+}
+.trace-rows code {
+  font: 11px var(--mono);
+  color: var(--dim);
+}
+@container (max-width:640px) {
+  .trace-rows button {
+    grid-template-columns: minmax(0, 1fr) 68px 74px;
+  }
+  .trace-rows button > span:first-child {
+    grid-column: 1/3;
+  }
+}

@@ -33,8 +33,20 @@ Search is bounded. For each package containing matches, Auri also checks up to t
 
 ## Lifetime and refresh
 
-Each additional checkout uses a separate in-memory index and worker. Unlinking closes its worker. Opening a different workspace or closing the window drops the linked set. A new link receives a fresh alias so an old excerpt cannot silently point to a different checkout.
+Each additional checkout uses a separate worker and defaults to an in-memory index. See [Reuse indexes on disk](#reuse-indexes-on-disk) for the opt-in cache. Unlinking closes its worker. Opening a different workspace or closing the window drops the linked set. A new link receives a fresh alias so an old excerpt cannot silently point to a different checkout.
 
 [Automatic indexing](continuous.md) follows edits in all open checkouts. **Watching** in the status bar pauses or resumes them together. Search results, source previews, package entry points and file counts update as each worker finishes. Auri preserves any excerpts already selected for diagnosis. Use **Compare current lines** to check a selection against the new source.
 
 For recovery, use **Refresh index**. This rebuilds additional indexes one at a time, retaining their aliases. If a refresh fails, the previous index may still show old results. Source previews check the indexed version and reject files that have changed or disappeared. Retry the refresh or unlink the unavailable folder and select it again.
+
+## Reuse indexes on disk
+
+After saving the folder list and unlinking the current set, choose **Reopen with disk cache**. Review the native prompt. Each saved checkout gets a separate SQLite database in a private folder under this workspace's application profile. Reopening checks file stamps, reconciles changes and removals, then displays the number of reused files. The default **Reopen** action continues to build memory-only indexes.
+
+Cached databases contain paths, symbols, import records and searchable data derived from source. Treat them as sensitive and unencrypted. Each primary workspace can keep up to 12 linked databases, with up to three linked at once. **Forget saved links** removes the saved path list. It does not remove the indexes. Unlink cached repositories and use **Clear linked indexes** to delete the linked databases for this workspace, including their SQLite sidecars. The main index and source files remain untouched.
+
+## Follow cross-checkout impact
+
+In **Repositories**, select a file and choose **Impact across repositories**. Yggdrasil follows reverse dependencies within the selected checkout. When that traversal reaches a package entry point, the app checks other indexes for unresolved literal JavaScript or TypeScript imports of its exact root package name. The walk continues across further matching package entry points. Duplicate names, built-in modules, subpath imports and unindexed entries do not create inferred links.
+
+Select a row to inspect the import line. **Likely tests** narrows the list by filename. The original selection stays available through **Back to original file**. Each local traversal visits up to 256 importing files and examines at most 4,000 import records. Results retain one explanation per affected file and at most 256 files per checkout. Partial results can miss paths. Check package versions and runtime configuration separately.

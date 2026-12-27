@@ -19,6 +19,7 @@ import {
   type SourcePoint,
 } from '../../shared/debugger';
 import { base, message, Pending, type Go, useQuery } from '../ui';
+import { SourceMapPanel } from './SourceMapPanel';
 import './debugger.css';
 
 type Props = { workspace: string; bridge: DebugBridge; initial: SourcePoint; go: Go };
@@ -226,6 +227,7 @@ export function LiveDebugger({ workspace, bridge, initial, go }: Props) {
                   </ol>
                 </section>
               )}
+              <SourceMapPanel key={state.connection} frame={pause?.frames[selected]} go={go} />
               <div className="debug-panes">
                 <div>
                   <DebugSource state={state} focus={focus} show={show} busy={busy} run={run} go={go} />

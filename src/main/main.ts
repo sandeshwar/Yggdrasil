@@ -1,4 +1,7 @@
 import { NodeDebugger } from './debugger/index.js';
+import { ReviewBoard } from './board.js';
+import type { BoardRequest } from '../shared/board.js';
+import { TraceReceiver } from './telemetry.js';
 import { AgentFeed } from './feed.js';
 import { combineSystems, type SystemsResult } from '../shared/systems.js';
 import { GitHub } from './github.js';
@@ -37,7 +40,11 @@ function emit(channel: string, data: unknown) {
 }
 const inspector = new NodeDebugger((state) => emit('debug:state', state));
 const feed = new AgentFeed((id) => emit('feed:change', id));
+const telemetry = new TraceReceiver((id) => emit('telemetry:change', id));
+const board = new ReviewBoard();
 function closeConnections() {
+  board.close();
+  telemetry.close();
   inspector.close();
   feed.close();
   github.cancel();
@@ -358,6 +365,47 @@ else
     ipcMain.handle('debug:request', (e, req) => {
       check(e);
       return inspector.request(requireWorkspace(req?.workspace), req);
+    });
+    ipcMain.handle('board:request', (e, req: BoardRequest) => {
+      check(e);
+      const session = requireWorkspace(req?.workspace);
+      const owner = win;
+      if (!owner || req.workspace === 'demo') throw new Error('Open a local workspace first.');
+      function current() {
+        if (win !== owner || requireWorkspace(req.workspace) !== session)
+          throw new Error('Reopen the review board.');
+      }
+      return board.request(req, {
+        current,
+        protectedRoots: () => [data, ...repositories.list().map((r) => repositories.resolve(r.alias).root)],
+        version: async (path) => (await session.query({ type: 'fileVersion', path })) as string,
+        choose: async () => {
+          const { filePaths, canceled } = await dialog.showOpenDialog(owner, {
+            title: 'Select a trusted review folder',
+            properties: ['openDirectory'],
+          });
+          if (canceled || !filePaths[0]) return;
+          current();
+          const answer = await dialog.showMessageBox(owner, {
+            type: 'question',
+            title: 'Connect review board?',
+            message: 'Use a review board in this folder?',
+            detail:
+              'Yggdrasil reads and creates records inside “Yggdrasil reviews”. Anyone with folder access may read or change names, file paths, revision fingerprints and notes. Use a trusted shared folder.\n\n' +
+              filePaths[0],
+            buttons: ['Cancel', 'Connect'],
+            defaultId: 0,
+            cancelId: 0,
+          });
+          if (answer.response === 1) return filePaths[0];
+        },
+      });
+    });
+    ipcMain.handle('telemetry:request', (e, req) => {
+      check(e);
+      requireWorkspace(req?.workspace);
+      if (req.workspace === 'demo') throw new Error('Open a local workspace first.');
+      return telemetry.request(req);
     });
     ipcMain.handle('feed:request', (e, req) => {
       check(e);
