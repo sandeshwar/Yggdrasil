@@ -247,7 +247,7 @@ export function Workbench({
           </button>
           <button className="quick" onClick={() => find({ mode: 'files' })} title="Search workspace">
             <Search size={16} />
-            <span className="clip">Search files, symbols, text…</span>
+            <span className="clip">Search files, symbols, text</span>
             <kbd>{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
           </button>
         </div>

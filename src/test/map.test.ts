@@ -11,6 +11,7 @@ import {
   width,
   zoomAt,
 } from '../renderer/map/layout';
+import { cubeBoundary, cubeFaces } from '../renderer/map/cube';
 import { graphSvg } from '../renderer/map/export';
 import { labelOffsets, neighbors } from '../renderer/map/edges';
 import type { Graph } from '../shared/platform';
@@ -72,7 +73,9 @@ describe('dependency map', () => {
       expect(Math.abs(q.x - size.x / 2) + (q.scale * width) / 2).toBeLessThanOrEqual(size.x / 2);
       expect(Math.abs(q.y - size.y / 2) + (q.scale * height) / 2).toBeLessThanOrEqual(size.y / 2);
       for (let j = 0; j < i; j++) {
-        expect(Math.abs(p.x - positions[j].x) >= width || Math.abs(p.y - positions[j].y) >= height).toBe(true);
+        expect(Math.abs(p.x - positions[j].x) >= width || Math.abs(p.y - positions[j].y) >= height).toBe(
+          true,
+        );
       }
     });
   });
@@ -91,6 +94,41 @@ describe('dependency map', () => {
     expect(new Set(wide.map((p) => p.x)).size).toBeGreaterThan(3);
   });
 
+  it('stacks one-sided branches on portrait screens so names stay legible', () => {
+    const net = topology(
+      graph(
+        9,
+        Array.from({ length: 8 }, (_, i) => [0, i + 1]),
+      ),
+    );
+    for (const size of [
+      { x: 390, y: 632 },
+      { x: 320, y: 512 },
+    ]) {
+      const points = layout(net, 'layers', false, size);
+      expect(new Set(points.slice(1).map((p) => p.x))).toHaveLength(1);
+      const camera = fit(points, size, false, viewDistance(points));
+      expect(camera.zoom).toBeGreaterThan(0.62);
+      for (const p of points) {
+        const q = project(p, camera, viewDistance(points));
+        expect(q.x + (width * q.scale) / 2).toBeLessThan(size.x);
+        expect(q.y + (height * q.scale) / 2).toBeLessThan(size.y - 54);
+      }
+    }
+  });
+
+  it('clips links to flat cube faces as the camera turns', () => {
+    const front = { yaw: 0, pitch: 0 };
+    const side = { yaw: Math.PI / 4, pitch: 0 };
+    const tilted = { yaw: -0.36, pitch: -0.28 };
+    expect(cubeFaces(front)).toHaveLength(1);
+    expect(cubeFaces(side)).toHaveLength(2);
+    expect(cubeFaces(tilted)).toHaveLength(3);
+    expect(cubeBoundary(front)(1, 0)).toBeCloseTo(0.8);
+    expect(cubeBoundary(side)(1, 0)).toBeCloseTo(0.8 * Math.SQRT2);
+    expect(cubeBoundary(side)(0, 1)).toBeCloseTo(0.8);
+  });
+
   it('preserves a fixed zoom anchor and inverts drags in a rotated 3D camera', () => {
     const point = { x: 18, y: -24, z: 58 };
     const camera = { x: 520, y: 370, zoom: 0.79, pitch: 0.88, yaw: -0.27 };
@@ -100,7 +138,11 @@ describe('dependency map', () => {
     expect(zoomed.x).toBeCloseTo(before.x);
     expect(zoomed.y).toBeCloseTo(before.y);
     const delta = dragDelta(59, -11, camera, before.scale);
-    const after = project({ x: point.x + delta.x, y: point.y + delta.y, z: point.z + delta.z }, camera, distance);
+    const after = project(
+      { x: point.x + delta.x, y: point.y + delta.y, z: point.z + delta.z },
+      camera,
+      distance,
+    );
     expect(after.x).toBeCloseTo(before.x + 59);
     expect(after.y).toBeCloseTo(before.y - 11);
     expect(after.z).toBeCloseTo(before.z);
@@ -132,7 +174,8 @@ describe('dependency map', () => {
       const camera = fit(positions, { x: 910, y: 716 }, spatial, viewDistance(positions));
       const projected = positions.map((p) => project(p, camera, viewDistance(positions)));
       const svg = graphSvg(net, projected, camera.zoom, spatial, 0);
-      expect(svg).not.toMatch(/NaN|Infinity/);
+      expect(svg).not.toMatch(/NaN|Infinity|gradient|shadow/i);
+      if (spatial) expect(svg).toContain('<polygon');
       const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
       expect(doc.querySelector('parsererror, script, foreignObject')).toBeNull();
       expect(doc.querySelectorAll('g')).toHaveLength(7);

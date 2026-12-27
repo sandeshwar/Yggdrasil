@@ -125,7 +125,7 @@ function show() {
     height: 950,
     minWidth: 880,
     minHeight: 600,
-    backgroundColor: '#0c1017',
+    backgroundColor: '#fbfbf9',
     show: false,
     webPreferences: {
       preload: join(here, '../../preload/preload/index.js'),

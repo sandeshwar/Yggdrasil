@@ -1,8 +1,9 @@
 import { createRoot } from 'react-dom/client';
 import { Component, type ReactNode } from 'react';
 import { App } from './App';
-import '@fontsource-variable/inter/standard.css';
-import '@fontsource/jetbrains-mono/latin-400.css';
+import '@fontsource-variable/hanken-grotesk/index.css';
+import '@fontsource/ibm-plex-mono/latin-400.css';
+import '@fontsource/ibm-plex-mono/latin-500.css';
 import './styles.css';
 
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {

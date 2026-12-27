@@ -105,7 +105,7 @@ export function Inspector({
         </details>
         <details open>
           <summary>
-            <ArrowDownRight size={16} color="#b69bff" />
+            <ArrowDownRight size={16} color="var(--caller)" />
             Imported by <em>{dependents.length}</em>
           </summary>
           {dependents.map((item) => (
@@ -124,7 +124,7 @@ export function Inspector({
         </details>
         <details open>
           <summary>
-            <Braces size={15} color="#edc678" />
+            <Braces size={15} color="var(--ink)" />
             Symbols <em>{symbols.length}</em>
           </summary>
           {symbols.map((item, i) => (

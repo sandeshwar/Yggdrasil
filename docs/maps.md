@@ -2,7 +2,7 @@
 
 Open a workspace, select **Map** and choose a file from the explorer. In the demo, open `src/App.tsx`, select `LoginForm.tsx` on the map and inspect its imports. Double-click `LoginForm.tsx` to center the next investigation on that file. Use **Back** to return.
 
-Every arrow points from a file that imports something to the file it imports. The map highlights outgoing imports in mint and incoming dependencies in purple. Hover a node to preview its connections without changing the inspector. Neutral links show other resolved imports within the current result. Arrow direction is authoritative, even when neighboring nodes share a column.
+Every arrow points from a file that imports something to the file it imports. The map highlights outgoing imports in vermilion and incoming dependencies in blue. Hover a node to preview its connections without changing the inspector. Neutral links show other resolved imports within the current result. Arrow direction is authoritative, even when neighboring nodes share a column.
 
 ## Choosing the scope
 
@@ -31,7 +31,7 @@ Folder views combine multiple links in the same direction between the same two g
 
 Tab enters the map at the selection or first path. Tab again to reach the view controls. Click the zoom percentage to return to 100%. **Fit graph** reframes the current positions. **Reset map** also discards manual node placement. Changes to the mode, layout or graph scope start a fresh layout. Moving a node only changes the view.
 
-**Layers** uses dependency order and puts one-hop neighborhoods around their hub. Large graphs fold across columns to keep labels readable. **Cluster** draws connected files together. Click the current layout button to switch. **3D** uses perspective projection and an orbit camera with a reference grid. The floor and depth convey spatial relationships in the layout. Distance has no execution-time meaning. When labels collide, hover a node or use arrow keys to reveal its name.
+**Layers** uses dependency order and puts one-hop neighborhoods around their hub. On narrow screens, a file with only imports or only dependents sits beside a single stack of neighbors. Large graphs fold across columns to keep labels readable. **Cluster** draws connected files together. Click the current layout button to switch. **3D** uses perspective projection and an orbit camera with a reference grid. Each block rotates with the scene, with solid colors distinguishing its faces. The floor and depth convey spatial relationships in the layout. Distance has no execution-time meaning. When labels collide, hover a node or use arrow keys to reveal its name.
 
 The download icon in the canvas controls saves the full current layout to SVG, including nodes outside the visible area. For 3D it captures the current camera angle as a flat projection. The main **Export** menu offers JSON, Mermaid and PlantUML. Review paths in exported diagrams before sharing them.
 

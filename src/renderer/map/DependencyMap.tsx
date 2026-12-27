@@ -26,6 +26,7 @@ import {
   Waypoints,
 } from 'lucide-react';
 import type { Graph } from '../../shared/platform';
+import { cubeFaces } from './cube';
 import { languageColor } from '../theme';
 import {
   dragDelta,
@@ -40,7 +41,7 @@ import {
   type Point,
   type Vec3,
 } from './layout';
-import { callers, drawEdges, imports, neighbors, radius, labelOffsets } from './edges';
+import { drawEdges, neighbors, radius, labelOffsets } from './edges';
 import { graphSvg, downloadGraph } from './export';
 import { describeNode, isFolder } from './folders';
 import './map.css';
@@ -84,12 +85,11 @@ function FileIcon({ language }: { language: string }) {
   if (language === 'Folder')
     return (
       <span className="ym-icon ym-folder">
-        <Folder size={17} fill="#ffc76942" />
+        <Folder size={24} />
       </span>
     );
-  const color = languageColor(language);
   return (
-    <span className="ym-icon" style={{ color, backgroundColor: color + '17' }}>
+    <span className="ym-icon ym-document">
       {abbreviations[language] ?? (language === 'JSON' ? <Braces size={16} /> : <FileText size={15} />)}
     </span>
   );
@@ -248,22 +248,25 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
     setMoving(false);
   }
 
-  const dot = 22 * 2 ** (Math.log2(camera.zoom) % 0.35);
+  const faces = spatial ? cubeFaces(camera) : [];
+  const dot = 20 * 2 ** (Math.log2(camera.zoom) % 0.35);
   const labels = spatial ? labelOffsets(net, projected, focus) : undefined;
   const grid = spatial
-    ? { backgroundImage: 'radial-gradient(ellipse at center, #101923, transparent 75%)' }
+    ? undefined
     : {
-        backgroundSize: `${dot}px ${dot}px`,
+        backgroundSize: `${dot * 5}px ${dot * 5}px`,
         backgroundPosition: `${camera.x}px ${camera.y}px`,
       };
-  const spatialOrder = spatial ? projected.map((_, i) => i).sort((a, b) => projected[a].z - projected[b].z) : [];
+  const spatialOrder = spatial
+    ? projected.map((_, i) => i).sort((a, b) => projected[a].z - projected[b].z)
+    : [];
   const nextLayout = style === 'layers' ? 'Cluster' : 'Layers';
   const help = spatial ? 'Drag to rotate · Shift + drag to pan' : 'Drag to pan · Double-click to focus';
 
   return (
     <div className="ym-map">
       <div
-        className={`ym-scene${camera.zoom < 0.76 ? ' ym-compact' : ''}${moving ? ' ym-moving' : ''}`}
+        className={`ym-scene${spatial ? ' ym-spatial' : ''}${camera.zoom < 0.76 ? ' ym-compact' : ''}${moving ? ' ym-moving' : ''}`}
         ref={scene}
         style={grid}
         tabIndex={net.nodes.length ? -1 : 0}
@@ -281,7 +284,7 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
           const p = projected[i];
           const { name, subtitle } = describeNode(net.nodes[i]);
           const folder = isFolder(net.nodes[i]);
-          const color = folder ? '#ffc769' : languageColor(language);
+          const color = folder ? '#99600c' : languageColor(language);
           const isSelected = path === selected;
           const isHovered = (keyboard ?? hover) === i;
           const muted = focus >= 0 && !active.has(i);
@@ -330,7 +333,12 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
             >
               {spatial ? (
                 <>
-                  {folder && r >= 9 && <Folder size={r} color="#42260a" />}{' '}
+                  <svg className="ym-block" viewBox="-1 -1 2 2" aria-hidden="true">
+                    {faces.map(({ points, axis }) => (
+                      <polygon key={axis} className={'axis-' + axis} points={points} />
+                    ))}
+                  </svg>
+                  {folder && r >= 9 && <Folder size={r} color="white" />}
                   {offset && (
                     <span className="ym-tag" style={{ marginLeft: offset.x, marginTop: offset.y }}>
                       {name}
@@ -378,8 +386,8 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
         </button>
       </div>
       <div className="ym-legend">
-        <span style={{ color: imports }}>Imports</span>
-        <span style={{ color: callers }}>Imported by</span>
+        <span className="ym-import">Imports</span>
+        <span className="ym-caller">Imported by</span>
       </div>
       <div className="ym-tip">
         {spatial ? <Orbit /> : <Move3D />}
@@ -411,7 +419,7 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
           title="Export full map as SVG"
           aria-label="Export map as SVG"
           disabled={!net.nodes.length}
-          onClick={() => downloadGraph(graphSvg(net, projected, camera.zoom, spatial, focus))}
+          onClick={() => downloadGraph(graphSvg(net, projected, camera.zoom, spatial, focus, camera))}
         >
           <Download />
         </button>

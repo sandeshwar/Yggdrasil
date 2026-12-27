@@ -1,3 +1,4 @@
+import mark from './brand.svg';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { FileText, FileCode2, FileJson, Braces, Hash, X, LoaderCircle } from 'lucide-react';
 import type { Query, Results } from '../shared/platform';
@@ -52,26 +53,7 @@ export function Pending({ error }: { error?: string }) {
   );
 }
 export function Logo() {
-  return (
-    <svg width="27" height="31" viewBox="0 0 28 32" fill="none" aria-hidden="true">
-      <path
-        d="m3 11 11 8 11-8M14 3v25m-7 1 7-5 7 5M8 6l6 5 6-5"
-        stroke="#5ee3b0"
-        strokeWidth="2.4"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-      />
-      {[
-        [3, 11],
-        [25, 11],
-        [14, 3],
-        [8, 6],
-        [20, 6],
-      ].map(([cx, cy]) => (
-        <circle key={cx} cx={cx} cy={cy} r="2.1" fill="#5ee3b0" />
-      ))}
-    </svg>
-  );
+  return <img src={mark} width="29" height="29" alt="" />;
 }
 export function FileMark({ lang }: { lang: string }) {
   const color = languageColor(lang);

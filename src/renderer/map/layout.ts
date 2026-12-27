@@ -11,6 +11,8 @@ const column = 266;
 const initialYaw = -0.36,
   initialPitch = -0.28;
 
+export const initialOrientation = { yaw: initialYaw, pitch: initialPitch };
+
 // All layout work runs on the bounded neighborhood returned by the index.
 // Keep coordinates stable when only the inspector selection changes.
 export function topology(graph: Graph) {
@@ -27,7 +29,10 @@ export function topology(graph: Graph) {
     outgoing[a].add(b);
     incoming[b].add(a);
   }
-  return { nodes, ids, incoming, outgoing, links };
+  const hub = nodes.findIndex(
+    (_, i) => new Set([...incoming[i], ...outgoing[i]].filter((j) => j !== i)).size === nodes.length - 1,
+  );
+  return { nodes, ids, incoming, outgoing, links, hub };
 }
 export type Network = ReturnType<typeof topology>;
 
@@ -126,22 +131,31 @@ function layers(net: Network, viewport: Point): Vec3[] {
   const { nodes, incoming, outgoing } = net;
   // A one-hop fan is easier to read around a central hub. Put callers
   // on the left and imports on the right, splitting one-sided fans.
-  const center = nodes.findIndex(
-    (_, i) => new Set([...incoming[i], ...outgoing[i]].filter((j) => j !== i)).size === nodes.length - 1,
-  );
+  const center = net.hub;
   if (nodes.length > 11) return folded(net, center, viewport);
   if (center >= 0 && nodes.length >= 4) {
     const positions: Vec3[] = [];
     positions[center] = { x: 0, y: 0, z: 0 };
     const left = [...incoming[center]].filter((i) => i !== center);
     const right = [...outgoing[center]].filter((i) => i !== center && !incoming[center].has(i));
+    // On portrait screens use a single stack opposite the hub. This keeps
+    // filenames large enough to read without panning to see the other side.
+    if (viewport.x < 570 && viewport.y >= viewport.x * 0.92 && (!left.length || !right.length)) {
+      const side = left.length ? left : right;
+      const gap = Math.max(72, Math.min(104, (viewport.y - 180) / (side.length - 1)));
+      side.forEach((i, j) => {
+        positions[i] = { x: left.length ? -242 : 242, y: (j - (side.length - 1) / 2) * gap, z: 0 };
+      });
+      return positions;
+    }
     if (!left.length) left.push(...right.splice(0, Math.floor(right.length / 2)));
     if (!right.length) right.push(...left.splice(0, Math.floor(left.length / 2)));
     [left, right].forEach((side, index) =>
       side.forEach((i, j) => {
         const offset = j - (side.length - 1) / 2;
-        const y = offset * Math.max(82, Math.min(148, 460 / (side.length - 1)));
-        positions[i] = { x: (index ? 1 : -1) * (column + 10 - Math.abs(y) * 0.16), y, z: 0 };
+        const span = Math.max(280, Math.min(444, viewport.y - 220));
+        const y = offset * Math.max(82, Math.min(132, span / (side.length - 1)));
+        positions[i] = { x: (index ? 1 : -1) * column, y, z: 0 };
       }),
     );
     return positions;
@@ -249,7 +263,7 @@ export function layout(net: Network, style: Layout, spatial: boolean, viewport: 
     const embedded = embed(net, spatial);
     return spatial ? separate(embedded) : embedded;
   }
-  const p = layers(net, viewport);
+  const p = layers(net, spatial ? { x: 850, y: 690 } : viewport);
   if (!spatial) return p;
   return separate(
     p.map(({ x, y }, i) => ({
@@ -302,7 +316,7 @@ export function fit(points: Vec3[], size: Point, spatial: boolean, distance: num
     0.05,
     Math.min(
       spatial ? 1.5 : 1.1,
-      (size.x - (spatial ? 140 : 60)) / (right - left + (spatial ? 42 : width)),
+      (size.x - (spatial ? 140 : Math.min(96, size.x * 0.14))) / (right - left + (spatial ? 42 : width)),
       (size.y - 142) / (bottom - top + height),
     ),
   );

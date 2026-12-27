@@ -77,7 +77,7 @@ function Branch({
               {file.directory ? (
                 <>
                   <ChevronRight size={13} className={open ? 'down' : ''} />
-                  <Icon size={16} color="#8d9eb8" />
+                  <Icon size={16} className="tree-folder" />
                 </>
               ) : (
                 <>

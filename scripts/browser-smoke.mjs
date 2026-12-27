@@ -25,10 +25,28 @@ try {
   page.setDefaultTimeout(10000);
   const button = (name) => page.getByRole('button', { name, exact: true });
   const clickTab = (name) => page.locator('.tabs').getByText(name).click();
+  const checkSurfaces = async () => {
+    const violations = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('body *'))
+        .filter((el) => {
+          if (!el.getClientRects().length) return false;
+          const style = getComputedStyle(el);
+          return (
+            /gradient/i.test(style.backgroundImage) ||
+            style.boxShadow !== 'none' ||
+            style.textShadow !== 'none'
+          );
+        })
+        .map((el) => el.tagName + '.' + el.className),
+    );
+    assert.deepEqual(violations, []);
+  };
   await page.goto(endpoint);
   await page.locator('.ym-card[aria-label="src/App.tsx"]').waitFor();
+  await checkSurfaces();
   await button('3D').click();
   await page.locator('.ym-orb').first().waitFor();
+  await checkSurfaces();
   const [exported] = await Promise.all([page.waitForEvent('download'), button('Export map as SVG').click()]);
   assert.match(exported.suggestedFilename(), /\.svg$/);
   assert.equal(await exported.failure(), null);
@@ -36,6 +54,7 @@ try {
   await page.locator('select[aria-label="Map scope"]').selectOption('2');
   await page.locator('.ym-card[aria-label="src/utils.ts"]').waitFor();
   await page.keyboard.press('Control+k');
+  await checkSurfaces();
   await page.getByText('Symbols', { exact: true }).first().click();
   await page.locator('.search-input input').fill('Counter');
   await page.locator('.hits .current b').getByText('Counter', { exact: true }).first().waitFor();
@@ -44,6 +63,7 @@ try {
   assert.match(await page.locator('.cm-activeLine').innerText(), /Counter/);
   await page.keyboard.press('Control+f');
   await page.locator('.cm-search').waitFor();
+  await checkSurfaces();
   await page.keyboard.press('Escape');
   await page.getByTitle('Stack trace', { exact: true }).click();
   assert.ok(await page.locator('textarea').evaluate((node) => node === document.activeElement));
@@ -62,6 +82,7 @@ try {
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(recording)),
   });
+  await checkSurfaces();
   await button('Open source').click();
   await page.locator('.cm-activeLine').waitFor();
   assert.match(await page.locator('.cm-activeLine').innerText(), /App/);
@@ -71,6 +92,7 @@ try {
   await clickTab('Map');
   await page.locator('.ym-card').first().waitFor();
   assert.equal(await page.locator('aside:visible').count(), 0);
+  await checkSurfaces();
   await page.setViewportSize({ width: 1260, height: 780 });
   await page.locator('.explorer').waitFor();
   await mkdir(path.join(fixture, 'lib'));
@@ -89,6 +111,7 @@ try {
   await page.locator('.ym-card[aria-label="lib/orders.py"]').click();
   await clickTab('Impact');
   await page.locator('.insights .file-link').getByText('main.py', { exact: true }).waitFor();
+  await checkSurfaces();
   const results = await page.evaluate(() =>
     window.yggdrasil.query({ type: 'search', mode: 'text', query: 'should_be_excluded' }),
   );

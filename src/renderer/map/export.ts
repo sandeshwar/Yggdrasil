@@ -1,5 +1,6 @@
 import { type DisplayNode, type EdgeSurface, paint, radius, labelOffsets, imports } from './edges';
-import { height, width, type Network } from './layout';
+import { cubeFaces, type Orientation } from './cube';
+import { height, width, initialOrientation, type Network } from './layout';
 import { describeNode, isFolder } from './folders';
 import { languageColor } from '../theme';
 
@@ -11,7 +12,13 @@ function safe(text: string) {
     .replaceAll('>', '&gt;');
 }
 
-function edges(net: Network, nodes: DisplayNode[], spatial: boolean, focus: number) {
+function edges(
+  net: Network,
+  nodes: DisplayNode[],
+  spatial: boolean,
+  focus: number,
+  orientation: Orientation,
+) {
   let path = '';
   const out: string[] = [];
   const xy = (...values: number[]) => values.map((n) => +n.toFixed(2)).join(' ');
@@ -45,13 +52,20 @@ function edges(net: Network, nodes: DisplayNode[], spatial: boolean, focus: numb
       out.push(`<path d="${path}" fill="${this.fillStyle}" opacity="${this.globalAlpha}"/>`);
     },
   };
-  paint(surface, net, nodes, spatial, focus);
+  paint(surface, net, nodes, spatial, focus, orientation);
   return out.join('');
 }
 
 // Keep the whole graph in the export, including areas outside the viewport.
 // Normalize the fit zoom so vector labels remain legible at any screen size.
-export function graphSvg(net: Network, projected: DisplayNode[], zoom: number, spatial: boolean, focus: number) {
+export function graphSvg(
+  net: Network,
+  projected: DisplayNode[],
+  zoom: number,
+  spatial: boolean,
+  focus: number,
+  orientation: Orientation = initialOrientation,
+) {
   if (!projected.length) throw new Error('No nodes to export');
   const xs = projected.map((p) => p.x);
   const ys = projected.map((p) => p.y);
@@ -67,6 +81,7 @@ export function graphSvg(net: Network, projected: DisplayNode[], zoom: number, s
   }));
   const labels = spatial ? labelOffsets(net, nodes, focus) : undefined;
   const order = nodes.map((_, i) => i).sort((i, j) => nodes[i].z - nodes[j].z);
+  const faces = spatial ? cubeFaces(orientation) : [];
   const markup = order.map((i) => {
     const { x, y } = nodes[i];
     const { language, path } = net.nodes[i];
@@ -74,23 +89,32 @@ export function graphSvg(net: Network, projected: DisplayNode[], zoom: number, s
     const { name, subtitle } = describeNode(net.nodes[i]);
     const basename = limit(name);
     const folder = limit(subtitle);
-    const color = isFolder(net.nodes[i]) ? '#ffc769' : languageColor(language);
-    const border = focus === i ? imports : '#344153';
+    const color = isFolder(net.nodes[i]) ? '#99600c' : languageColor(language);
+    const selected = focus === i;
+    const tint = selected ? imports : color;
     const tag = labels?.get(i);
+    const scale = radius(net, i, nodes[i]);
+    const block = faces
+      .map(({ points, axis }) => {
+        const polygon = `<polygon transform="scale(${scale})" points="${points}"`;
+        return `${polygon} fill="${tint}" stroke="${tint}" stroke-width=".04"/>
+        ${polygon} fill="${axis === 0 ? 'black' : 'white'}" opacity="${[0.24, 0.58, 0][axis]}"/>`;
+      })
+      .join('');
     const shape = spatial
       ? `
-      <circle r="${radius(net, i, nodes[i])}" fill="${color}" stroke="${border}" stroke-width="2"/>
-      ${tag ? `<text x="${tag.x}" y="${tag.y + 4}" text-anchor="middle" stroke="#0c1017" stroke-width="4" paint-order="stroke">${basename}</text>` : ''}`
-      : `<rect x="${-width / 2}" y="${-height / 2}" width="${width}" height="${height}" rx="8" fill="#141a24" stroke="${border}"/>
-      <circle cx="-72" r="5" fill="${color}"/>
-      <text x="-59" y="-2" font-weight="bold">${basename}</text>
-      <text x="-59" y="15" font-size="11" fill="#92a0b5">${folder}</text>`;
+      ${block}
+      ${tag ? `<text x="${tag.x}" y="${tag.y + 4}" text-anchor="middle" stroke="#f4f5f1" stroke-width="4" paint-order="stroke">${basename}</text>` : ''}`
+      : `<rect x="${-width / 2}" y="${-height / 2}" width="${width}" height="${height}" rx="4" fill="${selected ? '#1c1e1c' : 'white'}" stroke="#8a8e85"/>
+      <circle cx="-72" r="5" fill="${tint}"/>
+      <text x="-59" y="-2" fill="${selected ? 'white' : '#1c1e1c'}" font-weight="bold">${basename}</text>
+      <text x="-59" y="15" font-size="11" fill="${selected ? '#d2d5cf' : '#595c56'}">${folder}</text>`;
     return `<g transform="translate(${x},${y})"><title>${safe(path)}</title>${shape}</g>`;
   });
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="sans-serif" font-size="12" fill="#e5ebf5">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="sans-serif" font-size="12" fill="#1c1e1c">
     <title>Yggdrasil dependency graph</title>
-    <rect width="100%" height="100%" fill="#0c1017"/>
-    ${edges(net, nodes, spatial, focus)}
+    <rect width="100%" height="100%" fill="#f4f5f1"/>
+    ${edges(net, nodes, spatial, focus, orientation)}
     ${markup.join('')}
   </svg>`;
 }

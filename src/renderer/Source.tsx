@@ -10,11 +10,24 @@ import {
 import { LanguageDescription, bracketMatching } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import { Compartment, EditorState } from '@codemirror/state';
-import { oneDark } from '@codemirror/theme-one-dark';
+import { tags } from '@lezer/highlight';
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
 import { ChevronLeft, ChevronRight, Search, WholeWord, WrapText } from 'lucide-react';
 import type { Detail } from '../shared/platform';
 import { number, Pending, useQuery, type Go } from './ui';
+
+const sourceColors = HighlightStyle.define([
+  { tag: [tags.keyword, tags.modifier, tags.operatorKeyword], color: '#a3311c' },
+  {
+    tag: [tags.function(tags.variableName), tags.function(tags.propertyName), tags.tagName],
+    color: '#2352a0',
+  },
+  { tag: [tags.typeName, tags.className, tags.number, tags.bool, tags.atom], color: '#75408a' },
+  { tag: [tags.string, tags.regexp, tags.attributeValue], color: '#17654f' },
+  { tag: [tags.comment, tags.meta], color: '#686962' },
+  { tag: tags.invalid, textDecoration: 'underline wavy #ba3210' },
+]);
 
 const block = 500;
 function Code({
@@ -47,7 +60,7 @@ function Code({
         EditorState.readOnly.of(true),
         EditorView.editable.of(false),
         EditorView.contentAttributes.of({ 'aria-label': 'Source code', tabindex: '0' }),
-        oneDark,
+        syntaxHighlighting(sourceColors),
         lineNumbers({ formatNumber: (n) => String(n + start - 1) }),
         language.of([]),
         wrapConfig.of(wrap ? EditorView.lineWrapping : []),

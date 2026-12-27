@@ -1,3 +1,4 @@
+import { cubeBoundary, type Orientation } from './cube';
 import { height, width, project, type Camera, type Network, type Point, type Vec3 } from './layout';
 
 // Both Canvas and SVG use exactly the same routed paths.
@@ -17,9 +18,9 @@ export type EdgeSurface = Pick<
 >;
 
 export type DisplayNode = Vec3 & { scale: number };
-export const imports = '#5ee3b0';
-export const callers = '#b098ff';
-const neutral = '#60748d';
+export const imports = '#ee481f';
+export const callers = '#3557ac';
+const neutral = '#656965';
 
 export function neighbors(net: Network, focus: number) {
   return new Set([focus, ...(net.outgoing[focus] ?? []), ...(net.incoming[focus] ?? [])]);
@@ -68,6 +69,7 @@ function layeredEdge(
   j: number,
   color: string,
   route: boolean,
+  hub?: DisplayNode,
 ) {
   const a = nodes[i],
     b = nodes[j];
@@ -80,9 +82,9 @@ function layeredEdge(
     return;
   }
   if (Math.abs(a.x - b.x) <= w * 2 + arrow) {
-    const dir = Math.sign(b.y - a.y) || 1;
+    const dir = hub && Math.abs(hub.x - a.x) > w * 2 ? Math.sign(a.x - hub.x) : Math.sign(b.y - a.y) || 1;
     const outside = dir * w;
-    const k = dir * Math.max(w * 0.36, Math.min(w * 0.78, Math.abs(a.y - b.y) * 0.22));
+    const k = dir * Math.max(w * 0.25, Math.min(w * 0.385, Math.abs(a.y - b.y) * 0.14));
     line(
       ctx,
       { x: a.x + outside, y: a.y },
@@ -95,8 +97,11 @@ function layeredEdge(
     return;
   }
   const dir = Math.sign(b.x - a.x);
-  const start = { x: a.x + dir * w, y: a.y };
-  const end = { x: b.x - dir * w, y: b.y };
+  // Fan paths emerge separately from the hub so the direction remains
+  // visible even where several dependencies leave on the same side.
+  const portOffset = Math.tanh((b.y - a.y) / (h * 6)) * h * 0.8;
+  const start = { x: a.x + dir * w, y: a.y + portOffset };
+  const end = { x: b.x - dir * w, y: b.y + (hub ? h * 0.43 : 0) };
   const span = end.x - start.x;
   const control = Math.min(Math.abs(span) * 0.57, w * 1.25) * dir;
   if (route && Math.abs(span) > w * 3) {
@@ -131,10 +136,18 @@ function layeredEdge(
     );
     return;
   }
-  line(ctx, start, end, { x: start.x + control, y: a.y }, { x: end.x - control, y: b.y }, color, arrow);
+  line(ctx, start, end, { x: start.x + control, y: start.y }, { x: end.x - control, y: end.y }, color, arrow);
 }
 
-function spatialEdge(ctx: EdgeSurface, net: Network, nodes: DisplayNode[], i: number, j: number, color: string) {
+function spatialEdge(
+  ctx: EdgeSurface,
+  net: Network,
+  nodes: DisplayNode[],
+  i: number,
+  j: number,
+  color: string,
+  boundary: ReturnType<typeof cubeBoundary>,
+) {
   const a = nodes[i],
     b = nodes[j];
   if (i === j) {
@@ -152,11 +165,12 @@ function spatialEdge(ctx: EdgeSurface, net: Network, nodes: DisplayNode[], i: nu
   }
   const length = Math.hypot(b.x - a.x, b.y - a.y);
   if (!length) return;
-  const r1 = radius(net, i, a),
-    r2 = radius(net, j, b);
-  if (length < r1 + r2 + 6) return;
   const dx = (b.x - a.x) / length,
     dy = (b.y - a.y) / length;
+  const extent = boundary(dx, dy);
+  const r1 = radius(net, i, a) * extent,
+    r2 = radius(net, j, b) * extent;
+  if (length < r1 + r2 + 6) return;
   const mid = { x: (a.x + b.x) / 2 - dy * length * 0.09, y: (a.y + b.y) / 2 + dx * length * 0.09 };
   line(
     ctx,
@@ -176,13 +190,9 @@ function floor(ctx: CanvasRenderingContext2D, camera: Camera, distance: number) 
   const ground = (x: number, z: number) =>
     project({ x: x * unit, y: distance * 0.33, z: z * unit }, camera, distance);
   const extent = 8;
-  const middle = ground(0, 0);
-  const fade = ctx.createRadialGradient(middle.x, middle.y, 0, middle.x, middle.y, distance * camera.zoom * 0.59);
-  fade.addColorStop(0, '#364456');
-  fade.addColorStop(1, '#36445600');
-  ctx.globalAlpha = 0.58;
+  ctx.globalAlpha = 1;
   ctx.lineWidth = 0.8;
-  ctx.strokeStyle = fade;
+  ctx.strokeStyle = '#d6d9d2';
   ctx.beginPath();
   for (let i = -extent; i <= extent; i++) {
     const a = ground(i, -extent),
@@ -217,32 +227,50 @@ export function drawEdges(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, size.x, size.y);
   if (spatial) floor(ctx, camera, distance);
-  paint(ctx, net, nodes, spatial, focus);
+  paint(ctx, net, nodes, spatial, focus, camera);
 }
 
-export function paint(ctx: EdgeSurface, net: Network, nodes: DisplayNode[], spatial: boolean, focus: number) {
+export function paint(
+  ctx: EdgeSurface,
+  net: Network,
+  nodes: DisplayNode[],
+  spatial: boolean,
+  focus: number,
+  orientation: Orientation,
+) {
+  const boundary = spatial ? cubeBoundary(orientation) : null;
   // Paint highlighted edges last so bundles never obscure the active path.
   for (const highlighted of [false, true]) {
     for (const [i, j, weight] of net.links) {
       if ((i === focus || j === focus) !== highlighted) continue;
       const color = i === focus ? imports : j === focus ? callers : neutral;
       ctx.lineWidth = (highlighted ? 1.65 : 1.25) + Math.min(2.8, Math.log2(Math.max(weight, 1)) * 0.42);
-      ctx.globalAlpha = highlighted ? 0.9 : focus < 0 ? 0.78 : 0.34;
-      if (spatial) spatialEdge(ctx, net, nodes, i, j, color);
-      else layeredEdge(ctx, nodes, i, j, color, highlighted || net.links.length < 350);
+      ctx.globalAlpha = highlighted ? 1 : focus < 0 ? 0.8 : 0.43;
+      if (boundary) spatialEdge(ctx, net, nodes, i, j, color, boundary);
+      else
+        layeredEdge(
+          ctx,
+          nodes,
+          i,
+          j,
+          color,
+          highlighted || net.links.length < 350,
+          i === net.hub || j === net.hub ? undefined : nodes[net.hub],
+        );
     }
   }
 }
 
 type Box = { x: number; y: number; halfW: number; halfH: number };
-export const tagWidth = (path: string) => Math.min(130, 16 + path.slice(path.lastIndexOf('/') + 1).length * 7.5);
+export const tagWidth = (path: string) =>
+  Math.min(130, 16 + path.slice(path.lastIndexOf('/') + 1).length * 7.5);
 
 // Keep the foreground readable. Labels that no longer fit while orbiting
 // become visible on pointer hover, keyboard focus, or zoom.
 export function labelOffsets(net: Network, nodes: DisplayNode[], focus: number) {
   const result = new Map<number, Point>();
   const occupied: Box[] = nodes.map((p, i) => {
-    const r = radius(net, i, p);
+    const r = radius(net, i, p) * 1.22;
     return { x: p.x, y: p.y, halfW: r, halfH: r };
   });
   const priority = neighbors(net, focus);
