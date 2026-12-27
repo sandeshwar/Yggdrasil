@@ -1,8 +1,8 @@
-import { type DisplayNode, type EdgeSurface, paint, radius, labelOffsets, imports } from './edges';
+import { type DisplayNode, type EdgeSurface, paint, radius, labelOffsets } from './edges';
 import { cubeFaces, type Orientation } from './cube';
 import { height, width, initialOrientation, type Network } from './layout';
 import { describeNode, isFolder } from './folders';
-import { languageColor } from '../theme';
+import { languageColor, themes, type Scheme, type ThemeColors } from '../theme';
 
 function safe(text: string) {
   return text
@@ -18,6 +18,7 @@ function edges(
   spatial: boolean,
   focus: number,
   orientation: Orientation,
+  colors: ThemeColors,
 ) {
   let path = '';
   const out: string[] = [];
@@ -52,7 +53,7 @@ function edges(
       out.push(`<path d="${path}" fill="${this.fillStyle}" opacity="${this.globalAlpha}"/>`);
     },
   };
-  paint(surface, net, nodes, spatial, focus, orientation);
+  paint(surface, net, nodes, spatial, focus, orientation, colors);
   return out.join('');
 }
 
@@ -65,7 +66,9 @@ export function graphSvg(
   spatial: boolean,
   focus: number,
   orientation: Orientation = initialOrientation,
+  scheme: Scheme = 'light',
 ) {
+  const colors = themes[scheme];
   if (!projected.length) throw new Error('No nodes to export');
   const xs = projected.map((p) => p.x);
   const ys = projected.map((p) => p.y);
@@ -89,9 +92,9 @@ export function graphSvg(
     const { name, subtitle } = describeNode(net.nodes[i]);
     const basename = limit(name);
     const folder = limit(subtitle);
-    const color = isFolder(net.nodes[i]) ? '#99600c' : languageColor(language);
+    const color = isFolder(net.nodes[i]) ? colors.folder : languageColor(language, scheme);
     const selected = focus === i;
-    const tint = selected ? imports : color;
+    const tint = selected ? colors.signal : color;
     const tag = labels?.get(i);
     const scale = radius(net, i, nodes[i]);
     const block = faces
@@ -104,17 +107,17 @@ export function graphSvg(
     const shape = spatial
       ? `
       ${block}
-      ${tag ? `<text x="${tag.x}" y="${tag.y + 4}" text-anchor="middle" stroke="#f4f5f1" stroke-width="4" paint-order="stroke">${basename}</text>` : ''}`
-      : `<rect x="${-width / 2}" y="${-height / 2}" width="${width}" height="${height}" rx="4" fill="${selected ? '#1c1e1c' : 'white'}" stroke="#8a8e85"/>
+      ${tag ? `<text x="${tag.x}" y="${tag.y + 4}" text-anchor="middle" stroke="${colors.paper}" stroke-width="4" paint-order="stroke">${basename}</text>` : ''}`
+      : `<rect x="${-width / 2}" y="${-height / 2}" width="${width}" height="${height}" rx="4" fill="${selected ? colors.ink : colors.panel}" stroke="${colors.outline}"/>
       <circle cx="-72" r="5" fill="${tint}"/>
-      <text x="-59" y="-2" fill="${selected ? 'white' : '#1c1e1c'}" font-weight="bold">${basename}</text>
-      <text x="-59" y="15" font-size="11" fill="${selected ? '#d2d5cf' : '#595c56'}">${folder}</text>`;
+      <text x="-59" y="-2" fill="${selected ? colors.inverse : colors.ink}" font-weight="bold">${basename}</text>
+      <text x="-59" y="15" font-size="11" fill="${selected ? colors.secondary : colors.dim}">${folder}</text>`;
     return `<g transform="translate(${x},${y})"><title>${safe(path)}</title>${shape}</g>`;
   });
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="sans-serif" font-size="12" fill="#1c1e1c">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="sans-serif" font-size="12" fill="${colors.ink}">
     <title>Yggdrasil dependency graph</title>
-    <rect width="100%" height="100%" fill="#f4f5f1"/>
-    ${edges(net, nodes, spatial, focus, orientation)}
+    <rect width="100%" height="100%" fill="${colors.paper}"/>
+    ${edges(net, nodes, spatial, focus, orientation, colors)}
     ${markup.join('')}
   </svg>`;
 }

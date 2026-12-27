@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { Component, type ReactNode } from 'react';
+import { AppearanceProvider, initializeTheme } from './Appearance';
 import { App } from './App';
 import '@fontsource-variable/hanken-grotesk/index.css';
 import '@fontsource/ibm-plex-mono/latin-400.css';
@@ -25,6 +26,7 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   }
 }
 
+const initialTheme = initializeTheme();
 const root = createRoot(document.getElementById('root')!);
 async function boot() {
   const desktop = !!window.yggdrasil;
@@ -33,7 +35,9 @@ async function boot() {
   if (!desktop) window.yggdrasil = (await import('./browser')).default;
   root.render(
     <Boundary>
-      <App desktop={desktop} />
+      <AppearanceProvider initial={initialTheme}>
+        <App desktop={desktop} />
+      </AppearanceProvider>
     </Boundary>,
   );
 }

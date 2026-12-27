@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { Platform, Progress } from '../shared/platform.js';
 
 const bridge: Platform = {
+  setNativeTheme: (theme) => ipcRenderer.send('app:theme', theme),
   open: (id) => ipcRenderer.invoke('project:open', id),
   recent: () => ipcRenderer.invoke('project:recent'),
   refresh: () => ipcRenderer.invoke('project:open', 'refresh'),

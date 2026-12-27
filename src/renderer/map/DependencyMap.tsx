@@ -27,7 +27,8 @@ import {
 } from 'lucide-react';
 import type { Graph } from '../../shared/platform';
 import { cubeFaces } from './cube';
-import { languageColor } from '../theme';
+import { languageColor, themes } from '../theme';
+import { useScheme } from '../Appearance';
 import {
   dragDelta,
   fit,
@@ -106,6 +107,8 @@ type Drag = {
 type SceneProps = Props & { style: Layout; onLayout: () => void };
 
 function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpen }: SceneProps) {
+  const scheme = useScheme();
+  const colors = themes[scheme];
   const spatial = mode === '3d';
   const scene = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -140,8 +143,8 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
   }, []);
 
   useLayoutEffect(() => {
-    drawEdges(canvas.current!, size, net, projected, spatial, focus, camera, distance);
-  }, [size, net, projected, spatial, focus, camera, distance]);
+    drawEdges(canvas.current!, size, net, projected, spatial, focus, camera, distance, colors);
+  }, [size, net, projected, spatial, focus, camera, distance, colors]);
 
   useEffect(() => {
     const target = scene.current!;
@@ -284,7 +287,7 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
           const p = projected[i];
           const { name, subtitle } = describeNode(net.nodes[i]);
           const folder = isFolder(net.nodes[i]);
-          const color = folder ? '#99600c' : languageColor(language);
+          const color = folder ? colors.folder : languageColor(language, scheme);
           const isSelected = path === selected;
           const isHovered = (keyboard ?? hover) === i;
           const muted = focus >= 0 && !active.has(i);
@@ -338,7 +341,7 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
                       <polygon key={axis} className={'axis-' + axis} points={points} />
                     ))}
                   </svg>
-                  {folder && r >= 9 && <Folder size={r} color="white" />}
+                  {folder && r >= 9 && <Folder size={r} color="var(--inverse)" />}
                   {offset && (
                     <span className="ym-tag" style={{ marginLeft: offset.x, marginTop: offset.y }}>
                       {name}
@@ -419,7 +422,7 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
           title="Export full map as SVG"
           aria-label="Export map as SVG"
           disabled={!net.nodes.length}
-          onClick={() => downloadGraph(graphSvg(net, projected, camera.zoom, spatial, focus, camera))}
+          onClick={() => downloadGraph(graphSvg(net, projected, camera.zoom, spatial, focus, camera, scheme))}
         >
           <Download />
         </button>

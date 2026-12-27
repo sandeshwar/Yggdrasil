@@ -2,6 +2,7 @@ import mark from './brand.svg';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { FileText, FileCode2, FileJson, Braces, Hash, X, LoaderCircle } from 'lucide-react';
 import type { Query, Results } from '../shared/platform';
+import { useScheme } from './Appearance';
 import { languageColor } from './theme';
 
 export const api = () => window.yggdrasil!;
@@ -56,7 +57,7 @@ export function Logo() {
   return <img src={mark} width="29" height="29" alt="" />;
 }
 export function FileMark({ lang }: { lang: string }) {
-  const color = languageColor(lang);
+  const color = languageColor(lang, useScheme());
   const abbrev: Record<string, string> = {
     TypeScript: 'TS',
     TSX: 'TSX',

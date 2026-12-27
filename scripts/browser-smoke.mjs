@@ -41,11 +41,49 @@ try {
     );
     assert.deepEqual(violations, []);
   };
+  await page.emulateMedia({ colorScheme: 'light' });
   await page.goto(endpoint);
   await page.locator('.ym-card[aria-label="src/App.tsx"]').waitFor();
+  const theme = page.getByRole('combobox', { name: 'Theme' });
+  const scheme = async (value) => {
+    await page.waitForFunction(
+      (expected) => getComputedStyle(document.documentElement).colorScheme === expected,
+      value,
+    );
+  };
+  const canvas = () => page.locator('.ym-scene canvas').evaluate((el) => el.toDataURL());
+  assert.equal(await theme.inputValue(), 'system');
+  await scheme('light');
   await checkSurfaces();
+  await button('Zoom in').click();
+  const zoom = await page.getByTitle('Actual size').innerText();
+  const lines = await canvas();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await scheme('dark');
+  assert.notEqual(await canvas(), lines, 'System changes must repaint canvas connections');
+  assert.equal(await page.getByTitle('Actual size').innerText(), zoom);
+  await checkSurfaces();
+  await theme.selectOption('light');
+  await scheme('light');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await scheme('light');
+  await theme.selectOption('system');
+  await scheme('dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await scheme('light');
+  await theme.selectOption('dark');
+  await page.reload();
+  assert.equal(await theme.inputValue(), 'dark');
+  await scheme('dark');
   await button('3D').click();
   await page.locator('.ym-orb').first().waitFor();
+  const darkScene = await canvas();
+  await theme.selectOption('light');
+  await scheme('light');
+  assert.notEqual(await canvas(), darkScene);
+  await theme.selectOption('dark');
+  await scheme('dark');
   await checkSurfaces();
   const [exported] = await Promise.all([page.waitForEvent('download'), button('Export map as SVG').click()]);
   assert.match(exported.suggestedFilename(), /\.svg$/);
@@ -63,6 +101,12 @@ try {
   assert.match(await page.locator('.cm-activeLine').innerText(), /Counter/);
   await page.keyboard.press('Control+f');
   await page.locator('.cm-search').waitFor();
+  const query = page.locator('.cm-search input').first();
+  await query.fill('Counter');
+  await theme.selectOption('light');
+  await theme.selectOption('dark');
+  assert.equal(await query.inputValue(), 'Counter');
+  await query.focus();
   await checkSurfaces();
   await page.keyboard.press('Escape');
   await page.getByTitle('Stack trace', { exact: true }).click();
@@ -93,6 +137,8 @@ try {
   await page.locator('.ym-card').first().waitFor();
   assert.equal(await page.locator('aside:visible').count(), 0);
   await checkSurfaces();
+  await theme.selectOption('system');
+  await scheme('light');
   await page.setViewportSize({ width: 1260, height: 780 });
   await page.locator('.explorer').waitFor();
   await mkdir(path.join(fixture, 'lib'));
@@ -118,7 +164,7 @@ try {
   assert.deepEqual(results, []);
   assert.deepEqual(errors, []);
   console.log(
-    'Browser check passed for demo, 3D, export, CPU profile, keyboard, responsive navigation, folder, exclusions and Python impact.',
+    'Browser check passed for themes, demo, 3D, export, CPU profile, keyboard, responsive navigation, folder, exclusions and Python impact.',
   );
 } finally {
   await browser?.close();

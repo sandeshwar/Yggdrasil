@@ -1,4 +1,10 @@
 .prof-view {
+  --profile-format: #e8edf9;
+  --tone-0: #fad6b8;
+  --tone-1: #fbb392;
+  --tone-2: #ffdb9b;
+  --tone-3: #ffa578;
+  --tone-4: #f7c48d;
   container-type: inline-size;
   min-width: 0;
   width: 100%;
@@ -7,6 +13,14 @@
   display: flex;
   flex-direction: column;
   font-size: 12px;
+}
+[data-theme='dark'] .prof-view {
+  --profile-format: #253348;
+  --tone-0: #613e31;
+  --tone-1: #773c2f;
+  --tone-2: #614a24;
+  --tone-3: #883c21;
+  --tone-4: #6a431f;
 }
 .prof-view.prof-drag {
   outline: 2px dashed var(--accent);
@@ -115,7 +129,7 @@
   font-size: 11px;
   line-height: 1.5;
   color: var(--caller);
-  background: #e8edf9;
+  background: var(--profile-format);
   padding: 2px 6px;
   border-radius: 3px;
 }
@@ -152,19 +166,19 @@
   margin: 0 6px;
 }
 .prof-segment.prof-tone-0 {
-  background: #fad6b8;
+  background: var(--tone-0);
 }
 .prof-segment.prof-tone-1 {
-  background: #fbb392;
+  background: var(--tone-1);
 }
 .prof-segment.prof-tone-2 {
-  background: #ffdb9b;
+  background: var(--tone-2);
 }
 .prof-segment.prof-tone-3 {
-  background: #ffa578;
+  background: var(--tone-3);
 }
 .prof-segment.prof-tone-4 {
-  background: #f7c48d;
+  background: var(--tone-4);
 }
 .prof-view .prof-segment:hover {
   background: var(--wash);
@@ -172,7 +186,7 @@
 }
 .prof-view .prof-segment[aria-pressed='true'] {
   background: var(--ink);
-  color: white;
+  color: var(--inverse);
 }
 .prof-note {
   font-size: 11px;

@@ -86,7 +86,10 @@ export interface Results {
   impact: Impact;
   trace: { path: string[]; truncated: boolean; graph: Graph };
 }
+export type ThemePreference = 'light' | 'dark' | 'system';
+
 export interface Platform {
+  setNativeTheme?(theme: ThemePreference): void;
   recent(): Promise<Project[]>;
   open(id: string): Promise<Workspace | null>;
   refresh(): Promise<Workspace>;

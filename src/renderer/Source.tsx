@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   EditorView,
   keymap,
@@ -7,26 +7,31 @@ import {
   highlightActiveLineGutter,
   drawSelection,
 } from '@codemirror/view';
-import { LanguageDescription, bracketMatching } from '@codemirror/language';
+import {
+  LanguageDescription,
+  bracketMatching,
+  HighlightStyle,
+  syntaxHighlighting,
+} from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import { Compartment, EditorState } from '@codemirror/state';
 import { tags } from '@lezer/highlight';
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
 import { ChevronLeft, ChevronRight, Search, WholeWord, WrapText } from 'lucide-react';
 import type { Detail } from '../shared/platform';
+import { useScheme } from './Appearance';
 import { number, Pending, useQuery, type Go } from './ui';
 
 const sourceColors = HighlightStyle.define([
-  { tag: [tags.keyword, tags.modifier, tags.operatorKeyword], color: '#a3311c' },
+  { tag: [tags.keyword, tags.modifier, tags.operatorKeyword], color: 'var(--code-keyword)' },
   {
     tag: [tags.function(tags.variableName), tags.function(tags.propertyName), tags.tagName],
-    color: '#2352a0',
+    color: 'var(--code-function)',
   },
-  { tag: [tags.typeName, tags.className, tags.number, tags.bool, tags.atom], color: '#75408a' },
-  { tag: [tags.string, tags.regexp, tags.attributeValue], color: '#17654f' },
-  { tag: [tags.comment, tags.meta], color: '#686962' },
-  { tag: tags.invalid, textDecoration: 'underline wavy #ba3210' },
+  { tag: [tags.typeName, tags.className, tags.number, tags.bool, tags.atom], color: 'var(--code-type)' },
+  { tag: [tags.string, tags.regexp, tags.attributeValue], color: 'var(--code-string)' },
+  { tag: [tags.comment, tags.meta], color: 'var(--code-comment)' },
+  { tag: tags.invalid, textDecoration: 'underline wavy var(--negative)' },
 ]);
 
 const block = 500;
@@ -49,6 +54,8 @@ function Code({
   const editor = useRef<EditorView>();
   const [wrap, toggle] = useState(false);
   const [word, pick] = useState('');
+  const dark = useScheme() === 'dark';
+  const themeConfig = useRef(new Compartment()).current;
   const wrapConfig = useRef(new Compartment()).current;
   const actions = useRef({ lookup, go });
   actions.current = { lookup, go };
@@ -60,6 +67,7 @@ function Code({
         EditorState.readOnly.of(true),
         EditorView.editable.of(false),
         EditorView.contentAttributes.of({ 'aria-label': 'Source code', tabindex: '0' }),
+        themeConfig.of(EditorView.darkTheme.of(dark)),
         syntaxHighlighting(sourceColors),
         lineNumbers({ formatNumber: (n) => String(n + start - 1) }),
         language.of([]),
@@ -126,6 +134,9 @@ function Code({
       view.destroy();
     };
   }, [lines, detail, start]);
+  useLayoutEffect(() => {
+    editor.current?.dispatch({ effects: themeConfig.reconfigure(EditorView.darkTheme.of(dark)) });
+  }, [dark, themeConfig]);
   useEffect(() => {
     editor.current?.dispatch({ effects: wrapConfig.reconfigure(wrap ? EditorView.lineWrapping : []) });
   }, [wrap]);

@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react';
 import { ChevronRight, Folder, FolderOpen, ListCollapse, Search, ChartNoAxesColumn } from 'lucide-react';
 import { type Workspace, type Entry, PAGE_SIZE } from '../shared/platform';
 import { base, api, message, FileMark, type Go, number } from './ui';
+import { useScheme } from './Appearance';
 import { languageColor } from './theme';
 
 function Branch({
@@ -143,6 +144,7 @@ export function Explorer({
     else next.add(path);
     set(next);
   }
+  const scheme = useScheme();
   const summary = workspace.summary;
   return (
     <aside className="explorer">
@@ -165,12 +167,12 @@ export function Explorer({
         </div>
         <div className="bar">
           {summary.languages.map((lang) => (
-            <i key={lang.name} style={{ flex: lang.count, background: languageColor(lang.name) }} />
+            <i key={lang.name} style={{ flex: lang.count, background: languageColor(lang.name, scheme) }} />
           ))}
         </div>
         {summary.languages.slice(0, 3).map((lang) => (
           <div key={lang.name} className="langrow">
-            <i style={{ background: languageColor(lang.name) }} />
+            <i style={{ background: languageColor(lang.name, scheme) }} />
             {lang.name}
             <span>{number(lang.count)}</span>
           </div>
@@ -182,6 +184,7 @@ export function Explorer({
 }
 
 export function WorkspaceStats({ workspace, go }: { workspace: Workspace; go: Go }) {
+  const scheme = useScheme();
   const { summary: s } = workspace;
   return (
     <div className="dialog-body scroll">
@@ -228,7 +231,7 @@ export function WorkspaceStats({ workspace, go }: { workspace: Workspace; go: Go
       <h3>Languages</h3>
       {s.languages.map((lang) => (
         <div key={lang.name} className="langrow">
-          <i style={{ background: languageColor(lang.name) }} />
+          <i style={{ background: languageColor(lang.name, scheme) }} />
           {lang.name}
           <span>{number(lang.count)} files</span>
         </div>

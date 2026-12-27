@@ -4,6 +4,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  nativeTheme,
   session,
   type IpcMainInvokeEvent,
   type IpcMainEvent,
@@ -119,13 +120,17 @@ async function open(id: unknown) {
   }
 }
 
+function windowBackground() {
+  return nativeTheme.shouldUseDarkColors ? '#171918' : '#fbfbf9';
+}
+
 function show() {
   const window = new BrowserWindow({
     width: 1510,
     height: 950,
     minWidth: 880,
     minHeight: 600,
-    backgroundColor: '#fbfbf9',
+    backgroundColor: windowBackground(),
     show: false,
     webPreferences: {
       preload: join(here, '../../preload/preload/index.js'),
@@ -191,6 +196,12 @@ else
       if (!active) throw new Error('Open a workspace first.');
       return active.query(q);
     });
+    ipcMain.on('app:theme', (event, theme: unknown) => {
+      if (trusted(event) && (theme === 'system' || theme === 'light' || theme === 'dark')) {
+        nativeTheme.themeSource = theme;
+      }
+    });
+    nativeTheme.on('updated', () => win?.setBackgroundColor(windowBackground()));
     ipcMain.on('project:cancel', (e) => {
       if (trusted(e)) cancel();
     });

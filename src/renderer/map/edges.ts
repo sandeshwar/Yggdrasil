@@ -1,3 +1,4 @@
+import type { ThemeColors } from '../theme';
 import { cubeBoundary, type Orientation } from './cube';
 import { height, width, project, type Camera, type Network, type Point, type Vec3 } from './layout';
 
@@ -18,10 +19,6 @@ export type EdgeSurface = Pick<
 >;
 
 export type DisplayNode = Vec3 & { scale: number };
-export const imports = '#ee481f';
-export const callers = '#3557ac';
-const neutral = '#656965';
-
 export function neighbors(net: Network, focus: number) {
   return new Set([focus, ...(net.outgoing[focus] ?? []), ...(net.incoming[focus] ?? [])]);
 }
@@ -185,14 +182,14 @@ function spatialEdge(
 
 // A finite reference plane gives the 3D view stable orientation cues while
 // orbiting, including on machines without WebGL. It remains clear of the eye.
-function floor(ctx: CanvasRenderingContext2D, camera: Camera, distance: number) {
+function floor(ctx: CanvasRenderingContext2D, camera: Camera, distance: number, colors: ThemeColors) {
   const unit = distance / 16;
   const ground = (x: number, z: number) =>
     project({ x: x * unit, y: distance * 0.33, z: z * unit }, camera, distance);
   const extent = 8;
   ctx.globalAlpha = 1;
   ctx.lineWidth = 0.8;
-  ctx.strokeStyle = '#d6d9d2';
+  ctx.strokeStyle = colors.floor;
   ctx.beginPath();
   for (let i = -extent; i <= extent; i++) {
     const a = ground(i, -extent),
@@ -216,6 +213,7 @@ export function drawEdges(
   focus: number,
   camera: Camera,
   distance: number,
+  colors: ThemeColors,
 ) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const w = Math.round(size.x * dpr),
@@ -226,8 +224,8 @@ export function drawEdges(
   if (!ctx) return;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, size.x, size.y);
-  if (spatial) floor(ctx, camera, distance);
-  paint(ctx, net, nodes, spatial, focus, camera);
+  if (spatial) floor(ctx, camera, distance, colors);
+  paint(ctx, net, nodes, spatial, focus, camera, colors);
 }
 
 export function paint(
@@ -237,13 +235,14 @@ export function paint(
   spatial: boolean,
   focus: number,
   orientation: Orientation,
+  colors: ThemeColors,
 ) {
   const boundary = spatial ? cubeBoundary(orientation) : null;
   // Paint highlighted edges last so bundles never obscure the active path.
   for (const highlighted of [false, true]) {
     for (const [i, j, weight] of net.links) {
       if ((i === focus || j === focus) !== highlighted) continue;
-      const color = i === focus ? imports : j === focus ? callers : neutral;
+      const color = i === focus ? colors.signal : j === focus ? colors.caller : colors.neutral;
       ctx.lineWidth = (highlighted ? 1.65 : 1.25) + Math.min(2.8, Math.log2(Math.max(weight, 1)) * 0.42);
       ctx.globalAlpha = highlighted ? 1 : focus < 0 ? 0.8 : 0.43;
       if (boundary) spatialEdge(ctx, net, nodes, i, j, color, boundary);

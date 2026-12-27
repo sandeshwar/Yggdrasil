@@ -18,6 +18,12 @@ The development launcher compiles the desktop code and starts Vite on `127.0.0.1
 
 For [browser mode](docs/browser.md), use `npm run dev:renderer` after `npm ci`. Choose a folder in a recent browser with directory input support. No server receives the selected files. The browser workspace has a 10,000-file, 32 MiB limit. Git and persistent indexing require desktop.
 
+## Appearance
+
+Choose **Light**, **Dark**, or **System** from the theme selector at the right end of the top toolbar. On smaller screens, look for the sun, moon, or monitor icon. **System** is the default and follows operating system changes while you work. The desktop app and browser each remember their choice locally across workspaces. If storage is disabled, the preference lasts for the current session.
+
+Switching themes preserves the current view, including graph zoom and source navigation. SVG exports use the active palette.
+
 ## Try a real investigation
 
 1. The app opens a bundled React example. Start with `src/App.tsx` and switch the map between **2D** and **3D**. Drag to pan or orbit, scroll to zoom, and double-click a node to explore its neighborhood.

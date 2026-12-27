@@ -31,9 +31,27 @@ try {
     assert.ok((await page.locator('.ym-card').count()) >= 7);
     assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
     await page.evaluate(() => document.fonts.ready);
+    const theme = page.getByRole('combobox', { name: 'Theme' });
+    assert.equal(await theme.inputValue(), 'system');
+    const chooseTheme = async (choice) => {
+      await theme.selectOption(choice);
+      await page.waitForFunction((value) => document.documentElement.dataset.theme === value, choice);
+      if (process.env.YGGDRASIL_SCREENSHOTS) {
+        await page.mouse.move(1, 1);
+        await page.evaluate(() =>
+          Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => {}))),
+        );
+      }
+      assert.equal(await app.evaluate(({ nativeTheme }) => nativeTheme.themeSource), choice);
+    };
+    await chooseTheme('light');
     await capture('map');
+    await chooseTheme('dark');
+    await capture('map-dark');
     await button('3D').click();
     await page.locator('.ym-orb').first().waitFor();
+    await capture('spatial-dark');
+    await chooseTheme('light');
     await capture('spatial');
     await button('2D').click();
     await page.locator('select[aria-label="Map scope"]').selectOption('architecture');
@@ -45,12 +63,14 @@ try {
     await page.locator('.cm-content').getByText('Header', { exact: false }).first().waitFor();
     assert.match(await page.locator('.cm-activeLine').innerText(), /App/);
     await capture('source');
+    await chooseTheme('dark');
+    await capture('source-dark');
     await page.locator('.tabs').getByText('Impact').click();
     await button('Choose destination').click();
     await page.locator('.search-input input').fill('src/utils.ts');
     await page.locator('.hits .current').click();
     await page.locator('.trace .route').getByText('src/utils.ts').waitFor();
-    await capture('impact');
+    await capture('impact-dark');
     await button('Show path on map').click();
     await page.locator('.ym-card[aria-label="src/utils.ts"]').waitFor();
     assert.equal(await page.locator('.ym-card').count(), 3);
@@ -89,7 +109,8 @@ try {
       .getByText(path.basename(process.cwd()), { exact: true })
       .waitFor();
     await page.locator('.ym-card').first().waitFor();
-    await capture('repo');
+    assert.equal(await theme.inputValue(), 'dark');
+    await capture('repo-dark');
     await page.locator('.quick').click();
     await page.locator('.search-input input').fill('package.json');
     await page.locator('.hits .current').click();
@@ -101,7 +122,9 @@ try {
       .or(page.getByText('No changes from this revision', { exact: true }))
       .first()
       .waitFor();
-    await capture('compare');
+    await capture('compare-dark');
+    await theme.selectOption('system');
+    assert.equal(await app.evaluate(({ nativeTheme }) => nativeTheme.themeSource), 'system');
     const counts = await page.evaluate(async () => {
       const api = window.yggdrasil;
       const q = await api.query({ type: 'search', mode: 'symbols', query: 'WorkspaceIndex' });

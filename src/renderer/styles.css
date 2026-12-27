@@ -4,19 +4,32 @@
 :root {
   color-scheme: light;
   --canvas: #fbfbf9;
-  --panel: #fff;
   --raised: #f1f2ef;
   --line: #dcded8;
   --rule: #bbbdb7;
   --hover: #edeee9;
   --accent: #b6320e;
-  --signal: #f04416;
   --wash: #ffe6dc;
-  --caller: #3557ac;
-  --dim: #595c56;
   --muted: #676a64;
-  --ink: #1c1e1c;
   --body: #383b37;
+  --warning: #8d4f09;
+  --symbol: #824410;
+  --success: #227b4d;
+  --scrim: #17191355;
+  --node-hover: #fff3ed;
+  --fold: #ffffff99;
+  --active-line: #fff0e8;
+  --code-keyword: #a3311c;
+  --code-function: #2352a0;
+  --code-type: #75408a;
+  --code-string: #17654f;
+  --code-comment: #686962;
+  --selection: #c7daf8;
+  --match: #ffe2a8;
+  --added: #e1f3e9;
+  --deleted: #ffe6e4;
+  --positive: #116143;
+  --negative: #9d2919;
   --mono: 'IBM Plex Mono', monospace;
   font:
     14px/1.4 'Hanken Grotesk Variable',
@@ -27,6 +40,36 @@
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #171918;
+  --raised: #252926;
+  --line: #343935;
+  --rule: #4e554f;
+  --hover: #2b302d;
+  --accent: #ff8b65;
+  --wash: #43291f;
+  --muted: #9ea69e;
+  --body: #d4d9d3;
+  --warning: #ffc578;
+  --symbol: #efbc88;
+  --success: #77cc99;
+  --scrim: #07080799;
+  --node-hover: #342720;
+  --fold: #1217135c;
+  --active-line: #39271f;
+  --code-keyword: #ff906b;
+  --code-function: #94baff;
+  --code-type: #d8aceb;
+  --code-string: #89d5b6;
+  --code-comment: #a3ada3;
+  --selection: #31486e;
+  --match: #654722;
+  --added: #18352a;
+  --deleted: #422622;
+  --positive: #91dcad;
+  --negative: #ffaaa0;
+}
 body,
 h1,
 h2,
@@ -35,7 +78,14 @@ p,
 ol {
   margin: 0;
 }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --canvas: #171918;
+  }
+}
 body {
+  background: var(--canvas);
   overflow: hidden;
 }
 button,
@@ -156,14 +206,14 @@ button.small:hover:not(:disabled),
 }
 button.primary {
   background: var(--ink);
-  color: white;
+  color: var(--inverse);
   border-color: var(--ink);
   font-weight: 600;
 }
 button.primary:hover:not(:disabled) {
   background: var(--accent);
   border-color: var(--accent);
-  color: white;
+  color: var(--inverse);
 }
 button.more {
   margin: 6px 14px;
@@ -211,7 +261,7 @@ button.more {
   color: var(--ink);
 }
 .warning {
-  color: #8d4f09;
+  color: var(--warning);
 }
 .spread,
 .shortcut {
@@ -309,7 +359,7 @@ button.more {
 @media (min-width: 1100px) {
   .top {
     display: grid;
-    grid-template-columns: 149px minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-columns: 149px minmax(0, 1fr) auto minmax(max-content, 1fr);
   }
   .top .workspace {
     justify-self: start;
@@ -330,6 +380,50 @@ button.more {
   width: 1px;
   background: var(--line);
   margin: 0 4px;
+}
+.theme-picker {
+  display: flex;
+  align-items: center;
+  position: relative;
+  color: var(--body);
+  border-radius: 3px;
+}
+.theme-picker:hover {
+  background: var(--hover);
+}
+.theme-picker select {
+  appearance: none;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 560;
+  width: 100px;
+  height: 31px;
+  padding: 0 21px 0 29px;
+  border: none;
+  border-radius: inherit;
+}
+.theme-picker svg {
+  position: absolute;
+  pointer-events: none;
+  left: 7px;
+}
+.theme-picker svg:last-child {
+  left: auto;
+  right: 4px;
+}
+.theme-picker option {
+  color: var(--ink);
+  background: var(--panel);
+}
+@media (max-width: 1120px) {
+  .theme-picker select {
+    color: transparent;
+    width: 31px;
+    padding: 0;
+  }
+  .theme-picker svg:last-child {
+    display: none;
+  }
 }
 .work {
   flex: 1;
@@ -653,7 +747,7 @@ summary em {
   color: var(--muted);
 }
 .symbol {
-  color: #824410;
+  color: var(--symbol);
   font-size: 10px;
   font-family: 'IBM Plex Mono', monospace;
 }
@@ -692,7 +786,7 @@ summary em {
 }
 .status i {
   border-radius: 50%;
-  background: #227b4d;
+  background: var(--success);
 }
 .status .storage {
   margin-left: auto;
@@ -713,7 +807,7 @@ dialog {
 }
 dialog::backdrop,
 .overlay {
-  background: #17191355;
+  background: var(--scrim);
 }
 dialog section {
   display: flex;
@@ -900,10 +994,31 @@ dialog header {
 }
 .source .cm-activeLine,
 .source .cm-activeLineGutter {
-  background: #fff0e8;
+  background: var(--active-line);
 }
-.source .cm-panels {
+.source .cm-editor .cm-panels {
   background: var(--raised);
+  color: var(--ink);
+  border-color: var(--line);
+}
+.source .cm-editor .cm-cursor {
+  border-color: var(--ink);
+}
+.source .cm-editor .cm-selectionBackground,
+.source .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: var(--selection);
+}
+.source .cm-editor .cm-searchMatch,
+.source .cm-editor .cm-selectionMatch {
+  background-color: var(--match);
+}
+.source .cm-editor .cm-searchMatch.cm-searchMatch-selected {
+  background-color: var(--wash);
+  outline: 1px solid var(--accent);
+}
+.source .cm-editor .cm-matchingBracket {
+  color: var(--ink);
+  background: var(--selection);
 }
 .source .cm-editor .cm-button,
 .source .cm-editor .cm-button:active {
@@ -916,6 +1031,7 @@ dialog header {
   background: var(--hover);
 }
 .source .cm-editor .cm-textfield {
+  color: var(--ink);
   background: var(--panel);
   border: 1px solid var(--rule);
 }
@@ -1152,7 +1268,8 @@ dialog header {
     gap: 4px;
     padding-inline: 6px;
   }
-  .commands .icon {
+  .commands .icon,
+  .tools .icon {
     width: 25px;
   }
   .top .workspace {
@@ -1232,10 +1349,10 @@ dialog header {
   padding-left: 8px;
 }
 .patch .add {
-  background: #e1f3e9;
+  background: var(--added);
 }
 .patch .remove {
-  background: #ffe6e4;
+  background: var(--deleted);
 }
 .patch .gap {
   background: var(--raised);
@@ -1243,11 +1360,11 @@ dialog header {
 }
 .patch .add code,
 .positive {
-  color: #116143;
+  color: var(--positive);
 }
 .patch .remove code,
 .negative {
-  color: #9d2919;
+  color: var(--negative);
 }
 .finding {
   border-top: 1px solid var(--line);

@@ -6,7 +6,7 @@
   overflow: hidden;
   position: relative;
   isolation: isolate;
-  background: #f4f5f1;
+  background: var(--paper);
   color: var(--ink);
   user-select: none;
 }
@@ -37,6 +37,9 @@
 .ym-scene:not(.ym-spatial) {
   background-image: url(./grid.svg);
 }
+[data-theme='dark'] .ym-scene:not(.ym-spatial) {
+  background-image: url(./grid-dark.svg);
+}
 .ym-scene canvas {
   width: 100%;
   height: 100%;
@@ -57,7 +60,7 @@
   display: flex;
   gap: 10px;
   align-items: center;
-  border: 1px solid #8a8e85;
+  border: 1px solid var(--outline);
   border-radius: 4px;
   padding: 0 12px;
   background: var(--panel);
@@ -72,16 +75,16 @@
 .ym-map .ym-card:hover,
 .ym-map .ym-card:focus-visible {
   border-color: var(--ink);
-  background: #fff3ed;
+  background: var(--node-hover);
   opacity: 1;
 }
 .ym-map .ym-card[aria-pressed='true'] {
   border-color: var(--ink);
   background: var(--ink);
-  color: white;
+  color: var(--inverse);
 }
 .ym-card[aria-pressed='true'] small {
-  color: #d2d5cf;
+  color: var(--secondary);
 }
 .ym-icon {
   flex: none;
@@ -95,7 +98,7 @@
   position: relative;
   background: var(--tint);
   clip-path: polygon(0 0, 66% 0, 100% 28%, 100% 100%, 0 100%);
-  color: white;
+  color: var(--inverse);
   font: 500 11px/1 var(--mono);
   letter-spacing: -0.6px;
   padding-top: 7px;
@@ -107,7 +110,7 @@
   right: 0;
   width: 8px;
   height: 8px;
-  background: #ffffff99;
+  background: var(--fold);
 }
 .ym-card[aria-pressed='true'] .ym-document {
   background: var(--signal);
@@ -185,14 +188,14 @@
   left: 50%;
   transform: translate(-50%, -50%);
   max-width: 130px;
-  background: #f4f5f1;
+  background: var(--paper);
   font-family: var(--mono);
   font-size: 12px;
   padding: 3px 5px;
   border-radius: 3px;
 }
 .ym-orb[aria-pressed='true'] .ym-tag {
-  color: white;
+  color: var(--inverse);
   font-weight: 500;
   background: var(--ink);
 }
@@ -231,7 +234,7 @@
   height: 15px;
   stroke-width: 1.75;
 }
-.ym-panel button:hover:not(:disabled) {
+.ym-panel button:hover:not(:disabled, [aria-pressed='true']) {
   color: var(--ink);
   background: var(--hover);
 }
@@ -240,7 +243,7 @@
   cursor: default;
 }
 .ym-panel button[aria-pressed='true'] {
-  color: white;
+  color: var(--inverse);
   background: var(--ink);
 }
 .ym-panel i {
@@ -280,7 +283,7 @@
   align-items: center;
   pointer-events: none;
   color: var(--dim);
-  background: #f4f5f1;
+  background: var(--paper);
   font-size: 11.5px;
   line-height: 16px;
 }

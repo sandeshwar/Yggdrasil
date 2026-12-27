@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { Workspace } from '../shared/platform';
 import { Logo, number, Pending, useQuery, type Go } from './ui';
+import { ThemePicker } from './Appearance';
 import { Explorer } from './Explorer';
 import { FolderInfo, InfoDialog } from './Panels';
 import { Toolbar } from './Toolbar';
@@ -268,6 +269,8 @@ export function Workbench({
           <button className="icon" title="Help and shortcuts" onClick={() => setModal('help')}>
             <CircleHelp size={17} />
           </button>
+          <i />
+          <ThemePicker />
         </div>
       </header>
       <div className="work">

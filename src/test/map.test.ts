@@ -12,6 +12,7 @@ import {
   zoomAt,
 } from '../renderer/map/layout';
 import { cubeBoundary, cubeFaces } from '../renderer/map/cube';
+import { themes } from '../renderer/theme';
 import { graphSvg } from '../renderer/map/export';
 import { labelOffsets, neighbors } from '../renderer/map/edges';
 import type { Graph } from '../shared/platform';
@@ -174,7 +175,12 @@ describe('dependency map', () => {
       const camera = fit(positions, { x: 910, y: 716 }, spatial, viewDistance(positions));
       const projected = positions.map((p) => project(p, camera, viewDistance(positions)));
       const svg = graphSvg(net, projected, camera.zoom, spatial, 0);
-      expect(svg).not.toMatch(/NaN|Infinity|gradient|shadow/i);
+      const dark = graphSvg(net, projected, camera.zoom, spatial, 0, camera, 'dark');
+      expect(svg + dark).not.toMatch(/NaN|Infinity|gradient|shadow/i);
+      expect(svg).toContain(themes.light.paper);
+      expect(dark).toContain(themes.dark.paper);
+      expect(dark).toContain(themes.dark.signal);
+      expect(dark).not.toContain(themes.light.paper);
       if (spatial) expect(svg).toContain('<polygon');
       const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
       expect(doc.querySelector('parsererror, script, foreignObject')).toBeNull();
