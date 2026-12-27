@@ -1,5 +1,7 @@
 # Review agent activity
 
+For incoming events from local coding agents, see [Live agents](live-agents.md).
+
 In the desktop app, open **Review → Activity**. The replay shows what a log reports, including failures and overlapping edits. It cannot establish who controlled an agent, whether a reported test ran or which events are missing. Use Git review and the actual test results to confirm a change.
 
 The local Auri session keeps up to 200 recent outcomes in memory. It uses fixed descriptions for model responses, failures and file decisions. It omits prompts, responses, credentials and endpoint names. File paths may still identify sensitive projects.

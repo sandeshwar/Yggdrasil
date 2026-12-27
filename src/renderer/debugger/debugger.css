@@ -1,0 +1,205 @@
+.live-debug {
+  container-type: inline-size;
+  margin-top: 20px;
+  max-width: 1120px;
+  overflow-wrap: anywhere;
+}
+.live-debug > .flow-note {
+  max-width: 77ch;
+}
+.live-debug .flow-controls {
+  align-items: flex-end;
+}
+.live-debug .flow-controls .flow-entry {
+  flex: 1 1 280px;
+}
+.live-debug .flow-controls input {
+  flex: 1 1 130px;
+}
+.live-debug .flow-controls label input {
+  flex: none;
+}
+.live-debug input[type='number'] {
+  width: 86px;
+}
+.debug-command {
+  margin: 14px 0;
+  padding: 10px 14px;
+  font: 13px/1.5 var(--mono);
+  background: var(--raised);
+  border-left: 2px solid var(--accent);
+  overflow-x: auto;
+}
+.debug-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin: 10px 0;
+}
+.debug-tools {
+  border-block: 1px solid var(--line);
+  color: var(--dim);
+  font-size: 13px;
+  padding: 7px 0;
+}
+.debug-tools button {
+  margin-left: auto;
+}
+.debug-paused {
+  color: var(--accent);
+}
+.debug-connected {
+  color: var(--success);
+}
+.debug-stops {
+  margin-top: 18px;
+}
+.debug-stops ol {
+  display: flex;
+  padding: 6px 0 10px;
+  overflow-x: auto;
+}
+.debug-stops li {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.debug-stops button,
+.debug-pick {
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  gap: 2px;
+  min-width: 0;
+  border-radius: 2px;
+  font: 12px/1.5 var(--mono);
+  padding: 6px 9px;
+}
+.debug-stops button {
+  max-width: 200px;
+  border: 1px solid var(--line);
+}
+.debug-stops button:disabled {
+  opacity: 0.8;
+}
+.debug-stops [aria-current],
+.debug-stack [aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--wash);
+  border-color: currentColor;
+}
+.debug-arrow {
+  margin: 0 5px;
+  transform: rotate(180deg);
+  color: var(--dim);
+}
+.debug-pick small,
+.debug-stops small,
+.debug-locals small {
+  font-size: 11px;
+  color: var(--dim);
+}
+.debug-panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(220px, 1fr);
+  gap: 24px;
+}
+.debug-panel {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.debug-panel .flow-controls {
+  margin-top: 6px;
+}
+.debug-files,
+.debug-source {
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.debug-files {
+  padding: 4px;
+  margin-bottom: 10px;
+}
+.debug-files button {
+  width: 100%;
+}
+.debug-source {
+  overflow-x: auto;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr);
+  padding: 6px 0;
+}
+.debug-source > div {
+  display: flex;
+  align-items: center;
+}
+.debug-source button {
+  font: 12px var(--mono);
+  color: var(--dim);
+  background: var(--raised);
+  border-radius: 0;
+  position: sticky;
+  left: 0;
+  width: 86px;
+  min-height: 26px;
+  padding-inline: 10px;
+  justify-content: space-between;
+}
+.debug-source .executing,
+.debug-source .executing button {
+  color: var(--accent);
+  background: var(--active-line);
+}
+.debug-source .selected {
+  background: var(--raised);
+}
+.debug-source button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--wash);
+  font-weight: 600;
+}
+.debug-source code {
+  white-space: pre;
+  font: 12px/1.5 var(--mono);
+  tab-size: 2;
+  padding-inline: 10px;
+}
+.debug-point {
+  margin: 0;
+  flex-wrap: nowrap;
+}
+.debug-point .debug-pick {
+  flex: 1;
+}
+.debug-stack,
+.debug-locals {
+  max-height: 248px;
+  overflow-y: auto;
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+}
+.debug-stack button {
+  width: 100%;
+  border-left: 2px solid var(--line);
+}
+.debug-locals div {
+  border-bottom: 1px solid var(--line);
+  font: 12px/1.5 var(--mono);
+  padding: 5px 0;
+}
+.debug-locals dd {
+  color: var(--code-string);
+  margin: 0;
+}
+@container (max-width: 610px) {
+  .debug-panes {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .debug-source {
+    max-height: 270px;
+    overflow-y: auto;
+  }
+}

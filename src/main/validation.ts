@@ -1,3 +1,4 @@
+import { validPlan } from '../shared/simulation.js';
 import { isRecall } from '../shared/recall.js';
 import { isEvolutionQuery } from '../shared/evolution.js';
 import { isDataflowQuery } from '../shared/dataflow/validate.js';
@@ -21,6 +22,12 @@ export function validate(value: unknown): asserts value is Query {
   if (value && typeof value === 'object') {
     const q = value as Query;
     switch (q.type) {
+      case 'simulation':
+        if (validPlan(q)) return;
+        break;
+      case 'systems':
+        if ((q.dir === '' || validPath(q.dir)) && q.linked === undefined) return;
+        break;
       case 'evolution':
         if (isEvolutionQuery(q)) return;
         break;

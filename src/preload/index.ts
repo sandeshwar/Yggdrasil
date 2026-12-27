@@ -2,6 +2,22 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { Platform, Progress } from '../shared/platform.js';
 
 const bridge: Platform = {
+  debugger: {
+    request: (req) => ipcRenderer.invoke('debug:request', req),
+    onChange: (fn) => {
+      const handler = (_: unknown, state: Parameters<typeof fn>[0]) => fn(state);
+      ipcRenderer.on('debug:state', handler);
+      return () => ipcRenderer.removeListener('debug:state', handler);
+    },
+  },
+  feed: {
+    request: (req) => ipcRenderer.invoke('feed:request', req),
+    onChange: (fn) => {
+      const handler = (_: unknown, workspace: string) => fn(workspace);
+      ipcRenderer.on('feed:change', handler);
+      return () => ipcRenderer.removeListener('feed:change', handler);
+    },
+  },
   github: {
     request: (req) => ipcRenderer.invoke('github:request', req),
     cancel: () => ipcRenderer.send('github:cancel'),
@@ -13,6 +29,7 @@ const bridge: Platform = {
     search: (id, term) => ipcRenderer.invoke('lab:search', id, term),
     source: (id, repo, path, start, count) => ipcRenderer.invoke('lab:source', id, repo, path, start, count),
     diagnose: (req) => ipcRenderer.invoke('lab:diagnose', req),
+    checkProject: (id, image, suite) => ipcRenderer.invoke('lab:project', id, image, suite),
     verify: (id, probe) => ipcRenderer.invoke('lab:verify', id, probe),
     cancel: () => ipcRenderer.send('lab:cancel'),
   },

@@ -96,3 +96,22 @@
 .lab .small + .small {
   margin-inline-start: 8px;
 }
+
+.lab .lab-repair {
+  margin-block: 16px;
+  border-block: 1px solid var(--line);
+}
+.lab .lab-repair select {
+  width: 100%;
+  min-height: 32px;
+}
+.lab .lab-repair button {
+  margin-bottom: 10px;
+}
+.lab .lab-history {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.lab .lab-outcome pre {
+  width: 100%;
+}

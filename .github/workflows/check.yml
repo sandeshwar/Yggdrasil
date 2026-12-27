@@ -17,10 +17,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -46,5 +46,17 @@ jobs:
       - name: Verify semantic search, memory, investigation, GitHub and visual analysis
         if: runner.os == 'macOS'
         run: node scripts/intelligence-smoke.mjs
-      - name: Package for host OS
+      - name: Verify service navigation, simulation and authenticated agent events
+        if: runner.os == 'macOS'
+        run: node scripts/control-smoke.mjs
+      - name: Attach to a disposable local Node debugger
+        if: runner.os == 'macOS'
+        run: node scripts/debugger-smoke.mjs
+      - name: Verify Auri retries, evidence boundaries and undo
+        if: runner.os == 'macOS'
+        run: node scripts/repair-smoke.mjs
+      - name: Package and verify Electron security settings
         run: node scripts/package.mjs
+      - name: Verify startup of the locked package
+        if: runner.os == 'macOS'
+        run: node scripts/package-smoke.mjs

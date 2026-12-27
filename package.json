@@ -28,13 +28,16 @@
     "cli": "node scripts/yggdrasil.mjs",
     "test:cli": "npm run build:main && node --test scripts/cli.test.mjs",
     "package": "npm run build && node scripts/package.mjs",
+    "benchmark:simulation": "npm run build:main && node scripts/benchmark-simulator.mjs",
     "benchmark:semantic": "npm run build:main && node scripts/benchmark-semantic.mjs",
     "benchmark:polyglot": "npm run build:main && node scripts/benchmark-polyglot.mjs",
     "test:exploration": "npm run build && node scripts/exploration-smoke.mjs",
     "test:browser": "npm run build:renderer && node scripts/browser-smoke.mjs",
     "test:integration": "node --test scripts/cli.test.mjs scripts/session.test.mjs scripts/verification.test.mjs",
+    "test:package": "node scripts/package-smoke.mjs",
     "test:scale": "npm run build && node scripts/desktop-scale.mjs",
     "test:diagnosis": "npm run build && node scripts/diagnosis-smoke.mjs",
+    "test:control": "npm run build && node scripts/control-smoke.mjs && node scripts/debugger-smoke.mjs && node scripts/repair-smoke.mjs",
     "test:intelligence": "npm run build && node scripts/intelligence-smoke.mjs"
   },
   "dependencies": {
@@ -57,9 +60,11 @@
     "quickjs-emscripten-core": "0.32.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "ws": "8.23.4"
   },
   "devDependencies": {
+    "@electron/fuses": "2.1.3",
     "@electron/packager": "^20.3.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
@@ -68,6 +73,7 @@
     "@types/path-browserify": "^1.0.3",
     "@types/react": "^18.3.21",
     "@types/react-dom": "^18.3.7",
+    "@types/ws": "8.18.2",
     "@vitejs/plugin-react": "^5.2.0",
     "@vitest/coverage-v8": "^4.0.18",
     "@vitest/ui": "^4.0.18",

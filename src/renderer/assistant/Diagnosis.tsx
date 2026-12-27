@@ -17,6 +17,8 @@ import type { RepoInfo, RepoSearch } from '../../shared/repositories';
 import { probeLimit, type VerificationResult } from '../../shared/verification';
 import { message, download, number } from '../ui';
 import { record } from './recording';
+import type { ProjectChecks } from '../../shared/projectChecks';
+import { RepairForm, RepairHistory, ProjectCheckPanel } from './Repair';
 import './diagnosis.css';
 
 type Props = {
@@ -130,6 +132,8 @@ export function DiagnosisPanel({
   );
   const [result, review] = useState<Diagnosis>();
   const [probe, setProbe] = useState('');
+  const [repairProbe, setRepairProbe] = useState('');
+  const [project, showProject] = useState<ProjectChecks>();
   const [results, outcomes] = useState<VerificationResult>();
   const [error, fail] = useState('');
   const [busy, setBusy] = useState('');
@@ -140,6 +144,7 @@ export function DiagnosisPanel({
   useEffect(() => {
     if (destination.current !== connection.endpoint) {
       destination.current = connection.endpoint;
+      setRepairProbe('');
       select([]);
       show(undefined);
     }
@@ -172,6 +177,7 @@ export function DiagnosisPanel({
   );
   const ready = !!report.trim() && files.length > 0;
   const plan = result?.plan;
+  const projectFailed = project?.after.status === 'failed';
   const verified = results?.before.status === 'failed' && results.after.status === 'passed';
   const term = query.trim() || report.trim().replace(/\s+/g, ' ').slice(0, 256);
   function top() {
@@ -188,7 +194,8 @@ export function DiagnosisPanel({
     } catch (error) {
       if (seq === generation.current) {
         if (label === 'Saving') record(workspace, 'blocked', '');
-        if (label === 'Diagnosing') record(workspace, 'interrupted', '');
+        if (label === 'Diagnosing' || label === 'Checking repair attempts')
+          record(workspace, 'interrupted', '');
         fail(message(error));
       }
     } finally {
@@ -220,20 +227,23 @@ export function DiagnosisPanel({
       },
     );
   }
-  function submit(local: boolean) {
+  function submit(local: boolean, attempts?: number) {
     run(
-      local ? 'Preparing' : 'Diagnosing',
+      local ? 'Preparing' : attempts ? 'Checking repair attempts' : 'Diagnosing',
       () =>
         lab.diagnose({
           workspace: id,
           report,
           files,
           ...(local ? { replacements: revisions } : { connection }),
+          ...(attempts ? { repair: { attempts, probe: repairProbe } } : {}),
         }),
       (data) => {
         record(workspace, data.plan ? 'suggested' : 'answered', '');
         review(data);
-        outcomes(undefined);
+        if (data.repair) setProbe(repairProbe);
+        outcomes(data.repair?.verified);
+        showProject(undefined);
         top();
       },
     );
@@ -241,6 +251,7 @@ export function DiagnosisPanel({
   function revise() {
     bridge.cancel();
     review(undefined);
+    showProject(undefined);
     outcomes(undefined);
     fail('');
     top();
@@ -267,6 +278,7 @@ export function DiagnosisPanel({
                 onClick={() => {
                   generation.current++;
                   lab.cancel();
+                  if (result) revise();
                   setBusy('');
                   lab.list(id).then(list, () => {});
                 }}
@@ -285,6 +297,7 @@ export function DiagnosisPanel({
       {result ? (
         <div className="auri-layout">
           <section>
+            {result.repair && <RepairHistory log={result.repair} />}
             <Review result={result} files={files} />
             {plan && (
               <button
@@ -340,6 +353,7 @@ export function DiagnosisPanel({
                     spellCheck={false}
                     disabled={!!busy}
                     rows={6}
+                    readOnly={!!result.repair}
                     maxLength={probeLimit}
                     placeholder={"import { total } from 'r0/cart';\nassert(total(4) === 16);"}
                     value={probe}
@@ -349,7 +363,12 @@ export function DiagnosisPanel({
                     }}
                   />
                 </label>
-                <p>No network, shell or disk access. Leave blank to check syntax only.</p>
+                <p>
+                  No network, shell or disk access.{' '}
+                  {result.repair
+                    ? 'Revise the investigation to change this fixed probe.'
+                    : 'Leave blank to check syntax only.'}
+                </p>
                 <button
                   className="small"
                   disabled={!!busy}
@@ -367,9 +386,30 @@ export function DiagnosisPanel({
                     ? 'The check reproduced the bug and passed on the proposal. Review every diff before saving. Run your full project tests separately.'
                     : 'To enable saving, an assertion must fail on the original and pass on the proposal.'}
                 </p>
+                {verified && files.every((f) => f.repo === 'r0') && (
+                  <ProjectCheckPanel
+                    results={project}
+                    disabled={!!busy}
+                    run={(image, suite) =>
+                      run(
+                        'Checking project',
+                        () => lab.checkProject(plan.id, image, suite),
+                        (data) => {
+                          if (data) showProject(data);
+                        },
+                      )
+                    }
+                  />
+                )}
+                {projectFailed && (
+                  <p className="warning">
+                    The proposed version failed the project check. Rerun it or revise the proposal before
+                    saving.
+                  </p>
+                )}
                 <button
                   className="primary"
-                  disabled={!!busy || !verified}
+                  disabled={!!busy || !verified || projectFailed}
                   onClick={() =>
                     run(
                       'Saving',
@@ -665,6 +705,14 @@ export function DiagnosisPanel({
               >
                 Ask for diagnosis
               </button>
+              <RepairForm
+                files={files}
+                report={report}
+                probe={repairProbe}
+                change={setRepairProbe}
+                connection={connection}
+                submit={(attempts) => submit(false, attempts)}
+              />
               <h3>Work offline</h3>
               <p>Open an editable excerpt above and revise it locally. Your revisions stay on this device.</p>
               <button

@@ -183,7 +183,9 @@ export class Repositories {
     try {
       const location = await canonical(root);
       if (replace && root !== location) throw new Error('Repository moved. Choose the folder again.');
-      const roots = [primary.session.root, ...(await Promise.all(this.protectedRoots.map(canonical)))];
+      // Compare every root in the same namespace. Windows can give the
+      // active session a short (8.3) temp path and the picker its long form.
+      const roots = await Promise.all([primary.session.root, ...this.protectedRoots].map(canonical));
       for (const [alias, { session }] of this.linked) if (alias !== replace) roots.push(session.root);
       if (roots.some((other) => contains(other, location) || contains(location, other)))
         throw new Error('Choose a separate repository. Workspace folders cannot overlap.');

@@ -1,3 +1,5 @@
+import { simulate } from '../../shared/simulation.js';
+import { systems } from '../../shared/systems.js';
 import { SemanticIndex, semanticSearch } from '../../shared/meaning.js';
 import { StaticModel } from 'mini-semantic-search';
 import { dataflow } from '../../shared/dataflow.js';
@@ -192,10 +194,20 @@ export class MemoryIndex implements GraphSource {
     for (const { detail } of this.data.values()) if (!dir || detail.path.startsWith(dir + '/')) yield detail;
   }
 
+  private *sources(dir: string) {
+    for (const { path } of this.files(dir)) yield { path, read: () => this.file(path).body };
+  }
   private *edges() {
     for (const { path, imports } of this.files()) {
       for (const dep of imports) {
-        if (dep.target) yield { from: path, to: dep.target };
+        if (dep.target)
+          yield {
+            from: path,
+            to: dep.target,
+            line: dep.line,
+            typeOnly: !!dep.typeOnly,
+            relative: dep.specifier.startsWith('.'),
+          };
       }
     }
   }
@@ -248,6 +260,10 @@ export class MemoryIndex implements GraphSource {
         return this.children.get(q.dir)?.slice(q.offset, q.offset + PAGE_SIZE) ?? [];
       case 'recall':
         throw new Error('Repository memory requires the desktop app.');
+      case 'systems':
+        return systems(this.sources(q.dir), q);
+      case 'simulation':
+        return simulate(this.files(), this.edges(), q);
       case 'semantic':
         if (!this.model) throw new Error('Load the local search model first.');
         if (this.meaningDir !== (q.dir ?? '')) {

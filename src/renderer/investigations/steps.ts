@@ -14,7 +14,7 @@ export type Step = {
 export const maxSteps = 64;
 export const maxBytes = 256 * 1024;
 const format = 'investigations-v2';
-const views = new Set(['Map', 'Zoom', 'Source', 'Impact', 'Flow', 'Review', 'History']);
+const views = new Set(['Map', 'Architecture', 'Zoom', 'Source', 'Impact', 'Flow', 'Review', 'History']);
 const issue = 'Invalid investigation data. Use a JSON export from this workspace.';
 const ensure = (ok: unknown): void => {
   if (!ok) throw new Error(issue);
@@ -61,6 +61,7 @@ export function capture(current: Location): Location {
     grouped: false,
     excludeTypes: current.excludeTypes === true,
   };
+  if (view === 'Architecture') result.simulation = current.simulation === true;
   if (view === 'Map') {
     if (current.dir !== undefined) {
       ensure(directory(current.dir));
@@ -90,14 +91,15 @@ export function capture(current: Location): Location {
     result.zoom = { dir, file, line: at, selected };
   }
   if (view === 'Review') {
-    if (current.activity === true) result.activity = true;
-    result.timeline = !result.activity && current.timeline === true;
-    if (!result.timeline && !result.activity) {
+    if (current.live === true) result.live = true;
+    if (!result.live && current.activity === true) result.activity = true;
+    result.timeline = !result.live && !result.activity && current.timeline === true;
+    if (!result.live && !result.timeline && !result.activity) {
       if (current.evolution === true) result.evolution = true;
       else if (current.github === true) result.github = true;
     }
   }
-  if (view === 'Review' && !result.activity && current.reviewRange !== undefined) {
+  if (view === 'Review' && !result.live && !result.activity && current.reviewRange !== undefined) {
     ensure(object(current.reviewRange));
     const { base, head } = current.reviewRange;
     ensure(validRef(base) && validRef(head));

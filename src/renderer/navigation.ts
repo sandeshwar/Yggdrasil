@@ -6,8 +6,10 @@ import type { View } from './ui';
 export type Location = {
   timeline?: boolean;
   evolution?: boolean;
+  simulation?: boolean;
   github?: boolean;
   activity?: boolean;
+  live?: boolean;
   reviewRange?: { base: string; head: string };
   comparison?: { base: string; head: string };
   zoom?: ZoomLevel;

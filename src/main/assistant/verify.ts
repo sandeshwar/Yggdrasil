@@ -10,6 +10,7 @@ export interface VerificationInput {
   files: VerificationFile[];
   probe: string;
   packages: Record<string, string>;
+  baselineTargets?: string[];
 }
 
 function validName(name: unknown): name is string {
@@ -20,7 +21,7 @@ function validName(name: unknown): name is string {
     name.split('/').every((part) => part && part !== '.' && part !== '..')
   );
 }
-export function validateInput({ files, probe, packages }: VerificationInput) {
+export function validateInput({ files, probe, packages, baselineTargets }: VerificationInput) {
   if (typeof probe !== 'string' || probe.length > probeLimit || probe.includes('\0'))
     throw new Error('Use a verification probe of up to 8,000 characters.');
   if (!Array.isArray(files) || !files.length || files.length > verificationFileLimit)
@@ -43,7 +44,17 @@ export function validateInput({ files, probe, packages }: VerificationInput) {
     if (Math.max(baseline, candidate) > 1024 * 1024)
       throw new Error('Verification accepts up to 1 MiB of source per version.');
   }
-  if (!files.some((file) => file.before !== file.after)) throw new Error('Nothing changed in this proposal.');
+  if (
+    baselineTargets &&
+    (!Array.isArray(baselineTargets) ||
+      !baselineTargets.length ||
+      !baselineTargets.every((path) => paths.has(path)) ||
+      !probe.trim() ||
+      files.some((file) => file.before !== file.after))
+  )
+    throw new Error('Reproduce the issue against unchanged sources.');
+  if (!baselineTargets && !files.some((file) => file.before !== file.after))
+    throw new Error('Nothing changed in this proposal.');
   if (
     !packages ||
     typeof packages !== 'object' ||
@@ -62,7 +73,22 @@ export async function verify(
   signal?: AbortSignal,
   packages: Record<string, string> = {},
 ): Promise<VerificationResult> {
-  const input = { files, probe, packages };
+  return runWorker({ files, probe, packages }, signal);
+}
+
+// A preflight runs the user's assertion before the first network request. A
+// single version can never authorize an edit, even if its assertion passes.
+export async function baseline(
+  files: VerificationFile[],
+  probe: string,
+  signal: AbortSignal,
+  packages: Record<string, string>,
+  baselineTargets: string[],
+) {
+  return (await runWorker({ files, probe, packages, baselineTargets }, signal)).before;
+}
+
+async function runWorker(input: VerificationInput, signal?: AbortSignal): Promise<VerificationResult> {
   validateInput(input);
   if (signal?.aborted) throw new Error('Verification cancelled.');
   return new Promise((resolve, reject) => {

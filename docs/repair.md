@@ -1,0 +1,47 @@
+# Resolve a bug with Auri
+
+Desktop users can let Auri try a bounded series of fixes against a reproducible bug. Auri first runs a check you provide, then asks your configured model for edits and tests each proposal in memory. Only a passing proposal reaches review. Saving always requires your approval.
+
+## Reproduce the problem
+
+1. Open a local checkout. Choose **Auri → Diagnose a bug**. You can also [start with an investigation](intelligence.md) and choose **Continue in diagnosis**.
+2. Describe the failure and the expected behavior. Configure a [trusted Chat Completions endpoint](auri.md) before choosing excerpts. Changing the endpoint clears the selected excerpts and the repair probe.
+3. Use **Inspect pinned file** or **Trace locally**. Check the lines, then choose **Add excerpt**. Include dependencies needed to reproduce the problem. Allow edits only in the excerpts that may change. You can select up to eight files across [linked checkouts](linked.md) and edit up to five in one proposal.
+4. Expand **Resolve with Auri**. Write a synchronous JavaScript or TypeScript [regression probe](verification.md) that loads an editable module and fails an assertion on the original code. For example, if four units should cost 16, include `price.js` from the primary project and use the following probe.
+
+```js
+import { price } from 'r0/price'
+assert(price(4) === 16)
+assert(price(0) === 0)
+```
+
+5. Choose one to three model requests. Two is the default. **Preview first repair request** shows the exact initial messages. Check the destination, report, paths, excerpts and probe for sensitive information. Choose **Run repair loop**.
+
+The preflight runs locally in an isolated QuickJS worker. It uses the complete selected files on disk. No provider call occurs if the original passes, a module is missing, no editable module loads, or the program throws before completing a reproducible check. Include hidden dependencies in the selection or simplify the probe if the worker reports missing imports.
+
+## Review attempts
+
+The workflow has a 90-second deadline. Each request shares the bug report, approved excerpts with repository aliases and lines, edit permissions and the fixed probe. A retry adds the model's previous replacements and a status indicating a failed assertion or an execution error. Local compiler diagnostics, exception messages, project test logs and the rest of the files stay on the device. Provider fees and retention policies apply to every request received.
+
+Each attempt starts from the same original sources. Auri validates exact replacements and read-only boundaries, runs the probe on the original and proposed files, and checks that the same assertion fails on the original. An invalid edit, a repeated proposal, a source change or an inconsistent baseline stops the loop. **Cancel** stops outstanding work and discards pending edits. It cannot recall data already sent.
+
+**Repair history** records the original outcome and each attempted proposal. If the budget runs out, revise the report or evidence and try again. If a proposal passes, review every diff and consider additional edge cases. A passing probe only covers its assertions. **Edit proposal locally** starts a separate draft that needs its own verification. **Save findings and diffs** exports the repair history and can include sensitive diagnostics or code.
+
+Choose **Apply verified changes…** to confirm a write in the native dialog. Auri rechecks the selected files before saving. **Undo last edit** works as long as the saved files still match and the session retains the undo record. Preserve important work in version control.
+
+## Optional project tests
+
+For verified proposals confined to the primary checkout, **Run project tests in Docker** compares a broader snapshot before and after the change. This is available for both manually drafted and model-assisted proposals. The model cannot choose the command, launch containers or inspect their output.
+
+1. Use a trusted Linux or macOS machine with a local Docker daemon at `/var/run/docker.sock`. The Docker CLI must be installed at `/usr/local/bin/docker`, `/usr/bin/docker` or `/opt/homebrew/bin/docker`.
+2. Choose an already installed Linux image with Node on its PATH and no declared volumes, for example `node:24` for a dependency-free project. The app pins the resolved image ID and disables pulling. For projects requiring dependencies, prepare a trusted image in advance with matching dependencies under `/opt/yggdrasil/node_modules` and npm available if needed. The test runner links this directory into the temporary workspace.
+3. Select **node --test**, **npm test**, **npm run test:run** or **npm run check**. Choose **Review project checks…** and inspect the native confirmation before running code. Use only projects and images you trust. Tests and package scripts can execute arbitrary code in the container, read all included files and print sensitive information.
+4. Inspect both exit codes and the test output. A zero exit code can include skipped tests. A failed proposed run blocks applying the proposal until you run a passing project check or revise the investigation. Project test output stays local and is excluded from the findings export.
+
+Each run uses a fresh disposable container. The runner sends a JSON snapshot over standard input. There are no host mounts, external network, inherited host credentials or automatic dependency downloads. The process runs without root privileges or Linux capabilities on a read-only root filesystem with bounded temporary filesystems, 1 CPU, 512 MiB of memory and 96 processes. The test command has 45 seconds per version. The full action has a 135-second deadline. Only the first 32,000 bytes of output are shown. More than 4 MiB of output stops the run.
+
+The snapshot includes indexed JS, TS and JSON files up to 4,000 files and 16 MiB of source. Hidden paths, dependencies and common credential filenames are excluded. Other files can still contain secrets. The snapshot normalizes line endings and omits non-code assets, ignored files, linked repositories and Git history. Refresh first if the checkout changed. Changes outside the proposal after the snapshot are outside the test results. Run CI on the final commit for full coverage. Suites requiring network access, custom host services, omitted assets or more resources may fail in this environment.
+
+## Reproduce the checks
+
+`npm run test:run -- src/test/repair.test.ts src/test/diagnosis.test.ts` exercises the real QuickJS engine with a deterministic provider fixture. After building, run `node scripts/repair-smoke.mjs` in a graphical session to exercise the application through Electron, including a failed first attempt, successful retry, confirmation and undo. Set `YGGDRASIL_TEST_IMAGE` to an installed, trusted Linux Node image to include real local container checks in either test. No provider credentials are needed.

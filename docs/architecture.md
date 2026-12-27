@@ -88,3 +88,11 @@ The Activity worker validates imported logs and passes only supported fields to 
 The browser worker and desktop worker share [semantic ranking](intelligence.md) and [data flow](dataflow.md). Each builds vectors in memory using bundled weights. On desktop the SQLite workspace also holds explicitly saved Auri notes. Investigation planning runs in the renderer over a fixed set of local queries. The desktop controller validates any approved model evidence against the active index. It accepts requests for more evidence only by number within that catalog.
 
 [Time machine](evolution.md) uses local Git objects and reconstructs file inventories from first-parent changes. Playback and optional coverage overlays run in the renderer. The [GitHub integration](github.md) uses a separate desktop bridge restricted to read operations on the GitHub.com API. Its temporary credential and review data are independent of Auri model settings and saved notes.
+
+## Architecture, live inputs and repair
+
+The [simulator](simulation.md) operates on directed resolved imports in the index worker. It uses iterative strongly connected components and reverse reachability, then sends bounded result lists to the renderer. The [systems map](systems.md) reads eligible indexed files in each worker, then combines the extracted contracts across explicitly linked checkouts. The combined graph retains repository aliases, which are needed to disambiguate paths.
+
+The desktop main process owns two separate opt-in local connections. The [debugger](debugger.md) is a client with a command allowlist for a single Node inspector. The [agent feed](live-agents.md) is a loopback HTTP server accepting a small event schema and per-agent credentials. The renderer bridge never exposes raw sockets or process handles. Reloads, workspace replacement and renderer termination close both connections.
+
+[Auri repair](repair.md) keeps the verification program and original contents fixed while testing a bounded set of model proposals. Optional project tests run through an explicit native confirmation and a local Docker daemon. There is no project command string or container option controlled by the model. Review the [release procedure](release.md) for distribution and host security requirements.

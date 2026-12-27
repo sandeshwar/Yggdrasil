@@ -86,6 +86,33 @@ export class WorkspaceIndex {
     return search(this.db, this.root, mode, query, bounded(limit, 500));
   }
 
+  *sources(dir: string) {
+    const rows = dir
+      ? this.db
+          .prepare('SELECT path FROM files WHERE path>=? AND path<? ORDER BY path')
+          .iterate(dir + '/', dir + '0')
+      : this.db.prepare('SELECT path FROM files ORDER BY path').iterate();
+    for (const row of rows) {
+      const path = String(row.path);
+      yield { path, read: () => this.readSource(path) };
+    }
+  }
+  *resolvedImports() {
+    const rows = this.db
+      .prepare(
+        'SELECT src,target,line,type_only,specifier FROM dependencies WHERE target IS NOT NULL ORDER BY src,target',
+      )
+      .iterate();
+    for (const row of rows)
+      yield {
+        from: String(row.src),
+        to: String(row.target),
+        line: Number(row.line),
+        typeOnly: !!row.type_only,
+        relative: String(row.specifier).startsWith('.'),
+      };
+  }
+
   private *documents(dir: string): Generator<Document> {
     const names = this.db.prepare('SELECT name,line FROM symbols WHERE path=? ORDER BY line LIMIT 241');
     // '/' sorts immediately before '0'. A binary range keeps a scoped

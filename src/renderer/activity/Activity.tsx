@@ -21,6 +21,10 @@ type Session = { native?: boolean; log: ActivityLog; index: number; filters: typ
 const sessions = new WeakMap<Workspace, Session>();
 type Result = { log: ActivityLog } | { error: string };
 
+export function stageReplay(workspace: Workspace, log: ActivityLog) {
+  sessions.set(workspace, { log, index: 0, filters: allEvents });
+}
+
 export function Activity({
   workspace,
   go,

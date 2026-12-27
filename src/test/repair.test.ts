@@ -1,0 +1,307 @@
+// @vitest-environment node
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AssistantController } from '../main/assistant/controller.js';
+import type { Repositories } from '../main/assistant/repositories.js';
+import type { Session } from '../main/session.js';
+import type { DiagnosisRequest } from '../shared/diagnosis.js';
+import type { VerificationFile } from '../shared/verification.js';
+import * as projects from '../main/assistant/projectChecks.js';
+import { containerArgs, eligible, projectChecks } from '../main/assistant/projectChecks.js';
+import type { Change } from '../main/assistant/edits.js';
+
+// The verification engine runs for real. Bypass only the compiled worker entry
+// in Vitest. The packaged smoke check exercises the normal worker boundary.
+vi.mock('../main/assistant/verify.js', async (importOriginal) => {
+  const api = await importOriginal<typeof import('../main/assistant/verify.js')>();
+  const run = async (
+    files: VerificationFile[],
+    probe: string,
+    signal: AbortSignal,
+    packages: Record<string, string>,
+    baselineTargets?: string[],
+  ) => {
+    signal.throwIfAborted();
+    const { compareVersions } = await import('../main/assistant/verifyEngine.js');
+    return compareVersions({ files, probe, packages, baselineTargets });
+  };
+  return {
+    ...api,
+    baseline: async (...args: Parameters<typeof run>) => (await run(...args)).before,
+    verify: run,
+  };
+});
+
+const scope = {
+  path: 'price.js',
+  repo: 'r0',
+  start: 2,
+  editable: true,
+  text: 'export function price(q){return q*2}',
+};
+const req: DiagnosisRequest = {
+  workspace: 'shop',
+  report: 'The invoice is too low.',
+  files: [scope],
+  connection: { endpoint: 'http://127.0.0.1:9876/v1/chat/completions', model: 'fixture', key: 'private-key' },
+  repair: { attempts: 3, probe: "import {price} from 'r0/price'; assert(price(4)===16);" },
+};
+const roots: string[] = [];
+function fixture() {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'repair-test-')));
+  roots.push(root);
+  const path = join(root, 'price.js');
+  const original = '// hidden-marker\n' + scope.text + '\n';
+  writeFileSync(path, original);
+  const session = { root, project: { id: 'shop' } } as Session;
+  const repos = {
+    resolve: () => session,
+    source: async () => [scope.text],
+    list: () => [{ alias: 'r0', name: 'shop' }],
+  } as unknown as Repositories;
+  const confirm = vi.fn(async () => true);
+  const assistant = new AssistantController(() => session, confirm, repos);
+  return { assistant, confirm, root, path, original };
+}
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function provider(...answers: (number | 'invalid' | 'readonly' | 'throws')[]) {
+  const fetch = vi.fn(async (_url: URL, _init: RequestInit) => {
+    const answer = answers.shift();
+    if (!answer) throw new Error('Unexpected call');
+    const edit = {
+      index: answer === 'readonly' ? 1 : 0,
+      reason: 'Correct the unit price',
+      before: answer === 'invalid' ? 'missing' : 'q*2',
+      after: answer === 'throws' ? 'bad()' : 'q*' + answer,
+    };
+    const content = JSON.stringify({
+      summary: 'Pricing mismatch',
+      edits: [edit],
+      probe: 'assert(true)',
+      verified: true,
+    });
+    return Response.json({ choices: [{ message: { content } }] });
+  });
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+}
+describe('fixed-probe repair', () => {
+  it('reproduces before sending, retries with minimal feedback and only stages a verified fix', async () => {
+    const { assistant, path, original, root, confirm } = fixture();
+    const fetch = provider(3, 4);
+    const result = await assistant.diagnose(req);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(result.repair?.attempts.map((x) => x.outcome.status)).toEqual(['failed', 'passed']);
+    expect(result.repair?.verified?.before.status).toBe('failed');
+    expect(result.plan?.changes[0].revision).toContain('q*4');
+    expect(readFileSync(path, 'utf8')).toBe(original);
+    expect(confirm).not.toHaveBeenCalled();
+    for (const [i, [, init]] of fetch.mock.calls.entries()) {
+      const body = String(init.body);
+      for (const hidden of [
+        root,
+        'private-key',
+        'hidden-marker',
+        'assert(true)',
+        'diagnostics',
+        'Assertion 1 failed',
+      ])
+        expect(body).not.toContain(hidden);
+      const sent = JSON.parse(JSON.parse(body).messages[1].content);
+      expect(sent.probe).toEqual(req.repair?.probe);
+      expect(sent.files[0].text).toEqual(scope.text);
+      expect(sent.previous).toEqual(
+        i ? { status: 'failed', edits: [{ index: 0, before: 'q*2', after: 'q*3' }] } : undefined,
+      );
+    }
+    const id = result.plan!.id;
+    await expect(assistant.verify(id, 'assert(true)')).rejects.toThrow(/Invalid verification/);
+    confirm.mockResolvedValueOnce(false);
+    expect(await assistant.write(id, false)).toBe(false);
+    expect(readFileSync(path, 'utf8')).toBe(original);
+    expect(await assistant.write(id, false)).toBe(true);
+    expect(readFileSync(path, 'utf8')).toContain('q*4');
+    expect(await assistant.write('shop', true)).toBe(true);
+    expect(readFileSync(path, 'utf8')).toBe(original);
+  });
+  it('makes zero model calls for passing, unexercised or unexecutable originals', async () => {
+    const { assistant } = fixture();
+    const fetch = provider();
+    for (const probe of [
+      "import {price} from 'r0/price'; assert(price(2)===4)",
+      'assert(false)',
+      "import 'r0/missing'; assert(false)",
+      "import 'r0/price'; throw new Error('no')",
+    ]) {
+      const result = await assistant.diagnose({ ...req, repair: { attempts: 2, probe } });
+      expect(result.repair?.attempts).toEqual([]);
+      expect(result.plan).toBeUndefined();
+      expect(result.notice).toContain('No model');
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it('rejects invalid budgets, malformed probes, no editable scope or mixed output modes', async () => {
+    const { assistant } = fixture();
+    const fetch = provider();
+    const options = [
+      ...[0, 4, 1.5, NaN].map((attempts) => ({ ...req, repair: { ...req.repair!, attempts } })),
+      ...['', ' ', 'x'.repeat(8001), '\0'].map((probe) => ({ ...req, repair: { attempts: 1, probe } })),
+      { ...req, files: [{ ...scope, editable: false }] },
+      { ...req, replacements: [{ index: 0, text: 'new' }] },
+      { ...req, connection: undefined },
+      { ...req, repair: null as unknown as DiagnosisRequest['repair'] },
+    ];
+    for (const option of options) await expect(assistant.diagnose(option)).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it.each(['readonly', 'invalid'] as const)('stops on %s edits', async (answer) => {
+    const { assistant } = fixture();
+    const fetch = provider(answer, 4);
+    const result = await assistant.diagnose(req);
+    expect(result.plan).toBeUndefined();
+    expect(result.repair?.verified).toBeUndefined();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it('discards attempts on repeated proposals and exhaustion, even if the model claims success', async () => {
+    const { assistant, confirm } = fixture();
+    const fetch = provider(3, 3, 'throws', 5);
+    const repeated = await assistant.diagnose(req);
+    expect(repeated.notice).toMatch(/repeat/);
+    expect(repeated.plan).toBeUndefined();
+    const exhausted = await assistant.diagnose({ ...req, repair: { ...req.repair!, attempts: 2 } });
+    expect(exhausted.notice).toMatch(/limit/);
+    expect(exhausted.plan).toBeUndefined();
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+  it('checks file freshness after a model response and before any retry', async () => {
+    const { assistant, path } = fixture();
+    const fetch = provider(3, 4);
+    const send = fetch.getMockImplementation()!;
+    fetch.mockImplementationOnce(async (...args) => {
+      writeFileSync(path, '// changed');
+      return send(...args);
+    });
+    await expect(assistant.diagnose(req)).rejects.toThrow(/changed/);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it('cancels during an HTTP request without staging any edit', async () => {
+    const { assistant, original, path } = fixture();
+    const fetch = provider(4);
+    const send = fetch.getMockImplementation()!;
+    fetch.mockImplementationOnce(async (...args) => {
+      assistant.cancel();
+      return send(...args);
+    });
+    await expect(assistant.diagnose(req)).rejects.toThrow(/cancelled/);
+    expect(readFileSync(path, 'utf8')).toEqual(original);
+    expect(assistant.busy).toBe(false);
+  });
+});
+describe('isolated project checks', () => {
+  it('requires successful verification, rejects stale tokens and blocks applying after a failed project run', async () => {
+    const { assistant, confirm } = fixture();
+    const run = vi.spyOn(projects, 'projectChecks');
+    const permission = vi.fn(async () => true);
+    await expect(assistant.checkProject('unknown', 'node:24', 'node', permission)).rejects.toThrow();
+    expect(run).not.toHaveBeenCalled();
+    provider(4);
+    const { plan } = await assistant.diagnose(req);
+    const id = plan!.id;
+    const after = { status: 'failed' as const, code: 1, truncated: false, output: 'fail' };
+    const result = { image: 'fixture', suite: 'node' as const, count: 1, before: after, after };
+    run
+      .mockResolvedValueOnce(result)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...result, after: { ...after, status: 'passed', code: 0 } });
+    await assistant.checkProject(id, 'node:24', 'node', permission);
+    await expect(assistant.write(id, false)).rejects.toThrow(/project check failed/);
+    await assistant.checkProject(id, 'node:24', 'node', permission);
+    await expect(assistant.write(id, false)).rejects.toThrow(/project check failed/);
+    expect(confirm).not.toHaveBeenCalled();
+    await assistant.checkProject(id, 'node:24', 'node', permission);
+    expect(await assistant.write(id, false)).toBe(true);
+  });
+  it('limits file selection and Docker arguments', () => {
+    for (const name of [
+      '.env.js',
+      'src/.secret.js',
+      'src/secret.json',
+      'x/credentials.json',
+      'src/token.js',
+      '../src.js',
+      'src\\index.ts',
+      'node_modules/index.js',
+      'sample.pem',
+      'README.md',
+    ])
+      expect(eligible(name)).toBe(false);
+    expect(eligible('src/checkout.test.ts')).toBe(true);
+    const args = containerArgs('sha256:xyz', 'auri-test', 'node');
+    for (const [flag, value] of [
+      ['--pull', 'never'],
+      ['--network', 'none'],
+      ['--cap-drop', 'ALL'],
+      ['--user', '65534:65534'],
+      ['--memory', '512m'],
+      ['--security-opt', 'no-new-privileges'],
+    ])
+      expect(args[args.indexOf(flag) + 1]).toBe(value);
+    for (const flag of ['--mount', '-v', '--privileged', '--device']) expect(args).not.toContain(flag);
+    expect(args.slice(-2)).toEqual(['node', '--test']);
+    expect(args).toContain('--read-only');
+  });
+  it('refuses paths and user-supplied commands', async () => {
+    const consent = vi.fn();
+    for (const [image, command] of [
+      ['--privileged', 'node'],
+      ['bad image', 'node'],
+      ['x:1', '__proto__'],
+      ['x:1', 'node --eval'],
+    ]) {
+      await expect(
+        projectChecks({} as Session, [], image, command as 'node', new AbortController().signal, consent),
+      ).rejects.toThrow(/Docker image/);
+    }
+    expect(consent).not.toHaveBeenCalled();
+  });
+  const image = process.env.YGGDRASIL_TEST_IMAGE;
+  if (image)
+    it('runs real offline Linux project tests only after consent in an installed image', async () => {
+      const content: Record<string, string> = {
+        'price.js': 'export function price(q){return q*2}',
+        'price.test.js': `import {price} from './price.js';
+        import assert from 'node:assert/strict';
+        import fs from 'node:fs';
+        assert.equal(fs.existsSync('credentials.json'),false);
+        assert.equal(process.getuid(),65534);
+        assert.equal(price(4),16);`,
+        'credentials.json': 'do-not-copy',
+        'package.json': '{"type":"module"}',
+      };
+      const session = {
+        query: async ({ type, path }: { type: string; path: string }) =>
+          type === 'list'
+            ? Object.keys(content).map((path) => ({ path, directory: false }))
+            : content[path].split('\n'),
+      } as unknown as Session;
+      const changes = [
+        { file: 'price.js', before: content['price.js'], after: 'export function price(q){return q*4}' },
+      ] as Change[];
+      const consent = vi.fn(async () => false);
+      const run = () => projectChecks(session, changes, image, 'node', new AbortController().signal, consent);
+      expect(await run()).toBeNull();
+      consent.mockResolvedValue(true);
+      const result = await run();
+      expect(result?.count).toBe(3);
+      expect(result?.before.status, result?.before.output).toBe('failed');
+      expect(result?.after.status, result?.after.output).toBe('passed');
+    }, 60000);
+});

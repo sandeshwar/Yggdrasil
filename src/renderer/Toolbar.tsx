@@ -24,6 +24,7 @@ const tabs = {
   Source: CodeXml,
   Flow: Workflow,
   Impact: Route,
+  Architecture: FolderTree,
   Review: GitPullRequest,
   History: Time,
   Profile: Activity,
@@ -79,7 +80,7 @@ export function Toolbar({
           </button>
         )}
       </nav>
-      {view !== 'Zoom' && view !== 'Review' && (
+      {view !== 'Zoom' && view !== 'Review' && view !== 'Architecture' && (
         <div className="crumbs">
           {view === 'Profile' ? (
             <>

@@ -1,3 +1,6 @@
+import { NodeDebugger } from './debugger/index.js';
+import { AgentFeed } from './feed.js';
+import { combineSystems, type SystemsResult } from '../shared/systems.js';
 import { GitHub } from './github.js';
 import { Repositories } from './assistant/repositories.js';
 import { AssistantController } from './assistant/controller.js';
@@ -29,6 +32,17 @@ let active: Session | undefined;
 type OpenRequest = { owner: BrowserWindow; pending?: Session; cancelled: boolean };
 let operation: OpenRequest | undefined;
 const github = new GitHub();
+function emit(channel: string, data: unknown) {
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, data);
+}
+const inspector = new NodeDebugger((state) => emit('debug:state', state));
+const feed = new AgentFeed((id) => emit('feed:change', id));
+function closeConnections() {
+  inspector.close();
+  feed.close();
+  github.cancel();
+  assistant.cancel();
+}
 const repositories = new Repositories(() => active, [app.getPath('userData')]);
 const assistant = new AssistantController(
   () => (operation ? undefined : active),
@@ -120,13 +134,14 @@ async function open(id: unknown) {
       throw new Error('Workspace moved. Select the folder again.');
     const database = await cacheFile(location);
     if (!current()) return null;
+    inspector.close();
     const candidate = new Session(info, location, database, (p) => {
       if (current()) owner.webContents.send('project:progress', p);
     });
     request.pending = candidate;
     const workspace = await candidate.load();
     if (!current()) return null;
-    github.cancel();
+    closeConnections();
     assistant.reset(id === 'refresh');
     active?.close();
     active = candidate;
@@ -180,12 +195,14 @@ function show() {
     },
   });
   win = window;
+  window.webContents.on('render-process-gone', closeConnections);
+  window.webContents.on('did-start-loading', closeConnections);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.once('ready-to-show', () => window.show());
   window.on('closed', () => {
     cancel();
-    github.cancel();
+    closeConnections();
     assistant.reset();
     repositories.reset();
     active?.close();
@@ -236,12 +253,41 @@ else
     ipcMain.handle('project:query', (e, q) => {
       check(e);
       if (!active) throw new Error('Open a workspace first.');
+      if (q?.type === 'systems' && q.linked !== undefined) return linkedSystems(q.linked, q.dir);
       return active.query(q);
     });
     function requireWorkspace(id: string) {
       if (!active || operation || active.project.id !== id) throw new Error('Reopen your workspace.');
       return active;
     }
+    async function linkedSystems(id: string, dir: string) {
+      const current = requireWorkspace(id);
+      const sessions = repositories
+        .list()
+        .map(({ alias }) => ({ repo: alias, session: repositories.resolve(alias) }));
+      const graphs = await Promise.all(
+        sessions.map(async ({ session, repo }) => ({
+          repo,
+          data: (await session.query({ type: 'systems', dir })) as SystemsResult,
+        })),
+      );
+      if (
+        current !== requireWorkspace(id) ||
+        sessions.length !== repositories.list().length ||
+        sessions.some(({ repo, session }) => repositories.resolve(repo) !== session)
+      )
+        throw new Error('Repositories changed. Scan again.');
+      return combineSystems(graphs);
+    }
+    ipcMain.handle('debug:request', (e, req) => {
+      check(e);
+      return inspector.request(requireWorkspace(req?.workspace), req);
+    });
+    ipcMain.handle('feed:request', (e, req) => {
+      check(e);
+      requireWorkspace(req?.workspace);
+      return feed.request(req);
+    });
     ipcMain.handle('github:request', (e, req) => {
       check(e);
       requireWorkspace(req?.workspace);
@@ -289,6 +335,22 @@ else
     ipcMain.handle('lab:diagnose', (e, req) => {
       check(e);
       return assistant.diagnose(req);
+    });
+    ipcMain.handle('lab:project', (e, id, image, suite) => {
+      check(e);
+      return assistant.checkProject(id, image, suite, async (detail: string) => {
+        if (!win) return false;
+        const owner = win;
+        const result = await dialog.showMessageBox(owner, {
+          type: 'warning',
+          buttons: ['Cancel', 'Run project checks'],
+          defaultId: 0,
+          cancelId: 0,
+          message: 'Run project code in local Docker?',
+          detail,
+        });
+        return owner === win && result.response === 1;
+      });
     });
     ipcMain.handle('lab:verify', (e, id, probe) => {
       check(e);

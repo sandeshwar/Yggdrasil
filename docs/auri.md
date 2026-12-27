@@ -1,5 +1,7 @@
 # Auri
 
+For a reproducible defect, [run a bounded repair loop](repair.md) with a fixed assertion and review the proposed diff.
+
 Auri combines local checks with optional model-assisted investigation. The application never needs a model to open or explore a repository. **Auri** works on the selected file and line. From Source, use **Ask Auri at cursor**. From an eligible review patch, **Ask Auri** also makes that comparison available for selection.
 
 For an open-ended question, use [Investigate with Auri](intelligence.md) to search by meaning, follow callers, inspect tests and collect excerpts. On desktop you can save notes for this checkout, choose excerpts for a read-only model investigation and continue into diagnosis.

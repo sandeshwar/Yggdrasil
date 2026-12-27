@@ -1,0 +1,128 @@
+import {
+  attemptLimit,
+  repairMessages,
+  scopeKey,
+  type DiagnosisRequest,
+  type RepairLog,
+  type RepairRetry,
+} from '../../shared/diagnosis.js';
+import { probeLimit } from '../../shared/verification.js';
+import {
+  parseDiagnosis,
+  prepareDiagnosis,
+  stagePlan,
+  trialFiles,
+  unchanged,
+  type StagingResult,
+} from './diagnosis.js';
+import { completion } from './provider.js';
+import type { Repositories } from './repositories.js';
+import { baseline, verify } from './verify.js';
+
+// The model never selects verification code, test commands, targets or a new
+// scope. Every proposal is applied to the same local, immutable originals.
+export async function repair(
+  repos: Repositories,
+  request: DiagnosisRequest,
+  signal: AbortSignal,
+): Promise<StagingResult> {
+  const { repair: options, connection, report } = request;
+  if (
+    !connection ||
+    request.replacements !== undefined ||
+    !options ||
+    typeof options.probe !== 'string' ||
+    !options.probe.trim() ||
+    options.probe.length > probeLimit ||
+    !Number.isSafeInteger(options.attempts) ||
+    options.attempts < 1 ||
+    options.attempts > attemptLimit
+  )
+    throw new Error('Choose a model, a fixed regression check and 1–3 attempts.');
+  const { probe, attempts } = options;
+  const prepared = await prepareDiagnosis(repos, request, signal);
+  const { files, snapshots, packages, url } = prepared;
+  const editable = files.filter((f) => f.editable).map(scopeKey);
+  if (!url || !editable.length) throw new Error('Allow edits in at least one excerpt.');
+  const originals = snapshots.map(({ scope, original }) => ({
+    path: scopeKey(scope),
+    before: original,
+    after: original,
+  }));
+  const original = await baseline(originals, probe, signal, packages, editable);
+  signal.throwIfAborted();
+  unchanged(repos, snapshots);
+  const log: RepairLog = { baseline: original, attempts: [] };
+  if (original.status !== 'failed')
+    return {
+      response: {
+        summary:
+          original.status === 'passed'
+            ? 'The original already passes this check. Reproduce the failure with a different assertion.'
+            : 'The check could not reproduce the bug. Inspect the original result and revise the check.',
+        notice: 'No model request was sent.',
+        evidence: [],
+        checks: [],
+        repair: log,
+      },
+    };
+  let retry: RepairRetry | undefined;
+  const seen = new Set<string>();
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    signal.throwIfAborted();
+    unchanged(repos, snapshots);
+    const raw = await completion(url, connection, repairMessages(report, files, probe, retry), signal);
+    signal.throwIfAborted();
+    const { response, edits } = parseDiagnosis(raw, files);
+    response.repair = log;
+    const { trial } = stagePlan(repos, prepared, response, edits);
+    if (!trial) {
+      response.notice ??= 'The model did not propose a change. No edits were staged.';
+      log.attempts.push({
+        files: [],
+        outcome: { status: 'error', message: response.notice, diagnostics: [] },
+      });
+      return { response };
+    }
+    const targets = edits.map((e) => scopeKey(files[e.index]));
+    const next = edits
+      .map(({ index, before, after }) => ({ index, before, after }))
+      .sort((a, b) => a.index - b.index);
+    const fingerprint = JSON.stringify(next);
+    if (seen.has(fingerprint)) {
+      delete response.plan;
+      response.notice = 'The model repeated a previous proposal. Stopped without staging edits.';
+      log.attempts.push({
+        files: targets,
+        outcome: { status: 'error', message: response.notice, diagnostics: [] },
+      });
+      return { response };
+    }
+    seen.add(fingerprint);
+    const result = await verify(trialFiles(repos, trial), probe, signal, packages);
+    signal.throwIfAborted();
+    trialFiles(repos, trial);
+    if (result.before.status !== 'failed' || result.before.message !== original.message) {
+      delete response.plan;
+      response.notice = 'The failure changed when rechecked. Stopped without staging edits.';
+      log.attempts.push({ files: targets, outcome: result.before });
+      return { response };
+    }
+    log.attempts.push({ files: targets, outcome: result.after });
+    if (result.after.status === 'passed') {
+      trial.fixedProbe = probe;
+      trial.verified = true;
+      log.verified = result;
+      return { response, trial };
+    }
+    if (attempt === attempts) {
+      delete response.plan;
+      response.notice = 'Attempt limit reached. No proposal passed the check. No edits were staged.';
+      return { response };
+    }
+    // Compiler diagnostics, execution messages, file contents outside the
+    // approved excerpts and absolute paths must never enter provider feedback.
+    retry = { status: result.after.status === 'failed' ? 'failed' : 'error', edits: next };
+  }
+  throw new Error('Invalid attempt count.');
+}

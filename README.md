@@ -24,6 +24,11 @@ For [browser mode](docs/browser.md), use `npm run dev:renderer` after `npm ci`. 
 
 | Goal | Where to start |
 | --- | --- |
+| Inspect a live Node process | On desktop, open a local checkout and choose [Flow → Live debugger](docs/debugger.md) for breakpoints, stepping, stack frames and opt-in variable previews |
+| Follow a request across services | [Architecture → Systems](docs/systems.md) connects HTTP calls and routes, SQL and Prisma schemas, and message publishers and subscribers. Try the demo order service |
+| Assess a refactor | [Architecture → Refactoring simulator](docs/simulation.md) compares moves, deletions, dependency changes and boundary rules without saving edits |
+| Reproduce and fix a bug | [Auri → Diagnose a bug → Resolve with Auri](docs/repair.md) tests up to three model proposals against a fixed regression probe and supports optional isolated project checks |
+| Follow external coding agents | On desktop, [Review → Live agents](docs/live-agents.md) accepts events from local clients with individual tokens and flags failures and overlapping edits |
 | Find code from a description | Press **⌘ K** or **Ctrl K**, choose [Semantic](docs/intelligence.md) and try `in:src format count` |
 | Trace a bug from a symptom | Choose [Auri → Investigate with Auri](docs/intelligence.md) to collect evidence locally. On desktop, save repository notes, request a model review or continue into diagnosis |
 | Follow a value across files | Open `src/Counter.tsx` in the demo and choose [Flow → Data flow](docs/dataflow.md) to trace `count` through parameters and return values |
@@ -91,6 +96,9 @@ Read [CLI commands and cache controls](docs/cli.md) for more options. Pass `--no
 | `npm run check` | Type-check the renderer, main process and preload, run Vitest, rebuild all targets and exercise real CLI and worker processes |
 | `npm start` | Run the built application without Vite |
 | `npm run test:desktop` | Build and run Playwright against Electron with an isolated user profile and the checkout as a Git fixture |
+| `npm run test:control` | Build and exercise the Node debugger, repair loop, systems, simulator and live feed. The Docker step is opt-in |
+| `npm run test:package` | Verify security settings and startup of an already packaged build in an isolated desktop profile |
+| `npm run benchmark:simulation` | Measure in-memory analysis of a 100,000-file dependency graph |
 | `npm run test:intelligence` | Verify semantic search, memory, Auri investigation, data flow, history and GitHub review using local fixtures |
 | `npm run test:diagnosis` | Verify linked search, local drafts, regression checks, confirmation and undo in two temporary repositories |
 | `npm run test:exploration` | Verify the new views and Auri's reviewed edit workflow with a temporary Git checkout and a loopback model fixture |
@@ -117,6 +125,6 @@ Run build-dependent checks sequentially. The build cleans `dist` and `dist-elect
 
 ## Scope of this release
 
-Use this build for local evaluation. It reads UTF-8 source files up to 1 MiB, skips common generated directories and symbolic links, and supports nested ignore rules. Language support varies. Most non-JavaScript analyzers use syntax heuristics. Validate inferred dependencies against source and test results. Stack and CPU diagnostics operate on recordings. There is no live process debugger.
+Use this build for local evaluation. It reads UTF-8 source files up to 1 MiB, skips common generated directories and symbolic links, and supports nested ignore rules. Language support varies. Most non-JavaScript analyzers use syntax heuristics. Validate inferred dependencies against source and test results. The live debugger attaches to a local Node inspector. Stack, span and CPU imports use recorded data. See [release checks](docs/release.md) for packaging and deployment boundaries.
 
 Indexes and exported reports can contain sensitive data. Use a trusted machine and protect the application profile like the repository. An organizational rollout still needs representative repository tests, platform-specific release qualification, signing, update controls and security review. The product has no hosted team service or remote repository synchronization.

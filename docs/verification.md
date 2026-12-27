@@ -1,5 +1,7 @@
 # Verifying a fix in Auri
 
+[Resolve with Auri](repair.md) can retry proposals against the same assertion and compare broader project test results in two local Docker containers.
+
 Use a regression probe to check a specific behavior before applying a staged diagnosis. Auri tests two in-memory snapshots of the selected files. The original snapshot must fail an assertion and the proposal must pass. The run leaves the working tree untouched.
 
 ## Write a probe

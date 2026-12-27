@@ -1,3 +1,10 @@
+import {
+  flipFuses,
+  getCurrentFuseWire,
+  FuseVersion,
+  FuseState,
+  FuseV1Options as Fuse,
+} from '@electron/fuses';
 import { packager } from '@electron/packager';
 import { cp, mkdtemp, rm, writeFile, lstat, mkdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,6 +24,7 @@ try {
     'dist',
     'dist-electron',
     'node_modules/ignore',
+    'node_modules/ws',
     'node_modules/mini-semantic-search',
     'node_modules/@lezer/common',
     'node_modules/@lezer/highlight',
@@ -49,14 +57,34 @@ try {
     dir,
     name: productName,
     appBundleId: 'dev.yggdrasil.desktop',
-    out: 'release',
+    out: process.argv.includes('--test-driver') ? 'release/qa' : 'release',
     prune: false,
     overwrite: true,
     asar: false,
     electronVersion: electron.version,
     download: { cacheRoot: process.env.electron_config_cache, checksums },
   });
-  console.log('Packaged', paths);
+  // Leave the development runtime untouched. Playwright needs the main
+  // process inspector only in an explicitly isolated test package.
+  const testing = process.argv.includes('--test-driver');
+  const locked = [Fuse.RunAsNode, Fuse.EnableNodeOptionsEnvironmentVariable];
+  if (!testing) locked.push(Fuse.EnableNodeCliInspectArguments);
+  for (const out of paths) {
+    const file = join(
+      out,
+      productName + (process.platform === 'win32' ? '.exe' : process.platform === 'darwin' ? '.app' : ''),
+    );
+    await flipFuses(file, {
+      version: FuseVersion.V1,
+      resetAdHocDarwinSignature: process.platform === 'darwin',
+      ...Object.fromEntries(locked.map((key) => [key, false])),
+    });
+    const wire = await getCurrentFuseWire(file);
+    for (const key of locked)
+      if (wire[key] !== FuseState.DISABLE) throw new Error('Package failed verification of ' + Fuse[key]);
+    console.log('Disabled and verified', locked.map((key) => Fuse[key]).join(', '));
+  }
+  console.log(testing ? 'Test package only. Inspector enabled.' : 'Packaged', paths);
 } finally {
   await rm(dir, { recursive: true, force: true });
 }

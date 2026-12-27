@@ -94,6 +94,7 @@ async function execute(
     const deadline = performance.now() + 350;
     let timedOut = false;
     let missing = false;
+    let loadedEditable = false;
     const unseen = new Set(input.files.filter((file) => file.before !== file.after).map((file) => file.path));
     rt.setInterruptHandler(() => (timedOut ||= performance.now() >= deadline));
     rt.setModuleLoader(
@@ -101,6 +102,7 @@ async function execute(
         const code = modules.get(name);
         if (code === undefined) return { error: new Error('Missing import') };
         unseen.delete(name);
+        if (input.baselineTargets?.includes(name)) loadedEditable = true;
         return code || 'export {}';
       },
       (from, spec) => {
@@ -139,6 +141,8 @@ async function execute(
       };
       const count = read('__auriCount'),
         failure = read('__auriFailure');
+      if (input.baselineTargets && !loadedEditable)
+        return error('Import at least one editable file directly or through its caller.');
       if (unseen.size)
         return error(
           'Import every changed file directly or through its caller.',
@@ -185,6 +189,6 @@ async function run(input: VerificationInput, side: 'before' | 'after'): Promise<
 export async function compareVersions(input: VerificationInput): Promise<VerificationResult> {
   validateInput(input);
   const before = await run(input, 'before');
-  const after = await run(input, 'after');
+  const after = input.baselineTargets ? error('No proposal yet.') : await run(input, 'after');
   return { before, after };
 }

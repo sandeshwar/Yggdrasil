@@ -147,6 +147,23 @@ try {
   const open = await finishProbe();
   await stats(0);
   console.error('Opened index', open);
+  if (count <= 100000) {
+    await measure('simulateCycleBreak', async () => {
+      const result = await page.evaluate(
+        ([from, to]) =>
+          window.yggdrasil.query({
+            type: 'simulation',
+            excludeTypes: false,
+            edits: [{ kind: 'remove', from, to }],
+          }),
+        [filename(0), filename(1)],
+      );
+      assert.equal(result.partial, false);
+      assert.equal(result.before.cycles, 1);
+      assert.equal(result.after.cycles, 0);
+      assert.equal(result.affected, count);
+    });
+  }
   const scope = page.getByLabel('Map scope');
   const cards = page.locator('.ym-card');
   await measure('architecture', async () => {

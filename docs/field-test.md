@@ -16,7 +16,7 @@ npm run check
 node scripts/oss-smoke.mjs ../vue-core ../flask ../django
 ```
 
-Run from a graphical session that supports Electron's sandbox. Set `YGGDRASIL_EXECUTABLE` to a packaged executable to check that build. Set `YGGDRASIL_SCREENSHOTS` to a private directory for the source, change brief, Auri, timeline, review and flow captures. The script prints the brief and timing information. The normal unit and integration suites work without these checkouts.
+Run from a graphical session that supports Electron's sandbox. Set `YGGDRASIL_EXECUTABLE` to a [test-driver package](release.md) for Playwright runs against the packaged app. Set `YGGDRASIL_SCREENSHOTS` to a private directory for the source, change brief, Auri, timeline, review and flow captures. The script prints the brief and timing information. The normal unit and integration suites work without these checkouts.
 
 | Checkout | Pinned commit | Scope |
 | --- | --- | --- |
@@ -93,3 +93,13 @@ After building, run `node scripts/semantic-oss.mjs ../vue-core ../flask ../djang
 | Django | upload a file | `django/core/files/uploadhandler.py` | 7 | 1 |
 
 In this small sample, matching identifiers in stylesheets, templates, tests or unrelated modules sometimes ranked above the target. If you know the subsystem, try a scoped question such as `in:django/core/files upload a file`. The scoped trial assumes prior knowledge of the folder. These nine examples cannot establish relevance for unseen issues or languages.
+
+## Systems, simulation and live workflows
+
+A local scan of Flask 3.1.0 under `examples/tutorial` found 47 locations across 11 eligible files and 34 candidate links. These are static matches. A route inferred from a decorator or Blueprint does not establish that a request reached the handler.
+
+A Linux x64 desktop run on Electron 45.8.2 with 100,000 generated TypeScript modules opened the map in 46.30 seconds while other package checks were running. Removing one simulated import split the single cyclic group in 2.27 seconds. The impact traversal included all 100,000 paths. A real one-file edit took 5.55 seconds to refresh through the changed source line, reusing 99,999 indexed files. Run `node scripts/desktop-scale.mjs` on the compiled app to repeat this test. Timings depend on storage, hardware and concurrent workload.
+
+The separate simulator benchmark closed a cycle over 100,000 synthetic paths and 199,997 original links, identified 101 projected boundary violations, and returned a sample of 200 import findings in 6.73 seconds during a concurrent build. The benchmark uses in-memory paths and edges. It excludes parsing, file IO and drawing.
+
+The [release checks](release.md) also exercised a disposable Node debugger, a loopback provider that proposed a wrong fix and a correct fix, two offline Docker runs, a linked HTTP client and server, and two token-authenticated agent senders reporting edits to the same file. These tests establish behavior under controlled conditions. Real model quality and real organization policies require separate evaluation.

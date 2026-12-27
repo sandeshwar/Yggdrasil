@@ -1,0 +1,142 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { AgentFeed } from '../main/feed';
+import type { FeedAction } from '../shared/live';
+import { summarize, parseActivity, encodeActivity } from '../shared/activity';
+let feed: AgentFeed;
+const action = (op: FeedAction) => feed.request({ workspace: 'repo', ...op });
+const key = async (actor: string) => (await action({ kind: 'issue', actor })).credential!.token;
+const snapshot = () => action({ kind: 'snapshot' });
+const sample = { action: 'edit', path: 'cart.ts', line: 4, summary: 'Updated totals', outcome: 'ok' };
+let url: string;
+async function send(token: string, event: unknown = sample, headers: Record<string, string> = {}) {
+  return (
+    await fetch(url, {
+      method: 'POST',
+      body: JSON.stringify(event),
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token, ...headers },
+    })
+  ).status;
+}
+beforeEach(async () => {
+  feed = new AgentFeed(vi.fn());
+  url = (await action({ kind: 'start' })).endpoint!;
+});
+afterEach(() => feed.close());
+describe('local agent stream', () => {
+  it('isolates agent identity, exposes overlapping edits and exports a replayable snapshot', async () => {
+    expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1\/events$/);
+    const a = await key('Checkout'),
+      b = await key('Docs');
+    expect(a).not.toBe(b);
+    expect(await send(a)).toBe(204);
+    expect(await send(b)).toBe(204);
+    expect(await send(a, { action: 'test', summary: 'Failed tests', outcome: 'failed' })).toBe(204);
+    const state = await snapshot();
+    expect(JSON.stringify(state)).not.toContain(a);
+    expect(state.total).toBe(3);
+    const log = parseActivity(encodeActivity({ title: 'Snapshot', events: state.events }));
+    expect(summarize(log.events)).toMatchObject({
+      actors: 2,
+      files: 1,
+      failures: 1,
+      overlaps: [['cart.ts', new Set(['Checkout', 'Docs'])]],
+    });
+    expect((await action({ kind: 'status' })).events).toHaveLength(0);
+  });
+  it('rejects invalid tokens, invalid paths, metadata injection, browser posts and large events', async () => {
+    const token = await key('Worker');
+    expect(await send('invalid')).toBe(401);
+    for (const patch of [
+      { actor: 'Auri' },
+      { at: '1970-01-01' },
+      { path: '../outside' },
+      { line: 0 },
+      { action: 'run' },
+      { data: 'unapproved' },
+    ])
+      expect(await send(token, { ...sample, ...patch })).toBe(400);
+    expect(await send(token, sample, { origin: 'https://example.invalid' })).toBe(403);
+    expect(await send(token, sample, { 'content-type': 'text/plain' })).toBe(415);
+    expect(await send(token, { text: 'x'.repeat(9000) })).toBe(413);
+    expect((await snapshot()).total).toBe(0);
+  });
+  it('closes and invalidates credentials on revocation, stop, reset and workspace change', async () => {
+    const token = await key('Bot');
+    await expect(key('bot')).rejects.toThrow();
+    await expect(key('Auri')).rejects.toThrow();
+    await expect(feed.request({ workspace: 'other', kind: 'snapshot' })).rejects.toThrow();
+    expect(await send(token)).toBe(204);
+    await action({ kind: 'revoke', actor: 'Bot' });
+    expect(await send(token)).toBe(401);
+    const b = await key('Other');
+    const stopped = await action({ kind: 'stop' });
+    expect(stopped.endpoint).toBeUndefined();
+    expect(stopped.total).toBe(1);
+    url = (await action({ kind: 'start' })).endpoint!;
+    expect(await send(b)).toBe(401);
+    const cleared = await action({ kind: 'clear' });
+    expect(cleared.total).toBe(0);
+    expect(cleared.agents).toEqual([]);
+  });
+  it('keeps the sender on loopback even with a system HTTP proxy and limits incomplete lines', async () => {
+    const proxy = createServer();
+    let connections = 0;
+    proxy.on('connection', (socket) => {
+      connections++;
+      socket.destroy();
+    });
+    proxy.listen(0, '127.0.0.1');
+    await once(proxy, 'listening');
+    try {
+      const address = proxy.address();
+      if (!address || typeof address === 'string') throw new Error('Expected a loopback port');
+      const port = address.port;
+      const token = await key('API');
+      async function sendInput(value: string) {
+        const child = spawn(process.execPath, ['scripts/agent-event.mjs'], {
+          env: {
+            ...process.env,
+            NODE_USE_ENV_PROXY: '1',
+            HTTP_PROXY: 'http://127.0.0.1:' + port,
+            NO_PROXY: '',
+            YGGDRASIL_FEED: url,
+            YGGDRASIL_TOKEN: token,
+          },
+          stdio: ['pipe', 'ignore', 'pipe'],
+        });
+        const exit = once(child, 'close');
+        let errors = '';
+        child.stderr.on('data', (chunk) => (errors += chunk));
+        child.stdin.end(value);
+        const [code] = await exit;
+        expect(errors).not.toContain(token);
+        return code;
+      }
+      expect(await sendInput(JSON.stringify(sample) + '\n' + JSON.stringify(sample))).toBe(0);
+      expect(await sendInput('x'.repeat(9000))).toBe(1);
+      expect((await snapshot()).total).toBe(2);
+      expect(connections).toBe(0);
+    } finally {
+      proxy.close();
+    }
+  });
+  it('limits bursts per agent without blocking other senders', async () => {
+    const a = await key('Build'),
+      b = await key('Review');
+    const fixed = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(fixed);
+    try {
+      for (let i = 0; i < 30; i++) expect(await send(a)).toBe(204);
+      expect(await send(a)).toBe(429);
+      expect(await send(b)).toBe(204);
+      now.mockReturnValue(fixed + 2000);
+      expect(await send(a)).toBe(204);
+    } finally {
+      now.mockRestore();
+    }
+  });
+});

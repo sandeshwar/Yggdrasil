@@ -1,3 +1,7 @@
+import type { DebugBridge } from './debugger.js';
+import type { FeedBridge } from './live.js';
+import type { PlanQuery, PlanResult } from './simulation.js';
+import type { SystemsQuery, SystemsResult } from './systems.js';
 import type { RecallQuery, MemoryEntry } from './recall.js';
 import type { SemanticQuery, SemanticResults } from './meaning.js';
 import type { GitHubBridge } from './github.js';
@@ -77,6 +81,8 @@ export interface Impact {
   truncated: boolean;
 }
 export type Query =
+  | PlanQuery
+  | SystemsQuery
   | SemanticQuery
   | RecallQuery
   | InvestigationQuery
@@ -97,6 +103,8 @@ export type Query =
   | { type: 'impact'; path: string; excludeTypes?: boolean }
   | { type: 'trace'; path: string; target: string; excludeTypes?: boolean };
 export interface Results {
+  systems: SystemsResult;
+  simulation: PlanResult;
   semantic: SemanticResults;
   recall: MemoryEntry[];
   investigate: Investigation;
@@ -120,6 +128,8 @@ export interface Results {
 export type ThemePreference = 'light' | 'dark' | 'system';
 
 export interface Platform {
+  debugger?: DebugBridge;
+  feed?: FeedBridge;
   github?: GitHubBridge;
   lab?: LabBridge;
   assistant?: AssistantBridge;

@@ -1,3 +1,5 @@
+import { simulate } from '../shared/simulation.js';
+import { systems } from '../shared/systems.js';
 import { dataflow } from '../shared/dataflow.js';
 import { evolution } from './analysis/evolution.js';
 import { investigate } from '../shared/investigate.js';
@@ -33,6 +35,10 @@ function report(progress: Progress) {
 
 function execute(q: Query): Results[keyof Results] {
   switch (q.type) {
+    case 'systems':
+      return systems(index.sources(q.dir), q);
+    case 'simulation':
+      return simulate(index.sources(''), index.resolvedImports(), q);
     case 'semantic':
       return index.semantic(q.query, q.withMemory, q.dir);
     case 'recall':

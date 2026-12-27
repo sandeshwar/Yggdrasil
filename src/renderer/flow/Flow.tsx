@@ -12,10 +12,11 @@ import {
 import type { Entity, KnowledgeQuery, KnowledgeResult, Relation } from '../../shared/knowledge';
 import { focused } from '../../shared/knowledge/focus';
 import type { Detail, Workspace } from '../../shared/platform';
-import { base, download, type Go, number, Pending, useQuery } from '../ui';
+import { api, base, download, type Go, number, Pending, useQuery } from '../ui';
 import { Recorded, recordedActive, suspendTrace } from './Recorded';
 import { DataFlow } from './DataFlow';
 import './flow.css';
+import { LiveDebugger } from '../debugger/LiveDebugger';
 
 const activeValues = new WeakSet<object>();
 
@@ -40,9 +41,12 @@ export function Flow({ detail, go, line, workspace }: Props) {
 
 function Investigation({ detail, go, line, workspace }: Props) {
   const session = workspace ?? detail;
+  const bridge = workspace && workspace.id !== 'demo' ? api()?.debugger : undefined;
+  const [live, setLive] = useState(false);
   const [recorded, setRecorded] = useState(() => recordedActive(session));
   const [values, setValues] = useState(() => activeValues.has(session));
   function showValues(show: boolean) {
+    setLive(false);
     if (show) {
       activeValues.add(session);
       setRecorded(false);
@@ -62,7 +66,7 @@ function Investigation({ detail, go, line, workspace }: Props) {
   const [graph, setGraph] = useState(false);
   const path = detail.path;
   const request: KnowledgeQuery = { type: 'knowledge', path, line, depth, direction };
-  const { data, error } = useQuery(recorded || values ? null : request);
+  const { data, error } = useQuery(recorded || values || live ? null : request);
   const incoming = direction === 'in';
   const snapshot = useMemo(() => {
     if (!data || !entry || !data.nodes.some((node) => node.id === entry)) return data;
@@ -83,10 +87,10 @@ function Investigation({ detail, go, line, workspace }: Props) {
     <section className="flow scroll" aria-label="Execution flow">
       <header>
         <div className="flow-tabs">
-          <button aria-pressed={!recorded && !values && !graph} onClick={() => showGraph(false)}>
+          <button aria-pressed={!live && !recorded && !values && !graph} onClick={() => showGraph(false)}>
             {calls ? 'Call tree' : 'Import tree'}
           </button>
-          <button aria-pressed={!recorded && !values && graph} onClick={() => showGraph(true)}>
+          <button aria-pressed={!live && !recorded && !values && graph} onClick={() => showGraph(true)}>
             Knowledge graph
           </button>
           <button aria-pressed={values} onClick={() => showValues(true)}>
@@ -101,8 +105,19 @@ function Investigation({ detail, go, line, workspace }: Props) {
           >
             Recorded trace
           </button>
+          {bridge && (
+            <button
+              aria-pressed={live}
+              onClick={() => {
+                showGraph(false);
+                setLive(true);
+              }}
+            >
+              Live debugger
+            </button>
+          )}
         </div>
-        {!recorded && !values && (
+        {!live && !recorded && !values && (
           <button
             className="small"
             disabled={!snapshot}
@@ -119,7 +134,9 @@ function Investigation({ detail, go, line, workspace }: Props) {
           </button>
         )}
       </header>
-      {values ? (
+      {live && workspace && bridge ? (
+        <LiveDebugger workspace={workspace.id} bridge={bridge} initial={{ path, line }} go={go} />
+      ) : values ? (
         <DataFlow path={path} line={line} go={go} />
       ) : recorded ? (
         <Recorded session={session} go={go} />

@@ -9,6 +9,9 @@ import { commitBatch, prepareEdit } from './edits.js';
 import { stageDiagnosis, trialFiles, type Batch, type Trial } from './diagnosis.js';
 import type { DiagnosisRequest } from '../../shared/diagnosis.js';
 import type { Repositories } from './repositories.js';
+import { repair } from './repair.js';
+import { projectChecks } from './projectChecks.js';
+import type { Suite } from '../../shared/projectChecks.js';
 import { verify } from './verify.js';
 
 function isTrial(batch: Batch): batch is Trial {
@@ -86,11 +89,15 @@ export class AssistantController {
     const controller = (this.running = new AbortController());
     const timer = setTimeout(() => controller.abort(), 90000);
     try {
-      const { response, trial } = await stageDiagnosis(this.repositories, request, controller.signal);
+      const stage = request?.repair === undefined ? stageDiagnosis : repair;
+      const { response, trial } = await stage(this.repositories, request, controller.signal);
       if (session !== this.active() || controller.signal.aborted)
         throw new Error('Diagnosis cancelled or workspace changed.');
       this.pending = trial;
       return response;
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error('Diagnosis cancelled or timed out.');
+      throw error;
     } finally {
       clearTimeout(timer);
       this.running = undefined;
@@ -107,6 +114,7 @@ export class AssistantController {
       !this.repositories ||
       this.busy ||
       typeof probe !== 'string' ||
+      (plan.fixedProbe !== undefined && plan.fixedProbe !== probe) ||
       probe.length > 8000
     )
       throw new Error('Invalid verification request.');
@@ -121,6 +129,54 @@ export class AssistantController {
       plan.verified = result.after.status === 'passed' && result.before.status === 'failed';
       return result;
     } finally {
+      this.running = undefined;
+    }
+  }
+  async checkProject(id: string, image: string, suite: Suite, confirm: (detail: string) => Promise<boolean>) {
+    const plan = this.pending;
+    const active = this.active();
+    const repositories = this.repositories;
+    if (
+      !active ||
+      !plan ||
+      !isTrial(plan) ||
+      plan.id !== id ||
+      !repositories ||
+      this.busy ||
+      !plan.verified ||
+      plan.snapshots.some((item) => item.session !== active)
+    )
+      throw new Error('First verify a proposal in just the primary workspace.');
+    const controller = (this.running = new AbortController());
+    const timer = setTimeout(() => controller.abort(), 135000);
+    const check = () => {
+      controller.signal.throwIfAborted();
+      if (active !== this.active() || plan !== this.pending)
+        throw new Error('Workspace or proposal changed.');
+      trialFiles(repositories, plan);
+    };
+    try {
+      check();
+      const results = await projectChecks(
+        active,
+        plan.changes,
+        image,
+        suite,
+        controller.signal,
+        async (detail) => {
+          const approved = await confirm(detail);
+          check();
+          return approved;
+        },
+      );
+      check();
+      if (results) plan.suiteFailed = results.after.status !== 'passed';
+      return results;
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error('Project checks cancelled or timed out.');
+      throw error;
+    } finally {
+      clearTimeout(timer);
       this.running = undefined;
     }
   }
@@ -222,6 +278,8 @@ export class AssistantController {
         if (isTrial(edit)) {
           if (!edit.verified || !this.repositories)
             throw new Error('Run a successful regression check on this proposal before applying it.');
+          if (edit.suiteFailed)
+            throw new Error('The project check failed. Rerun the suite or revise the proposal.');
           trialFiles(this.repositories, edit);
         }
         for (const [i, alias] of edit.aliases.entries()) {

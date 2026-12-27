@@ -18,18 +18,21 @@ import {
   AudioLines,
 } from 'lucide-react';
 import type { Workspace } from '../shared/platform';
-import { Logo, number, Pending, useQuery, type Go } from './ui';
+import { api, Logo, number, Pending, useQuery, type Go } from './ui';
 import { ThemePicker } from './Appearance';
 import { Explorer } from './Explorer';
 import { FolderInfo, InfoDialog } from './Panels';
 import { Toolbar } from './Toolbar';
 import { Finder, type SearchState } from './Search';
+import { Live, FeedIndicator } from './activity/Live';
 import { History, Impact, Inspector } from './Insights';
 import DependencyMap from './map/DependencyMap';
 import { folderOf, folderGraph } from './map/folders';
 import { initial, navigate, type Location } from './navigation';
 import { MapFilter } from './MapFilter';
 import { filterMap, unfiltered } from './map/filters';
+const Systems = lazy(() => import('./systems/Systems').then((m) => ({ default: m.Systems })));
+const Simulator = lazy(() => import('./simulation/Simulator').then((m) => ({ default: m.Simulator })));
 const Flow = lazy(() => import('./flow/Flow').then((m) => ({ default: m.Flow })));
 const Activity = lazy(() => import('./activity/Activity').then((m) => ({ default: m.Activity })));
 const Evolution = lazy(() => import('./evolution/Evolution').then((m) => ({ default: m.Evolution })));
@@ -67,27 +70,32 @@ export function Workbench({
   const current = history.entries[history.cursor];
   const { path, view, line, root, depth, dir, grouped = false, folder, route } = current;
   const [mode, setMode] = useState<'2d' | '3d'>(start?.mode ?? '2d');
-  const wide = view === 'Zoom' || view === 'Review';
+  const wide = view === 'Architecture' || view === 'Zoom' || view === 'Review';
   const reviewTabs = {
     changes: 'Changes',
     timeline: 'Timeline',
     evolution: 'Time machine',
     github: 'GitHub',
     activity: 'Activity',
+    live: 'Live agents',
   };
-  const section = current.activity
-    ? 'activity'
-    : current.timeline
-      ? 'timeline'
-      : current.evolution
-        ? 'evolution'
-        : current.github
-          ? 'github'
-          : 'changes';
+  const section = current.live
+    ? 'live'
+    : current.activity
+      ? 'activity'
+      : current.timeline
+        ? 'timeline'
+        : current.evolution
+          ? 'evolution'
+          : current.github
+            ? 'github'
+            : 'changes';
   function openReview(tab: string, reviewRange = current.reviewRange) {
     dispatch({
       to: {
         timeline: tab === 'timeline',
+        view: 'Review',
+        live: tab === 'live',
         activity: tab === 'activity',
         evolution: tab === 'evolution',
         github: tab === 'github',
@@ -424,6 +432,34 @@ export function Workbench({
                     ) : (
                       <Pending error={graph.error} />
                     )
+                  ) : view === 'Architecture' ? (
+                    <Suspense fallback={<Pending />}>
+                      <div className="review-hub">
+                        <div className="review-switch">
+                          <button
+                            aria-pressed={!current.simulation}
+                            onClick={() => dispatch({ to: { simulation: false } })}
+                          >
+                            Systems
+                          </button>
+                          <button
+                            aria-pressed={!!current.simulation}
+                            onClick={() => dispatch({ to: { simulation: true } })}
+                          >
+                            Refactoring simulator
+                          </button>
+                        </div>
+                        {current.simulation ? (
+                          <Simulator workspace={workspace} path={path} go={go} />
+                        ) : (
+                          <Systems
+                            workspace={workspace}
+                            go={go}
+                            ask={(path, line) => auri.open({ path, line, task: 'Debug' })}
+                          />
+                        )}
+                      </div>
+                    </Suspense>
                   ) : view === 'Review' ? (
                     <Suspense fallback={<Pending />}>
                       <div className="review-hub">
@@ -442,6 +478,17 @@ export function Workbench({
                             go={go}
                             compare={compareReview}
                             ask={(path, line) => auri.open({ path, line, task: 'Debug' })}
+                          />
+                        ) : section === 'live' && api().feed ? (
+                          <Live
+                            id={workspace.id}
+                            recorded={recorded}
+                            go={go}
+                            replay={async (log) => {
+                              const { stageReplay } = await import('./activity/Activity');
+                              stageReplay(workspace, log);
+                              openReview('activity');
+                            }}
                           />
                         ) : section === 'activity' ? (
                           <Activity
@@ -598,6 +645,7 @@ export function Workbench({
             Scan warnings
           </button>
         )}
+        {desktop && api().feed && <FeedIndicator id={workspace.id} open={() => openReview('live')} />}
         <span className="storage">
           {desktop ? <HardDrive size={13} /> : <Database size={13} />}
           {desktop ? 'Local index' : 'In memory'}
@@ -646,6 +694,8 @@ export function Workbench({
                   github: undefined,
                   evolution: undefined,
                   activity: undefined,
+                  live: undefined,
+                  simulation: undefined,
                   zoom: undefined,
                   route: undefined,
                   filter: undefined,

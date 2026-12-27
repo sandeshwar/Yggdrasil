@@ -1,5 +1,7 @@
 # Reviewing changes and history
 
+For proposed structural changes, open the [refactoring simulator](simulation.md). To monitor edits as agents report them, open [Live agents](live-agents.md).
+
 Open a Git worktree in the desktop app and choose **Review**. Comparisons and history use local Git objects. The checkout stays on its current branch. The browser and the packaged demo do not provide a Git worktree.
 
 Choose [Time machine](evolution.md) for historical structure, churn, ownership and coverage. The separate [GitHub tab](github.md) reads hosted pull requests and CI on demand. You can open a PR there without fetching its branch.

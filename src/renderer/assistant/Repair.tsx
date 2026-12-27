@@ -1,0 +1,182 @@
+import { Play } from 'lucide-react';
+import type { Connection } from '../../shared/assistant';
+import { attemptLimit, repairMessages, type RepairLog, type Scope } from '../../shared/diagnosis';
+import { suites, type ProjectChecks, type Suite } from '../../shared/projectChecks';
+import { probeLimit } from '../../shared/verification';
+import { useState } from 'react';
+
+export function RepairForm({
+  files,
+  report,
+  probe,
+  change,
+  connection,
+  submit,
+}: {
+  files: Scope[];
+  report: string;
+  probe: string;
+  change: (probe: string) => void;
+  connection: Connection;
+  submit: (attempts: number) => void;
+}) {
+  const [attempts, setAttempts] = useState(2);
+  const reason = !report.trim()
+    ? 'Describe the bug first.'
+    : !files.some((f) => f.editable)
+      ? 'Allow edits in at least one excerpt.'
+      : !connection.endpoint.trim() || !connection.model.trim()
+        ? 'Set up a model connection first.'
+        : !probe.trim()
+          ? 'Add an assertion that fails on the original code.'
+          : '';
+  return (
+    <details className="lab-repair">
+      <summary>Resolve with Auri</summary>
+      <p>
+        Reproduce the bug locally. If an assertion fails, let Auri propose and test a fix. You review the diff
+        and decide whether to apply it.
+      </p>
+      <label>
+        Regression probe
+        <textarea
+          className="lab-code"
+          spellCheck={false}
+          rows={5}
+          maxLength={probeLimit}
+          value={probe}
+          onChange={(e) => change(e.target.value)}
+          placeholder={"import { total } from 'r0/cart';\nassert(total(4) === 16);"}
+        />
+      </label>
+      <p>
+        Use a synchronous JS or TS assertion. Include every required module in the selection. The same probe
+        runs unchanged on every attempt.
+      </p>
+      <label>
+        Maximum model requests
+        <select value={attempts} onChange={(e) => setAttempts(Number(e.target.value))}>
+          {Array.from({ length: attemptLimit }, (_, i) => (
+            <option key={i} value={i + 1}>
+              {i + 1}
+            </option>
+          ))}
+        </select>
+      </label>
+      <details>
+        <summary>Preview first repair request</summary>
+        <pre>
+          {JSON.stringify(
+            { model: connection.model, stream: false, messages: repairMessages(report, files, probe) },
+            null,
+            2,
+          )}
+        </pre>
+      </details>
+      <p className="wrap">
+        Run up to {attempts} {attempts === 1 ? 'request' : 'requests'} in 90 seconds. Each sends the report,
+        selected excerpts and probe to <b>{connection.endpoint || 'the configured endpoint'}</b>.{' '}
+        {attempts > 1 && 'Retries include the previous edits and a failure or error status. '}Remove secrets
+        before sending.
+      </p>
+      {reason && <p>{reason}</p>}
+      <button className="primary" disabled={!!reason} onClick={() => submit(attempts)}>
+        <Play size={14} /> Run repair loop
+      </button>
+    </details>
+  );
+}
+
+export function RepairHistory({ log }: { log: RepairLog }) {
+  return (
+    <div className="lab-history">
+      <h3>Repair history</h3>
+      <p className="wrap">Original · {log.baseline.message}</p>
+      {!!log.baseline.diagnostics.length && <pre>{log.baseline.diagnostics.join('\n')}</pre>}
+      {log.attempts.map(({ files, outcome }, i) => (
+        <div className="lab-outcome" key={i}>
+          <strong>Attempt {i + 1}</strong>
+          <span className={outcome.status}>{outcome.status}</span>
+          <p className="wrap">{outcome.message}</p>
+          {!!files.length && <p className="wrap">{files.join(', ')}</p>}
+          {!!outcome.diagnostics.length && <pre>{outcome.diagnostics.join('\n')}</pre>}
+        </div>
+      ))}
+      {log.verified && <p>The proposal passed your fixed probe. No files have been saved.</p>}
+    </div>
+  );
+}
+
+export function ProjectCheckPanel({
+  results,
+  run,
+  disabled,
+}: {
+  results?: ProjectChecks;
+  disabled: boolean;
+  run: (image: string, suite: Suite) => void;
+}) {
+  const [image, setImage] = useState('');
+  const [suite, setSuite] = useState<Suite>('node');
+  return (
+    <details className="lab-repair">
+      <summary>Run project tests in Docker</summary>
+      <p>
+        Compare the original and proposed snapshots in two disposable Linux containers on macOS or Linux. Use
+        a trusted, installed Node image with any dependencies preinstalled under{' '}
+        <code>/opt/yggdrasil/node_modules</code>.
+      </p>
+      <p>
+        Tests read indexed JS, TS and JSON files from this workspace. Hidden paths and common credential names
+        are excluded. No host mounts or external network. Output stays local and can contain secrets.
+      </p>
+      <fieldset disabled={disabled}>
+        <label>
+          Local Docker image
+          <input
+            placeholder="node:24"
+            value={image}
+            maxLength={241}
+            onChange={(e) => setImage(e.target.value)}
+          />
+        </label>
+        <label>
+          Project command
+          <select value={suite} onChange={(e) => setSuite(e.target.value as Suite)}>
+            {Object.entries(suites).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button className="small" disabled={!image.trim()} onClick={() => run(image.trim(), suite)}>
+          Review project checks…
+        </button>
+      </fieldset>
+      {results && (
+        <div aria-live="polite">
+          <h3>Last project check</h3>
+          <p className="wrap">
+            {suites[results.suite]} · {results.count} files · {results.image.slice(0, 19)}
+          </p>
+          {(['before', 'after'] as const).map((side) => {
+            const item = results[side];
+            return (
+              <details key={side}>
+                <summary>
+                  {side === 'before' ? 'Original' : 'Proposal'} · {item.status} · exit {item.code}
+                </summary>
+                <pre>
+                  {item.output || 'No output.'}
+                  {item.truncated ? '\nOutput truncated.' : ''}
+                </pre>
+              </details>
+            );
+          })}
+          <p>Check which tests ran. A zero exit code can include skipped tests.</p>
+        </div>
+      )}
+    </details>
+  );
+}

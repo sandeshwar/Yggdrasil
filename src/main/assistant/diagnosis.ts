@@ -19,8 +19,14 @@ import type { VerificationFile } from '../../shared/verification.js';
 
 type Snapshot = { scope: Scope; session: Session; original: string };
 export type Batch = { id: string; changes: Change[]; aliases: string[]; sessionRoot: string };
-export type Trial = Batch & { snapshots: Snapshot[]; verified: boolean; packages: Record<string, string> };
-type Replacement = Proposal & { index: number };
+export type Trial = Batch & {
+  snapshots: Snapshot[];
+  verified: boolean;
+  fixedProbe?: string;
+  suiteFailed?: boolean;
+  packages: Record<string, string>;
+};
+export type Replacement = Proposal & { index: number };
 
 function checkScope(f: Scope) {
   if (
@@ -87,7 +93,7 @@ export function parseDiagnosis(raw: string, files: Scope[]): { response: Diagnos
   }
 }
 
-function unchanged(repos: Repositories, snapshots: Snapshot[]) {
+export function unchanged(repos: Repositories, snapshots: Snapshot[]) {
   for (const { scope, original, session } of snapshots) {
     if (repos.resolve(scope.repo) !== session || readText(session.root, scope.path) !== original)
       throw new Error('A selected file changed. Refresh the index and start a new diagnosis.');
@@ -106,11 +112,7 @@ export function trialFiles(repos: Repositories, trial: Trial): VerificationFile[
   });
 }
 
-export async function stageDiagnosis(
-  repos: Repositories,
-  request: DiagnosisRequest,
-  signal: AbortSignal,
-): Promise<{ response: Diagnosis; trial?: Trial }> {
+export async function prepareDiagnosis(repos: Repositories, request: DiagnosisRequest, signal: AbortSignal) {
   const primary = repos.resolve('r0');
   if (!request || request.workspace !== primary.project.id || primary.project.id === 'demo')
     throw new Error('Open a local project first.');
@@ -149,10 +151,19 @@ export async function stageDiagnosis(
   }
   signal.throwIfAborted();
   unchanged(repos, snapshots);
-  let response: Diagnosis;
-  let edits: Replacement[];
-  if (connection) {
-    const url = validateRequest({
+  const listed = repos.list();
+  const packages = Object.create(null) as Record<string, string>;
+  for (const item of listed) {
+    if (
+      item.packageName &&
+      item.entry &&
+      listed.filter((r) => r.packageName === item.packageName).length === 1
+    )
+      packages[item.packageName] = item.alias + '/' + item.entry;
+  }
+  const url =
+    connection &&
+    validateRequest({
       workspace: request.workspace,
       endpoint: connection.endpoint,
       key: connection.key,
@@ -163,6 +174,25 @@ export async function stageDiagnosis(
       start: 1,
       excerpt: '',
     });
+  return { primary, files, snapshots, packages, url };
+}
+export type Prepared = Awaited<ReturnType<typeof prepareDiagnosis>>;
+export type StagingResult = { response: Diagnosis; trial?: Trial };
+
+export async function stageDiagnosis(
+  repos: Repositories,
+  request: DiagnosisRequest,
+  signal: AbortSignal,
+): Promise<StagingResult> {
+  if (request?.repair !== undefined) throw new Error('Use the repair workflow.');
+  const prepared = await prepareDiagnosis(repos, request, signal);
+  const { files, url } = prepared;
+  const { report, connection, replacements } = request;
+  let response: Diagnosis;
+  let edits: Replacement[];
+  if (connection && url) {
+    signal.throwIfAborted();
+    unchanged(repos, prepared.snapshots);
     const raw = await completion(
       url,
       connection,
@@ -192,8 +222,18 @@ export async function stageDiagnosis(
       evidence: [],
     };
   }
-  if (!edits.length) return { response };
+  return stagePlan(repos, prepared, response, edits);
+}
+
+export function stagePlan(
+  repos: Repositories,
+  prepared: Prepared,
+  response: Diagnosis,
+  edits: Replacement[],
+): StagingResult {
+  const { primary, files, snapshots, packages } = prepared;
   unchanged(repos, snapshots);
+  if (!edits.length) return { response };
   try {
     const staged = edits.map((edit) => {
       const { session, scope, original } = snapshots[edit.index];
@@ -211,16 +251,6 @@ export async function stageDiagnosis(
         diff: suggestion.diff,
       })),
     };
-    const listed = repos.list();
-    const packages = Object.create(null) as Record<string, string>;
-    for (const item of listed) {
-      if (
-        item.packageName &&
-        item.entry &&
-        listed.filter((r) => r.packageName === item.packageName).length === 1
-      )
-        packages[item.packageName] = item.alias + '/' + item.entry;
-    }
     return {
       response,
       trial: {

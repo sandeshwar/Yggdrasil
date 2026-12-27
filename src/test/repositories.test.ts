@@ -160,6 +160,15 @@ describe('linked repository investigations', () => {
       expect(link).toMatchObject({ from: 'r3', to: 'r2', specifier: 'ws', line: 1, target: 'index.js' });
   });
 
+  it('canonicalizes the active root before comparing an alternate directory spelling', async () => {
+    const alias = join(home, 'active-alias');
+    symlinkSync(active.root, alias, 'junction');
+    const original = active.root;
+    Object.defineProperty(active, 'root', { value: alias });
+    await expect(repos.link(original)).rejects.toThrow(/overlap/);
+    await expect(repos.link(join(home, 'ui'))).rejects.toThrow(/overlap/);
+  });
+
   it('rejects nested, overlapping, protected, duplicate and excess roots', async () => {
     await repos.link(library);
     const duplicate = join(home, 'duplicate');
