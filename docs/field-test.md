@@ -1,0 +1,56 @@
+# Real repository checks
+
+Yggdrasil was tested locally on Linux x64. The desktop test operated the built Electron workbench through Playwright. It supplied directories to the native picker and kept the profile in a temporary directory. Django was a resolver test over tracked Python source, separate from the desktop workflows. No dependencies from the three checkouts were installed and no project code was run.
+
+## Reproduce
+
+Use clean checkouts outside Yggdrasil. Vue's 20-commit shallow history is intentional. The test verifies the commits before analysis and checks a known history boundary.
+
+```sh
+git clone --depth=20 --single-branch --branch v3.5.13 https://github.com/vuejs/core.git ../vue-core
+git clone --depth=1 --single-branch --branch 3.1.0 https://github.com/pallets/flask.git ../flask
+git clone --depth=1 --single-branch --branch 5.1.4 https://github.com/django/django.git ../django
+npm ci
+npm run electron:install
+npm run check
+node scripts/oss-smoke.mjs ../vue-core ../flask ../django
+```
+
+Run from a graphical session that supports Electron's sandbox. Set `YGGDRASIL_EXECUTABLE` to a packaged executable to check that build. Set `YGGDRASIL_SCREENSHOTS` to a private directory for the Vue source and brief captures. The script prints the brief and timing information. The normal unit and integration suites work without these checkouts.
+
+| Checkout | Pinned commit | Scope |
+| --- | --- | --- |
+| [Vue core 3.5.13](https://github.com/vuejs/core/tree/6eb29d345aa73746207f80c89ee8b37ff7b949c9) | `6eb29d34` | Desktop navigation, maps, stack traces, impact, exports and package history |
+| [Flask 3.1.0](https://github.com/pallets/flask/tree/ab8149664182b662453a563161aa89013c806dc9) | `ab814966` | Desktop navigation and Python import targets |
+| [Django 5.1.4](https://github.com/django/django/tree/2d4add11fd57b05f7ea48e8b3e89e743c9871aa3) | `2d4add11` | Analyzer and resolver across 2,788 tracked Python files |
+
+## Findings
+
+The baseline was Yggdrasil `1e62ddb`. The script checks current behavior. Baseline comparisons, visual inspections and the Flask AST cross-check were separate measurements.
+
+### Maintaining a package
+
+- Opening Vue's `packages/reactivity` by itself lost Git history. The workbench now resolves revisions and comparisons relative to the opened package. A shallow boundary that previously appeared to attribute a CSS change to `src/ref.ts` is now a labeled snapshot. Its comparison against the checkout shows zero additions and zero deletions.
+- Vue indexed 698 files, 5,271 symbols and 1,855 resolved import occurrences. Starting from `packages/reactivity/src/ref.ts`, 439 other files were reachable, including nine direct links and 188 likely tests. Excluding explicit type-only links left 418 files and seven direct links. The shortest path from `packages/vue/src/index.ts` grew from three to four links. Neither count predicts runtime breakage.
+- In the 80-node workspace view, 30 labels originally clipped in 2D. No 2D label clipped in the retest at the same window size. The 3D view still suppresses overlapping labels at low zoom. Find on map can locate, select and center a hidden node. Larger graphs require narrowing the scope or drilling down in Architecture.
+
+### Developing and diagnosing
+
+- Five Vue import rows previously read `index.ts`. The Inspector now displays their module names and lines. Exact symbol spelling distinguishes `ref` at line 55 from `Ref` at line 26. Identically named test helpers and benchmarks rank below implementation candidates.
+- A stack with two valid frames and a nonexistent `/packages/foo/src/ref.ts` previously returned three matches. Only the two matching frames now open. The first contains spaces in its checkout path. Missing or ambiguous paths stay unresolved.
+- Flask indexed 240 files. An independent comparison against Python's AST matched all 1,577 function and class name locations and 677 distinct import statement lines across 83 indexed Python files. Resolved occurrences increased from 315 to 318. The import at `tests/test_json.py:10` now opens `src/flask/json/__init__.py` directly.
+- Across Django, unresolved relative or `django.*` imports fell from 88 to one, the deliberate broken import at `tests/sphinx/testdata/package/import_error.py:1`. False self-links fell from four to zero. Distinct resolved file pairs increased from 8,055 to 8,374. These checks measure file links. They cannot verify Python attribute resolution or interpreter behavior.
+
+### Reviewing a change
+
+The change brief lists files to review, direct and indirect counts, likely tests, the largest folder groups and index scope. It can be shared as plain text without source excerpts or the absolute checkout path. Folder names do not identify team ownership. A test name does not prove coverage. No tests from the opened project run automatically.
+
+## Scale and upgrade checks
+
+A separate `node scripts/desktop-scale.mjs` run on Linux x64 with Electron 45.8.2 covered 100,000 generated TypeScript modules. Opening the workspace through its first map took 35.57 seconds. Switching to the top-level architecture took 331 ms. Drilling into one area took 255 ms and switching the resulting 80-node view to 3D took 530 ms. A symbol search through source navigation took 1.35 seconds. Refresh after editing one file took 3.65 seconds, reused 99,999 files and replaced the old search hit. These are single runs including UI automation. Real repositories have different file sizes, languages and graph density.
+
+The index schema changed from version 2 to version 3 to retain Python member names and explicit type-only links. Opening a version 2 Flask cache reindexed all 240 files once and increased the resolved import count from 315 to 318. The next open reused all 240 files. The original checkout stayed clean.
+
+## Rollout limits
+
+Before an organizational rollout, qualify signed builds on the supported operating systems, audit handling of local source and index data, and compare results against ground truth on representative internal repositories. Include build-generated sources, mixed languages, dynamic imports, very high fan-out and renames. The current Git view follows the selected path only. Map limits and search budgets are documented in [the index notes](index.md).

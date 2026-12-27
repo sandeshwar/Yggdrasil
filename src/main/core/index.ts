@@ -7,6 +7,7 @@ import { initialize } from './schema.js';
 import { architecture } from './architecture.js';
 import { scan } from './scan.js';
 import { search } from './search.js';
+import { symbolPathRank } from '../../shared/search.js';
 
 function bounded(n: number, max: number) {
   return Number.isSafeInteger(n) ? Math.max(0, Math.min(n, max)) : 0;
@@ -26,12 +27,13 @@ export class WorkspaceIndex {
     this.db = new DatabaseSync(dbPath);
     try {
       initialize(this.db, this.root);
+      this.db.function('symbol_path_rank', { deterministic: true }, (file) => symbolPathRank(String(file)));
       this.info = this.db.prepare('SELECT path, language, lines, bytes, stamp FROM files WHERE path=?');
       this.incoming = this.db.prepare(
-        'SELECT DISTINCT src AS path FROM dependencies WHERE target=? ORDER BY src LIMIT ?',
+        'SELECT DISTINCT src AS path FROM dependencies WHERE target=? AND (?=0 OR type_only=0) ORDER BY src LIMIT ?',
       );
       this.outgoing = this.db.prepare(
-        'SELECT DISTINCT target AS path FROM dependencies WHERE src=? AND target IS NOT NULL ORDER BY target LIMIT ?',
+        'SELECT DISTINCT target AS path FROM dependencies WHERE src=? AND target IS NOT NULL AND (?=0 OR type_only=0) ORDER BY target LIMIT ?',
       );
     } catch (error) {
       this.db.close();
@@ -108,11 +110,11 @@ export class WorkspaceIndex {
       .prepare('SELECT name,kind,line FROM symbols WHERE path=? ORDER BY line LIMIT ?')
       .all(path, max + 1);
     const imports = this.db
-      .prepare('SELECT specifier,line,target FROM dependencies WHERE src=? ORDER BY line LIMIT ?')
+      .prepare('SELECT specifier,line,target,type_only FROM dependencies WHERE src=? ORDER BY line LIMIT ?')
       .all(path, max + 1);
     const dependents = this.db
       .prepare(
-        'SELECT src,min(line) AS line FROM dependencies WHERE target=? GROUP BY src ORDER BY src LIMIT ?',
+        'SELECT src,coalesce(min(line) FILTER (WHERE type_only=0), min(line)) AS line FROM dependencies WHERE target=? GROUP BY src ORDER BY src LIMIT ?',
       )
       .all(path, max + 1);
     return {
@@ -125,6 +127,7 @@ export class WorkspaceIndex {
         .map((row) => ({ name: String(row.name), kind: String(row.kind), line: Number(row.line) })),
       imports: imports.slice(0, max).map((row) => ({
         specifier: String(row.specifier),
+        ...(row.type_only ? { typeOnly: true } : {}),
         line: Number(row.line),
         ...(row.target === null ? {} : { target: String(row.target) }),
       })),
@@ -133,9 +136,9 @@ export class WorkspaceIndex {
     };
   }
 
-  neighbors(path: string, direction: 'in' | 'out', limit: number): string[] {
+  neighbors(path: string, direction: 'in' | 'out', limit: number, excludeTypes = false): string[] {
     return (direction === 'in' ? this.incoming : this.outgoing)
-      .all(path, bounded(limit, 10001))
+      .all(path, excludeTypes ? 1 : 0, bounded(limit, 10001))
       .map((row) => String(row.path));
   }
 

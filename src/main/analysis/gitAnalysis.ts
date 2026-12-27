@@ -222,7 +222,7 @@ function git(root: string, args: string[]) {
       maxBuffer: 1024 * 1024,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '' },
+      env: { ...env, LC_ALL: 'C', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '' },
     },
   );
 }
@@ -233,18 +233,41 @@ function run(root: string, args: string[]) {
 }
 
 export function history(root: string, file: string): Change[] {
-  if (!isGitRepository(root)) return [];
   try {
-    const log = run(root, ['log', '-n', '40', '--format=%H%x00%an%x00%aI%x00%s', '--', file]);
+    // Let Git discover a worktree even when only a package was opened.
+    // Keep -C and the literal pathspec rooted at the selected workspace.
+    const [inside, shallow] = git(root, ['rev-parse', '--is-inside-work-tree', '--is-shallow-repository'])
+      .toString('utf8')
+      .trimEnd()
+      .split(/\r?\n/);
+    if (inside !== 'true') return [];
+    const log = run(root, [
+      'log',
+      '--no-notes',
+      '-n',
+      '40',
+      '--format=%H%x00%P%x00%an%x00%aI%x00%s',
+      '--',
+      file,
+    ]);
     return log
       .trimEnd()
       .split('\n')
       .filter(Boolean)
       .map((row) => {
-        const [hash, author, date, subject] = row.split('\0');
+        const [hash, parents, author, date, subject] = row.split('\0');
+        // Git treats a shallow boundary as a root, so it reports every file
+        // present there even if the commit only touched an unrelated path.
+        if (shallow === 'true' && !parents) {
+          return { hash, author: '', date, subject: '', shallowSnapshot: true };
+        }
         return { hash, author, date, subject: subject?.slice(0, 400) ?? '' };
       });
-  } catch {
+  } catch (error) {
+    const failure = error as { status?: number; stderr?: Buffer };
+    if (failure.status === 128 && failure.stderr?.toString().startsWith('fatal: not a git repository')) {
+      return [];
+    }
     throw new Error(
       'Git history unavailable. Check that Git is installed and this repository has a readable commit.',
     );
@@ -261,7 +284,9 @@ export function revisionText(root: string, file: string, revision: string) {
     throw new Error('Select a recent commit listed for this file.');
   }
   try {
-    const previous = git(root, ['cat-file', 'blob', revision + ':' + file]);
+    // The ./ prefix makes Git resolve a revision path relative to -C.
+    // Without it a package could be compared against a same-named root file.
+    const previous = git(root, ['cat-file', 'blob', revision + ':./' + file]);
     if (previous.includes(0)) throw new Error();
     return new TextDecoder('utf-8', { fatal: true }).decode(previous);
   } catch {

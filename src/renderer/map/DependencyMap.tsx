@@ -23,6 +23,7 @@ import {
   Plus,
   RotateCcw,
   Scan,
+  Search,
   Waypoints,
 } from 'lucide-react';
 import type { Graph } from '../../shared/platform';
@@ -44,7 +45,8 @@ import {
 } from './layout';
 import { drawEdges, neighbors, radius, labelOffsets } from './edges';
 import { graphSvg, downloadGraph } from './export';
-import { describeNode, isFolder } from './folders';
+import { isFolder } from './folders';
+import { FindNode } from './FindNode';
 import './map.css';
 
 type Mode = '2d' | '3d';
@@ -82,11 +84,12 @@ const abbreviations: Record<string, string> = {
   PHP: 'php',
   SQL: 'SQL',
 };
-function FileIcon({ language }: { language: string }) {
+function FileIcon({ language, count }: { language: string; count?: number }) {
   if (language === 'Folder')
     return (
       <span className="ym-icon ym-folder">
-        <Folder size={24} />
+        <Folder size={count ? 18 : 24} />
+        {count}
       </span>
     );
   return (
@@ -113,6 +116,8 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
   const scene = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const drag = useRef<Drag | null>(null);
+  const [finding, setFinding] = useState(false);
+  const findButton = useRef<HTMLButtonElement>(null);
   const [moving, setMoving] = useState(false);
   const [keyboard, setKeyboard] = useState<number | null>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -164,8 +169,7 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
   function zoom(direction: number) {
     setCustom(zoomAt(camera, direction, center));
   }
-  function centerSelection() {
-    const i = selection;
+  function centerNode(i: number | undefined) {
     if (i === undefined) return;
     const node = projected[i];
     const target = zoomAt(camera, Math.max(1 / camera.zoom, 1), node);
@@ -253,7 +257,7 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
 
   const faces = spatial ? cubeFaces(camera) : [];
   const dot = 20 * 2 ** (Math.log2(camera.zoom) % 0.35);
-  const labels = spatial ? labelOffsets(net, projected, focus) : undefined;
+  const labels = spatial ? labelOffsets(net, projected, focus, size) : undefined;
   const grid = spatial
     ? undefined
     : {
@@ -267,7 +271,15 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
   const help = spatial ? 'Drag to rotate · Shift + drag to pan' : 'Drag to pan · Double-click to focus';
 
   return (
-    <div className="ym-map">
+    <div
+      className="ym-map"
+      onKeyDown={(event) => {
+        if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key === 'f' && net.nodes.length) {
+          event.preventDefault();
+          setFinding(true);
+        }
+      }}
+    >
       <div
         className={`ym-scene${spatial ? ' ym-spatial' : ''}${camera.zoom < 0.76 ? ' ym-compact' : ''}${moving ? ' ym-moving' : ''}`}
         ref={scene}
@@ -285,7 +297,7 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
         <canvas ref={canvas} aria-hidden="true" />
         {net.nodes.map(({ path, language }, i) => {
           const p = projected[i];
-          const { name, subtitle } = describeNode(net.nodes[i]);
+          const { name, subtitle, context } = net.descriptions[i];
           const folder = isFolder(net.nodes[i]);
           const color = folder ? colors.folder : languageColor(language, scheme);
           const isSelected = path === selected;
@@ -345,32 +357,22 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
                   {offset && (
                     <span className="ym-tag" style={{ marginLeft: offset.x, marginTop: offset.y }}>
                       {name}
+                      {context && <small>{context}</small>}
                     </span>
                   )}
                 </>
               ) : (
                 <>
-                  <FileIcon language={language} />
-                  <span className="ym-path">
+                  <FileIcon language={language} count={context && folder ? net.nodes[i].count : undefined} />
+                  <span className={context ? 'ym-path ym-distinct' : 'ym-path'}>
                     <strong>{name}</strong>
-                    <small>{subtitle}</small>
+                    {(context || subtitle !== '.') && <small>{context || subtitle}</small>}
                   </span>
                 </>
               )}
             </button>
           );
         })}
-        {!spatial && (keyboard ?? hover) !== null && camera.zoom < 0.75 && !moving && (
-          <span
-            className="ym-hover"
-            style={{
-              left: Math.max(8, Math.min(size.x - 230, projected[focus].x - 110)),
-              top: projected[focus].y - 60,
-            }}
-          >
-            {net.nodes[focus].path}
-          </span>
-        )}
       </div>
       <div className="ym-modes ym-panel">
         <button aria-pressed={!spatial} onClick={() => onMode('2d')} title="Explore in 2D">
@@ -388,14 +390,56 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
           {style === 'layers' ? 'Layers' : 'Cluster'}
         </button>
       </div>
+      <div
+        className="ym-finder ym-panel"
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setFinding(false);
+        }}
+      >
+        <button
+          ref={findButton}
+          title="Find on map (⌘/Ctrl F)"
+          aria-label="Find on map"
+          aria-expanded={finding}
+          disabled={!net.nodes.length}
+          onClick={() => setFinding(!finding)}
+        >
+          <Search />
+        </button>
+        {finding && (
+          <FindNode
+            nodes={net.nodes}
+            onDismiss={() => {
+              setFinding(false);
+              findButton.current?.focus();
+            }}
+            onChoose={(i) => {
+              setFinding(false);
+              centerNode(i);
+              onSelect(net.nodes[i].path);
+              scene.current
+                ?.querySelector<HTMLButtonElement>(`[data-node="${i}"]`)
+                ?.focus({ preventScroll: true });
+            }}
+          />
+        )}
+      </div>
       <div className="ym-legend">
         <span className="ym-import">Imports</span>
         <span className="ym-caller">Imported by</span>
       </div>
-      <div className="ym-tip">
-        {spatial ? <Orbit /> : <Move3D />}
-        {help}
-      </div>
+      {(keyboard ?? hover) !== null && !moving ? (
+        <div className="ym-hover">
+          {net.nodes[focus].path} ·{' '}
+          {isFolder(net.nodes[focus]) ? net.descriptions[focus].subtitle + ' · ' : ''}
+          {net.outgoing[focus].size} imports · {net.incoming[focus].size} dependents in view
+        </div>
+      ) : (
+        <div className="ym-tip">
+          {spatial ? <Orbit /> : <Move3D />}
+          {help}
+        </div>
+      )}
       <div className="ym-controls ym-panel">
         <button title="Zoom out (−)" aria-label="Zoom out" onClick={() => zoom(0.8)}>
           <Minus />
@@ -414,7 +458,7 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
           title="Center selection"
           aria-label="Center selection"
           disabled={selected === null || !net.ids.has(selected)}
-          onClick={centerSelection}
+          onClick={() => centerNode(selection)}
         >
           <Focus />
         </button>

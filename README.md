@@ -66,6 +66,7 @@ Run build-dependent checks sequentially. The build cleans `dist` and `dist-elect
 - [Core, extension boundaries and operational limits](docs/architecture.md)
 - [Language coverage and adding an analyzer](docs/languages.md)
 - [Framework discovery](docs/frameworks.md) and [report extensions](docs/reports.md)
+- [Field tests with Vue, Flask and Django](docs/field-test.md)
 - [Map controls, grouping and exports](docs/maps.md)
 - [Index behavior, measured performance and reproduction steps](docs/index.md)
 

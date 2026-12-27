@@ -3,7 +3,7 @@ import { LANGUAGE_VERSION } from '../languages/index.js';
 
 // Any change to the extraction rules or database layout needs a new generation.
 // Reject unrelated databases instead of overwriting them on schema changes.
-const VERSION = 2;
+const VERSION = 3;
 
 export function initialize(db: DatabaseSync, root: string): void {
   db.exec('PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA cache_size=-32768;');
@@ -50,6 +50,8 @@ export function initialize(db: DatabaseSync, root: string): void {
         CREATE TABLE dependencies (
           src TEXT NOT NULL,
           specifier TEXT NOT NULL,
+          member TEXT,
+          type_only INTEGER NOT NULL DEFAULT 0,
           line INTEGER NOT NULL,
           target TEXT
         );

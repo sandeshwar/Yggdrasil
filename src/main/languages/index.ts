@@ -10,7 +10,7 @@ export { createRegistry };
 export type { Analysis, Definition, Dependency, LanguagePlugin, Resolver, Workspace } from './registry.js';
 
 /** Change alongside any analysis change so persisted indexes are invalidated. */
-export const LANGUAGE_VERSION = '2';
+export const LANGUAGE_VERSION = '3';
 
 export const builtins: readonly LanguagePlugin[] = [
   ...javascriptPlugins,

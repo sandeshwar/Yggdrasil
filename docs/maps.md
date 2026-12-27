@@ -29,6 +29,10 @@ Folder views combine multiple links in the same direction between the same two g
 | Zoom | Wheel at the pointer, or use − and + | − and + |
 | Fit the graph | Fit graph | 0 |
 
+**Find on map** searches the paths already in view, including hidden 3D labels. Click the magnifier beside the layout switch or press Cmd/Ctrl + F while a map control or node has focus. Type part of a path, use the up and down arrows, then press Enter to center and inspect a match. Escape dismisses the list. Searching keeps the surrounding nodes, connections and manual positions intact. Use workspace search to find files outside this map.
+
+Names that repeat show distinguishing parent folders. For example, `packages/api/src/index.ts` and `packages/web/src/index.ts` show `api` and `web`. In folder views, a number below a folder icon is its file count. Hover or focus a node to see its full path and its connections in this view.
+
 Tab enters the map at the selection or first path. Tab again to reach the view controls. Click the zoom percentage to return to 100%. **Fit graph** reframes the current positions. **Reset map** also discards manual node placement. Changes to the mode, layout or graph scope start a fresh layout. Moving a node only changes the view.
 
 **Layers** uses dependency order and puts one-hop neighborhoods around their hub. On narrow screens, a file with only imports or only dependents sits beside a single stack of neighbors. Large graphs fold across columns to keep labels readable. **Cluster** draws connected files together. Click the current layout button to switch. **3D** uses perspective projection and an orbit camera with a reference grid. Each block rotates with the scene, with solid colors distinguishing its faces. The floor and depth convey spatial relationships in the layout. Distance has no execution-time meaning. When labels collide, hover a node or use arrow keys to reveal its name.
@@ -37,7 +41,7 @@ The download icon in the canvas controls saves the full current layout to SVG, i
 
 ## Reading results on large projects
 
-The desktop and browser maps request at most **80 nodes and 320 directed links** at a time. A **Top** prefix in the count indicates a limited result. The label counts refer to the returned view. A filtered or grouped result can contain fewer nodes even when the original query hit the limit. Use Architecture, narrow the radius or double-click a file to investigate further.
+The desktop and browser maps request at most **80 nodes and 320 directed links** at a time. A **Partial** prefix in the count indicates a limited result. The label counts refer to the returned view. A filtered or grouped result can contain fewer nodes even when the original query hit the limit. Use Architecture, narrow the radius or double-click a file to investigate further.
 
 Maps show static project-local relationships detected by the enabled language analyzers. Unresolved or external imports have no local target to draw. Runtime loading, build-generated code and framework conventions can make dependency paths incomplete. Check the source and the inspector before ruling out a relationship. Refresh after changes to indexed files.
 

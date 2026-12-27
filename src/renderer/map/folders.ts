@@ -12,13 +12,45 @@ export function isFolder(node: Node): node is FolderNode {
   return node.language === 'Folder';
 }
 
-export function describeNode(node: Node) {
-  const { path } = node;
-  const name = path === '.' ? 'Project root' : path.slice(path.lastIndexOf('/') + 1);
-  if (!isFolder(node)) return { name, subtitle: folderOf(path) };
-  const count = node.count === undefined ? 'Folder' : node.count + (node.count === 1 ? ' file' : ' files');
-  const parent = folderOf(path);
-  return { name, subtitle: parent === '.' ? count : count + ' · ' + parent };
+// Keep enough of the parent path to distinguish same-named nodes. For
+// packages/{web,api}/src/index.ts the useful part is "web" or "api".
+// The full path remains the node ID, keyboard label and hover preview.
+export function describeNodes(nodes: Node[]) {
+  const groups = new Map<string, number[]>();
+  const descriptions = nodes.map((node, i) => {
+    const { path } = node;
+    const name = path === '.' ? 'Project root' : path.slice(path.lastIndexOf('/') + 1);
+    const parent = folderOf(path);
+    const count = node.count === undefined ? 'Folder' : node.count + (node.count === 1 ? ' file' : ' files');
+    const group = groups.get(name);
+    if (group) group.push(i);
+    else groups.set(name, [i]);
+    return {
+      name,
+      context: '',
+      subtitle: isFolder(node) ? count : parent.slice(parent.lastIndexOf('/') + 1),
+    };
+  });
+
+  for (const group of groups.values()) {
+    if (group.length === 1) continue;
+    const parts = group.map((i) => folderOf(nodes[i].path).split('/'));
+    const shortest = Math.min(...parts.map((path) => path.length));
+    let start = 0,
+      end = 0;
+    while (start < shortest - 1 && parts.every((path) => path[start] === parts[0][start])) start++;
+    while (
+      start + end < shortest - 1 &&
+      parts.every((path) => path[path.length - end - 1] === parts[0][parts[0].length - end - 1])
+    )
+      end++;
+    group.forEach((i, j) => {
+      const context = parts[j].slice(start, parts[j].length - end).join('/');
+      descriptions[i].context = context;
+      if (!isFolder(nodes[i])) descriptions[i].subtitle = context;
+    });
+  }
+  return descriptions;
 }
 
 // Aggregate the current bounded result, not the entire repository. Keep

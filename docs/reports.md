@@ -1,6 +1,10 @@
 # Change impact reports
 
-Open **Impact** for a file. Select a finding's evidence path to inspect the cited source line. **Export report** saves the static impact results and findings as JSON. The export includes relative paths and may contain import text. Review these before sharing outside the project.
+Open **Impact** for a file. Choose a count to jump to all files, direct links, indirect links or likely tests. Filter by path and choose **Trace** beside a result to see how it reaches the selected file. To go the other way, use **Choose destination**. The five examples shown for a finding are a starting point. The likely tests filter searches the full set of results returned by the traversal.
+
+The default includes type-only imports. In TypeScript, Vue and Svelte workspaces, clear **Include type-only imports and exports** to recalculate both directions, cycles and findings. The filter only excludes explicit type syntax. Mixed declarations still count. The Inspector and general workspace maps always show all indexed imports.
+
+Open **Change brief** for the largest folder groups, an index timestamp and review guidance. **Download brief** saves plain text. **Export JSON** saves the full traversal and findings, including the type filter setting. Filtering the list by path or group changes neither export. Exports include relative paths and may contain import text. Review them before sharing outside the project.
 
 | Check | Trigger | How to use the evidence |
 | --- | --- | --- |

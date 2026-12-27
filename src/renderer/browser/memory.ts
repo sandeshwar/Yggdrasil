@@ -1,3 +1,4 @@
+import { symbolPathRank } from '../../shared/search.js';
 import { detectFrameworks } from '../../shared/frameworks.js';
 import { analyze, createResolver, languageFor } from '../../main/languages/index.js';
 import {
@@ -19,7 +20,10 @@ import { validate } from '../../main/validation.js';
 import { impact, tracedPath } from '../../shared/traversal.js';
 import { sources, type Selection } from './files.js';
 
-type RecordData = { body: string; detail: Detail; outgoing: string[] };
+type ParsedDetail = Omit<Detail, 'imports'> & {
+  imports: (Detail['imports'][number] & { member?: string })[];
+};
+type RecordData = { body: string; detail: ParsedDetail; outgoing: string[]; typeOnly?: Set<string> };
 type Report = (progress: Progress) => void;
 const compare = (a: string, b: string) => (a === b ? 0 : a < b ? -1 : 1);
 const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
@@ -101,20 +105,23 @@ export class MemoryIndex implements GraphSource {
     const increment = (path: string) => ranks.set(path, (ranks.get(path) ?? 0) + 1);
     let done = 0;
     for (const [path, file] of this.data) {
-      const targets = new Set<string>();
+      const targets = new Map<string, ParsedDetail['imports'][number]>();
       for (const dep of file.detail.imports) {
-        const target = resolve(path, dep.specifier);
+        const target = resolve(path, dep.specifier, dep.member);
+        delete dep.member;
         if (!target) continue;
         dep.target = target;
         this.info.edges++;
         increment(path);
         increment(target);
-        if (!targets.has(target)) {
-          this.file(target).detail.dependents.push({ path, line: dep.line });
-          targets.add(target);
-        }
+        const first = targets.get(target);
+        if (!first || (first.typeOnly && !dep.typeOnly)) targets.set(target, dep);
       }
-      file.outgoing = [...targets].sort();
+      file.outgoing = [...targets.keys()].sort();
+      for (const [target, dep] of targets) {
+        this.file(target).detail.dependents.push({ path, line: dep.line });
+        if (dep.typeOnly) (file.typeOnly ??= new Set()).add(target);
+      }
       report({ phase: 'Resolving dependencies', done: ++done, total: paths.length });
     }
     this.ranked.push(...[...ranks.keys()].sort((a, b) => ranks.get(b)! - ranks.get(a)! || compare(a, b)));
@@ -138,8 +145,23 @@ export class MemoryIndex implements GraphSource {
   firstPaths(limit: number) {
     return [...this.data.keys()].slice(0, limit);
   }
-  neighbors(path: string, direction: 'in' | 'out', limit: number) {
+  neighbors(path: string, direction: 'in' | 'out', limit: number, excludeTypes = false) {
     const file = this.file(path);
+    if (excludeTypes) {
+      const result: string[] = [];
+      if (direction === 'in') {
+        for (const ref of file.detail.dependents) {
+          if (result.length >= limit) break;
+          if (!this.file(ref.path).typeOnly?.has(path)) result.push(ref.path);
+        }
+      } else {
+        for (const target of file.outgoing) {
+          if (result.length >= limit) break;
+          if (!file.typeOnly?.has(target)) result.push(target);
+        }
+      }
+      return result;
+    }
     return direction === 'in'
       ? file.detail.dependents.slice(0, limit).map((ref) => ref.path)
       : file.outgoing.slice(0, limit);
@@ -186,8 +208,10 @@ export class MemoryIndex implements GraphSource {
     if (needle && mode !== 'text') {
       hits.sort(
         (a, b) =>
+          Number(b.label === query) - Number(a.label === query) ||
           a.label.length - b.label.length ||
           compare(a.label, b.label) ||
+          (a.label === query ? symbolPathRank(a.path) - symbolPathRank(b.path) : 0) ||
           compare(a.path, b.path) ||
           a.line - b.line,
       );
@@ -222,11 +246,11 @@ export class MemoryIndex implements GraphSource {
       }
       case 'impact':
         this.file(q.path);
-        return impact(this, q.path);
+        return impact(this, q.path, undefined, q.excludeTypes);
       case 'trace':
         this.file(q.path);
         this.file(q.target);
-        return tracedPath(this, q.path, q.target);
+        return tracedPath(this, q.path, q.target, q.excludeTypes);
       case 'compare':
       case 'history':
         throw new Error('Git history is available in the desktop app. Browser folders exclude .git.');

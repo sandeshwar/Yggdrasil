@@ -261,12 +261,9 @@ export function paint(
 }
 
 type Box = { x: number; y: number; halfW: number; halfH: number };
-export const tagWidth = (path: string) =>
-  Math.min(130, 16 + path.slice(path.lastIndexOf('/') + 1).length * 7.5);
-
 // Keep the foreground readable. Labels that no longer fit while orbiting
 // become visible on pointer hover, keyboard focus, or zoom.
-export function labelOffsets(net: Network, nodes: DisplayNode[], focus: number) {
+export function labelOffsets(net: Network, nodes: DisplayNode[], focus: number, bounds?: Point) {
   const result = new Map<number, Point>();
   const occupied: Box[] = nodes.map((p, i) => {
     const r = radius(net, i, p) * 1.22;
@@ -277,22 +274,37 @@ export function labelOffsets(net: Network, nodes: DisplayNode[], focus: number) 
   const order = nodes.map((_, i) => i).sort((i, j) => weight(j) - weight(i) || nodes[j].z - nodes[i].z);
   for (const i of order) {
     const { x, y, halfW: r } = occupied[i];
-    const w = tagWidth(net.nodes[i].path) / 2;
+    const { name, context } = net.descriptions[i];
+    const w = Math.min(166, 16 + Math.max(name.length, context.length) * 7.5) / 2;
+    const halfH = context ? 18 : 10;
+    const vertical = r + 8 + halfH;
     const options = [
-      { x: 0, y: r + 18 },
-      { x: 0, y: -r - 18 },
+      { x: 0, y: vertical },
+      { x: 0, y: -vertical },
       { x: r + w + 9, y: 0 },
       { x: -r - w - 9, y: 0 },
+      // Shift along the same baseline for crowded rows, keeping the
+      // block aligned with the middle half of the tag.
+      { x: w / 2, y: vertical },
+      { x: -w / 2, y: vertical },
+      { x: w / 2, y: -vertical },
+      { x: -w / 2, y: -vertical },
     ];
     const offset =
-      options.find((k) =>
-        occupied.every(
-          (b) => Math.abs(x + k.x - b.x) > b.halfW + w + 3 || Math.abs(y + k.y - b.y) > b.halfH + 13,
-        ),
+      options.find(
+        (k) =>
+          (!bounds ||
+            (x + k.x > w &&
+              x + k.x < bounds.x - w &&
+              y + k.y > halfH + 52 &&
+              y + k.y < bounds.y - halfH - 52)) &&
+          occupied.every(
+            (b) => Math.abs(x + k.x - b.x) > b.halfW + w + 3 || Math.abs(y + k.y - b.y) > b.halfH + halfH + 3,
+          ),
       ) ?? (i === focus ? options[0] : undefined);
     if (!offset) continue;
     result.set(i, offset);
-    occupied.push({ x: x + offset.x, y: y + offset.y, halfW: w, halfH: 10 });
+    occupied.push({ x: x + offset.x, y: y + offset.y, halfW: w, halfH });
   }
   return result;
 }

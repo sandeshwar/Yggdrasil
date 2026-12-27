@@ -149,6 +149,37 @@ describe('dependency map', () => {
     expect(after.z).toBeCloseTo(before.z);
   });
 
+  it('places 3D tags above the bottom controls and away from the viewport edge', () => {
+    const net = topology(graph(2));
+    const nodes = [
+      { x: 200, y: 265, z: 1, scale: 1 },
+      { x: 10, y: 120, z: 1, scale: 1 },
+    ];
+    const offsets = labelOffsets(net, nodes, -1, { x: 400, y: 340 });
+    expect(offsets.get(0)?.y).toBeLessThan(0);
+    expect(offsets.get(1)?.x).toBeGreaterThan(0);
+  });
+
+  it.each([false, true])(
+    'preserves repeated folder names, context and counts in SVG (3D = %s)',
+    (spatial) => {
+      const net = topology({
+        nodes: ['web/src', 'api/src'].map((path) => ({ path, count: 2, language: 'Folder' })),
+        edges: [],
+        truncated: false,
+      });
+      const nodes = [0, 1].map((i) => ({ x: i * 300, y: 0, z: 1, scale: 1 }));
+      const svg = graphSvg(net, nodes, 1, spatial, -1);
+      const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+      const labels = Array.from(doc.querySelectorAll('text'))
+        .map((t) => t.textContent)
+        .join(' ');
+      expect(labels).toContain('web');
+      expect(labels).toContain('api');
+      expect(doc.querySelector('g title')?.textContent).toBe('api/src · 2 files');
+    },
+  );
+
   it('can recover the focused label when the projection overlaps', () => {
     const net = topology(graph(10));
     const nodes = Array.from({ length: 10 }, () => ({ x: 2, y: 30, z: 10, scale: 1 }));

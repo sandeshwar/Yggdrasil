@@ -1,3 +1,4 @@
+import { describeNodes } from './folders';
 import type { Graph } from '../../shared/platform';
 
 export type Point = { x: number; y: number };
@@ -32,7 +33,7 @@ export function topology(graph: Graph) {
   const hub = nodes.findIndex(
     (_, i) => new Set([...incoming[i], ...outgoing[i]].filter((j) => j !== i)).size === nodes.length - 1,
   );
-  return { nodes, ids, incoming, outgoing, links, hub };
+  return { nodes, descriptions: describeNodes(nodes), ids, incoming, outgoing, links, hub };
 }
 export type Network = ReturnType<typeof topology>;
 

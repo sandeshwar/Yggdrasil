@@ -33,7 +33,7 @@ export interface Detail {
   lines: number;
   bytes: number;
   symbols: { name: string; kind: string; line: number }[];
-  imports: { specifier: string; line: number; target?: string }[];
+  imports: { specifier: string; line: number; target?: string; typeOnly?: boolean }[];
   dependents: { path: string; line: number }[];
   truncated?: boolean;
 }
@@ -57,6 +57,7 @@ export interface Change {
   author: string;
   date: string;
   subject: string;
+  shallowSnapshot?: boolean;
 }
 export interface Impact {
   affected: { path: string; depth: number }[];
@@ -72,8 +73,8 @@ export type Query =
   | { type: 'graph'; path: string | null; depth: number }
   | { type: 'compare'; path: string; revision: string }
   | { type: 'history'; path: string }
-  | { type: 'impact'; path: string }
-  | { type: 'trace'; path: string; target: string };
+  | { type: 'impact'; path: string; excludeTypes?: boolean }
+  | { type: 'trace'; path: string; target: string; excludeTypes?: boolean };
 export interface Results {
   list: Entry[];
   search: Hit[];

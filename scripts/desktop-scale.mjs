@@ -160,7 +160,7 @@ try {
     await page.locator('.ym-card[aria-label="area07"]').press('Enter');
     await page.locator('.ym-card[aria-label^="area07/team"]').first().waitFor();
     assert.equal(await cards.count(), 80);
-    assert.match(await page.locator('.crumbs small').innerText(), /Top 80 nodes/);
+    assert.match(await page.locator('.crumbs small').innerText(), /Partial · 80 nodes/);
     await painted();
   });
   await measure('switchTo3D', async () => {

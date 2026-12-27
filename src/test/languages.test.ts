@@ -67,11 +67,11 @@ describe('JavaScript family', () => {
       ].join('\r\n'),
     );
     expect(result.imports).toEqual([
-      { specifier: './state', line: 1 },
+      { specifier: './state', line: 1, typeOnly: true },
       { specifier: './all', line: 2 },
       { specifier: './model', line: 4 },
       { specifier: './boot', line: 5 },
-      { specifier: './types', line: 7 },
+      { specifier: './types', line: 7, typeOnly: true },
     ]);
     expect(result.symbols).toEqual(
       expect.arrayContaining([

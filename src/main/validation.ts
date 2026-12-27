@@ -31,8 +31,11 @@ export function validate(value: unknown): asserts value is Query {
         break;
       case 'detail':
       case 'history':
-      case 'impact':
         if (validPath(q.path)) return;
+        break;
+      case 'impact':
+        if (validPath(q.path) && (q.excludeTypes === undefined || typeof q.excludeTypes === 'boolean'))
+          return;
         break;
       case 'source':
         if (validPath(q.path) && integer(q.start, 1, 2000000) && integer(q.count, 1, 500)) return;
@@ -47,7 +50,12 @@ export function validate(value: unknown): asserts value is Query {
           return;
         break;
       case 'trace':
-        if (validPath(q.path) && validPath(q.target)) return;
+        if (
+          validPath(q.path) &&
+          validPath(q.target) &&
+          (q.excludeTypes === undefined || typeof q.excludeTypes === 'boolean')
+        )
+          return;
         break;
       case 'graph':
         if ((q.path === null || validPath(q.path)) && integer(q.depth, 1, 4)) return;

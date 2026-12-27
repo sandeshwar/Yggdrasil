@@ -158,6 +158,16 @@ describe('workspace queries', () => {
     expect(index.list('', 0, 1)[0].path).toEqual('b');
   });
 
+  it('ranks exact symbol case and puts source ahead of tests before limiting', () => {
+    write('a.ts', 'export interface Ref {}');
+    write('a.spec.ts', 'function ref() {}');
+    write('packages/reactivity/src/ref.ts', 'export function ref() {}');
+    index.refresh();
+    expect(index.search('symbols', 'ref', 1)[0].path).toBe('packages/reactivity/src/ref.ts');
+    expect(index.search('symbols', 'Ref', 1)[0].path).toBe('a.ts');
+    expect(index.search('symbols', 'REF', 4)).toHaveLength(3);
+  });
+
   it('finds fragments and treats FTS operators, quotes and punctuation literally', () => {
     write('src/%quoted.ts', 'export const mainScope = true;\n// OR "quoted"\n// OR "quoted"');
     index.refresh();

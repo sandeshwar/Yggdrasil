@@ -30,6 +30,8 @@ Use a directory for the workspace and exact workspace-relative paths with forwar
 
 Use `--limit 40` to change the maximum entries, lines, search results or graph nodes from 80 to 40. Valid limits are 1 through 500. Use `--depth 3` for a three-hop file graph. Depth ranges from 1 through 4 and defaults to 2. The architecture command groups one level at a time.
 
+For `impact` and `trace`, add `--exclude-types` to leave out explicit TypeScript type-only imports and exports. For example, run `node scripts/yggdrasil.mjs ./core impact packages/reactivity/src/ref.ts --exclude-types`. Mixed declarations and ordinary imports remain, even if a compiler would remove them. The default includes all detected links. The `detail` result marks type-only occurrences with `typeOnly: true`.
+
 Inspect `truncated` on graphs, details, impact and trace before treating a result as complete. A truncated trace with an empty path means the search budget ran out before it found a route. Reachability uses resolved static imports. A negative result cannot rule out dynamic references. See the [index design](index.md) and [language support](languages.md).
 
 ## Local state and verification

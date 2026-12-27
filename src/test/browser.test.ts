@@ -47,6 +47,18 @@ describe('local browser index', () => {
     );
   });
 
+  it('ranks exact symbol case and source before tests like desktop', async () => {
+    const index = await MemoryIndex.build(
+      select([
+        fixture('a.ts', 'export interface Ref {}'),
+        fixture('a.spec.ts', 'function ref() {}'),
+        fixture('packages/reactivity/src/ref.ts', 'export function ref() {}'),
+      ]),
+    );
+    const hits = index.execute({ type: 'search', mode: 'symbols', query: 'ref' }) as Results['search'];
+    expect(hits.map((hit) => hit.path)).toEqual(['packages/reactivity/src/ref.ts', 'a.spec.ts', 'a.ts']);
+  });
+
   it('rejects unreadable ignore files rather than reading excluded content', async () => {
     const privateFile = fixture('private.txt', 'private');
     const read = vi.spyOn(privateFile, 'arrayBuffer');

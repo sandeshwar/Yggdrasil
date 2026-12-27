@@ -101,3 +101,59 @@ test('history uses the selected repository and literal filenames, compares only 
   assert.equal(patch.deletions, 1);
   await assert.rejects(worker.query({ ...q, revision: '0'.repeat(40) }), /listed/);
 });
+
+test('opening one package keeps history and revision blobs scoped to that package', async (t) => {
+  const { create, write, root } = fixture(t);
+  const parent = path.dirname(root);
+  const git = (...args) => execFileSync('git', args, { cwd: parent, stdio: 'pipe' });
+  git('init', '--quiet');
+  const file = 'index.ts';
+  fs.writeFileSync(path.join(parent, file), 'parent contents\n');
+  write(file, 'package contents\n');
+  git('add', '--', file, 'repo/' + file);
+  const commit = (subject) =>
+    git(
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.invalid',
+      '-c',
+      'commit.gpgSign=false',
+      'commit',
+      '-m',
+      subject,
+    );
+  commit('initial files');
+  fs.writeFileSync(path.join(parent, file), 'new parent contents\n');
+  git('add', '--', file);
+  commit('unrelated change');
+  const snapshot = git('rev-parse', 'HEAD').toString().trim();
+  write(file, 'updated package contents\n');
+  git('add', '--', 'repo/' + file);
+  commit('update package');
+  const worker = create();
+  await worker.load();
+  const history = { type: 'history', path: file };
+  const compare = { type: 'compare', path: file, revision: snapshot };
+  const full = await worker.query(history);
+  assert.deepEqual(
+    full.map((entry) => entry.subject),
+    ['update package', 'initial files'],
+  );
+  assert.ok(full.every((entry) => !entry.shallowSnapshot));
+  await assert.rejects(worker.query(compare), /listed/);
+  assert.throws(() => worker.query({ ...history, path: '../index.ts' }), /Invalid/);
+
+  // Mark a real commit as the shallow checkout boundary without any network access.
+  fs.writeFileSync(path.join(parent, '.git', 'shallow'), snapshot + '\n');
+  const [latest, boundary] = await worker.query(history);
+  assert.equal(latest.subject, 'update package');
+  assert.equal(latest.author, 'Fixture');
+  assert.equal(boundary.hash, snapshot);
+  assert.equal(boundary.shallowSnapshot, true);
+  assert.equal(boundary.subject, '');
+  assert.equal(boundary.author, '');
+  const diff = await worker.query(compare);
+  assert.equal(diff.rows.find((row) => row.type === 'remove').text, 'package contents');
+  assert.equal(diff.rows.find((row) => row.type === 'add').text, 'updated package contents');
+});

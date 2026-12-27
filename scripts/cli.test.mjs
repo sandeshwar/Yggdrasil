@@ -63,3 +63,12 @@ test('CLI rejects out-of-scope source reads and unsafe cache roots', (t) => {
   assert.equal(exec(['trace', 'missing.ts', 'missing.ts', '--no-cache']).status, 1);
   assert.equal(exec(['search', 'text', 'xy']).status, 1);
 });
+
+test('only explicit type links can be excluded from impact and paths', (t) => {
+  const { run, root, exec } = fixture(t);
+  fs.writeFileSync(path.join(root, 'api.ts'), "import type { Row } from './db';");
+  assert.equal(run('trace', 'start.ts', 'db.ts').path.length, 3);
+  assert.deepEqual(run('trace', 'start.ts', 'db.ts', '--exclude-types').path, []);
+  assert.deepEqual(run('impact', 'db.ts', '--exclude-types').affected, []);
+  assert.notEqual(exec(['summary', '--exclude-types']).status, 0);
+});

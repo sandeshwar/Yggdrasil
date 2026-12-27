@@ -8,7 +8,9 @@ export function parseFrames(text: string) {
   const frames: { file: string; line: number }[] = [];
   for (const row of text.split(/\r?\n/)) {
     const python = row.match(/File "([^"]+)", line (\d+)/);
-    const native = row.match(/(?:^|[\s(@])([^()\s@]+\.[a-zA-Z0-9]+):(\d+)(?::\d+)?(?:\)|\s|$)/);
+    const native =
+      row.match(/\(([^()\r\n]+\.[a-zA-Z0-9]+(?:[?#][^():\s]*)?):(\d+)(?::\d+)?\)/) ??
+      row.match(/(?:^|[\s@])([^()\s@]+\.[a-zA-Z0-9]+(?:[?#][^():\s]*)?):(\d+)(?::\d+)?(?:\)|\s|$)/);
     const match = python || native;
     if (!match) continue;
     const file = match[1].replace(/\\/g, '/').replace(/^(?:file:\/\/|webpack:\/\/|\.\/)/, '');
@@ -25,19 +27,24 @@ export async function resolveLocation(file: string, line: number): Promise<Hit |
   } catch {
     /* Preserve literal % in filenames. */
   }
-  const pieces = path.split('/').filter(Boolean).slice(-8);
+  const pieces = path.split('/').filter((part) => part && part !== '.');
+  const supplied = pieces.join('/');
+  const absolute = /^(?:[a-z]+:|\/)/i.test(path);
   if (!pieces.length || !Number.isSafeInteger(line) || line < 1) return;
   // Refine a crowded basename search using the trailing path components.
-  for (let n = 1; n <= pieces.length; n++) {
+  for (let n = 1; n <= Math.min(8, pieces.length); n++) {
     const query = pieces.slice(-n).join('/');
     if (query.length > 256) return;
     const hits = await api().query({ type: 'search', mode: 'files', query });
-    const candidates = hits.filter((h) => h.path === query || h.path.endsWith('/' + query));
-    if (candidates.length === 1 && hits.length < RESULT_LIMIT) {
-      const match = candidates[0];
-      return { ...match, line, label: match.path };
-    }
-    if (!candidates.length && hits.length < RESULT_LIMIT) return;
+    // Narrow only when the results might be incomplete. A unique basename
+    // must never override a conflicting directory in a stack or CPU profile.
+    if (hits.length >= RESULT_LIMIT) continue;
+    const matches = hits.filter(
+      ({ path }) =>
+        supplied === path || supplied.endsWith('/' + path) || (!absolute && path.endsWith('/' + supplied)),
+    );
+    if (matches.length === 1) return { ...matches[0], line, label: matches[0].path };
+    return;
   }
 }
 async function resolveFrames(text: string, active: () => boolean) {
@@ -74,7 +81,7 @@ export function Finder({
   const field = useRef<HTMLInputElement>(null);
   const [frames, update] = useState<{ result: Hit[]; missing: number; error?: string }>();
   const stack = mode === 'stack';
-  const suffix = mode === 'files' ? input.match(/:(\d+)$/) : null;
+  const suffix = mode === 'files' ? input.match(/:(\d+)(?::\d+)?$/) : null;
   const query = suffix ? input.slice(0, -suffix[0].length) : input;
   const { data, error } = useQuery(stack ? null : { type: 'search', mode: mode as SearchMode, query }, 110);
   const hits = stack ? frames?.result : data;

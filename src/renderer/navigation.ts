@@ -12,6 +12,7 @@ export type Location = {
   dir?: string;
   route?: Graph;
   grouped?: boolean;
+  excludeTypes?: boolean;
   folder?: string;
 };
 export type Navigation = { entries: Location[]; cursor: number };

@@ -33,7 +33,7 @@ const imports: ReportPlugin = {
   },
 };
 
-function looksLikeTest(path: string) {
+export function looksLikeTest(path: string) {
   const base = path.slice(path.lastIndexOf('/') + 1);
   if (!/\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|cs|scala|swift|rb|php|cpp|cc|c|m|exs)$/i.test(base)) return false;
   return (

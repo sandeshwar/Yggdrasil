@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import type { Graph } from '../shared/platform';
 import type { Location } from './navigation';
-import { base, type View } from './ui';
+import { type View } from './ui';
 const tabs = { Map: Network, Source: CodeXml, Impact: Route, History: Time, Profile: Activity };
 
 export function Toolbar({
@@ -66,8 +66,9 @@ export function Toolbar({
         ) : view === 'Map' && route ? (
           <>
             <Route size={16} />
-            <b className="clip">
-              {base(route.nodes[0].path)} → {base(route.nodes[route.nodes.length - 1].path)}
+            <b className="clip" title={route.nodes.map((n) => n.path).join(' → ')}>
+              {route.nodes[0].path} → {route.nodes[route.nodes.length - 1].path}
+              {current.excludeTypes && ' · type-only links excluded'}
             </b>
           </>
         ) : view === 'Map' && architecture ? (
@@ -105,7 +106,11 @@ export function Toolbar({
           <>
             <small title={map?.truncated ? 'Showing a limited subset of the graph' : undefined}>
               {map &&
-                (map.truncated ? 'Top ' : '') + map.nodes.length + ' nodes · ' + map.edges.length + ' links'}
+                (map.truncated ? 'Partial · ' : '') +
+                  map.nodes.length +
+                  ' nodes · ' +
+                  map.edges.length +
+                  ' links'}
             </small>
             {!route && (
               <button

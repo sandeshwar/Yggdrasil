@@ -141,8 +141,6 @@
   font-family: var(--mono);
   font-size: 11.5px;
   line-height: 16px;
-  direction: rtl;
-  unicode-bidi: plaintext;
 }
 .ym-map .ym-orb {
   display: grid;
@@ -187,7 +185,8 @@
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  max-width: 130px;
+  width: max-content;
+  max-width: 166px;
   background: var(--paper);
   font-family: var(--mono);
   font-size: 12px;
@@ -336,19 +335,24 @@
 }
 .ym-hover {
   position: absolute;
-  max-width: 220px;
-  width: max-content;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  z-index: 202;
+  left: 16px;
+  bottom: 16px;
+  max-width: calc(100% - 292px);
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
   padding: 6px 9px;
   font-size: 12px;
   color: var(--ink);
   background: var(--panel);
-  border: 1px solid var(--ink);
+  border: 1px solid var(--rule);
   border-radius: 3px;
   pointer-events: none;
+}
+@container (max-width: 600px) {
+  .ym-hover {
+    bottom: 58px;
+    max-width: calc(100% - 32px);
+  }
 }
 @container (max-width: 300px) {
   .ym-controls {
@@ -377,12 +381,88 @@
   gap: 7px;
 }
 .ym-compact .ym-path strong {
-  font-size: 17px;
-  line-height: 20px;
+  font-size: 16px;
+  line-height: 19px;
 }
-.ym-compact .ym-path small {
+.ym-compact .ym-path:not(.ym-distinct) strong,
+.ym-path strong:only-child,
+.ym-path.ym-distinct small {
+  display: -webkit-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.ym-compact .ym-path:not(.ym-distinct) small {
   display: none;
 }
 .ym-compact .ym-icon {
   font-size: 12px;
+}
+
+.ym-map .ym-folder {
+  font: 500 10px/1 var(--mono);
+}
+.ym-path.ym-distinct small {
+  font-family: inherit;
+  font-weight: 500;
+  font-size: 12.5px;
+  line-height: 15px;
+}
+.ym-tag small {
+  color: inherit;
+  display: block;
+  font-size: 11px;
+  line-height: 16px;
+}
+.ym-finder {
+  top: 16px;
+  left: 230px;
+  z-index: 1;
+}
+.ym-find {
+  position: absolute;
+  top: 40px;
+  left: -214px;
+  width: min(380px, 100cqw - 32px);
+  background: var(--panel);
+  border: 1px solid var(--outline);
+  border-radius: 3px;
+  font: 12px/1.5 var(--mono);
+}
+.ym-find input {
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  background: none;
+  outline-offset: -2px;
+}
+.ym-find ul {
+  max-height: min(240px, 40vh);
+  padding: 0;
+  margin: 0;
+  overflow: auto;
+  border-top: 1px solid var(--rule);
+  list-style: none;
+}
+.ym-find li,
+.ym-find [role='status'] {
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+}
+.ym-find li {
+  cursor: pointer;
+}
+.ym-find li:hover {
+  background: var(--hover);
+}
+.ym-find li[aria-selected='true'] {
+  color: var(--inverse);
+  background: var(--ink);
+}
+@container (max-width: 300px) {
+  .ym-finder {
+    left: 216px;
+    top: 4px;
+  }
 }

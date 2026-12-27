@@ -347,6 +347,9 @@ export function Workbench({
                     detail.data ? (
                       <Impact
                         key={path}
+                        workspace={workspace}
+                        excludeTypes={!!current.excludeTypes}
+                        setExcludeTypes={(excludeTypes) => dispatch({ to: { excludeTypes }, replace: true })}
                         detail={detail.data}
                         onMap={(g) =>
                           dispatch({

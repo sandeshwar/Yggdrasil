@@ -40,9 +40,9 @@ function execute(q: Query): Results[keyof Results] {
       return index.graph(q.path, q.depth, GRAPH_LIMIT);
     case 'impact':
       index.language(q.path);
-      return impact(index, q.path);
+      return impact(index, q.path, undefined, q.excludeTypes);
     case 'trace':
-      return tracedPath(index, q.path, q.target);
+      return tracedPath(index, q.path, q.target, q.excludeTypes);
     case 'compare': {
       const text = index.readSource(q.path);
       return compare(revisionText(root, q.path, q.revision), text);

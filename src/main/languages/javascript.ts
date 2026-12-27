@@ -43,6 +43,37 @@ function bindsRequire(node: ts.Node) {
   });
 }
 
+// Only explicit type syntax is classified. Ordinary imports can be elided
+// by a compiler, but inferring that would require project-level type checking.
+function typeOnly(node: ts.Node): boolean {
+  if (ts.isImportTypeNode(node)) return true;
+  if (ts.isImportEqualsDeclaration(node)) return node.isTypeOnly;
+  if (ts.isImportDeclaration(node)) {
+    const clause = node.importClause;
+    if (!clause) return false;
+    if (clause.isTypeOnly) return true;
+    const bindings = clause.namedBindings;
+    return (
+      !clause.name &&
+      !!bindings &&
+      ts.isNamedImports(bindings) &&
+      bindings.elements.length > 0 &&
+      bindings.elements.every((item) => item.isTypeOnly)
+    );
+  }
+  if (ts.isExportDeclaration(node)) {
+    const bindings = node.exportClause;
+    return (
+      node.isTypeOnly ||
+      (!!bindings &&
+        ts.isNamedExports(bindings) &&
+        bindings.elements.length > 0 &&
+        bindings.elements.every((item) => item.isTypeOnly))
+    );
+  }
+  return false;
+}
+
 function analyze(file: string, source: string): Analysis {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false);
   const result: Analysis = { symbols: [], imports: [] };
@@ -72,7 +103,11 @@ function analyze(file: string, source: string): Analysis {
       module = node.arguments[0];
     else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) module = node.argument.literal;
     if (module && ts.isStringLiteralLike(module)) {
-      result.imports.push({ specifier: module.text, line: lineOf(module) });
+      result.imports.push({
+        specifier: module.text,
+        line: lineOf(module),
+        ...(typeOnly(node) ? { typeOnly: true } : {}),
+      });
     }
 
     if (ts.isClassDeclaration(node)) symbol(node.name, 'class');

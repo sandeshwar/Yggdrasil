@@ -57,12 +57,16 @@ export function search(
   const projection = files
     ? 'path, 1 AS line, path AS label, language AS kind'
     : 'path, line, name AS label, kind';
+  // Only call into JS for exact-name matches. Apply ranking before LIMIT.
+  const tieBreak = files ? '' : ', CASE WHEN name = ? THEN symbol_path_rank(path) ELSE 0 END, path, line';
   const sql = query
     ? `SELECT ${projection} FROM ${table}
       WHERE ${trigram ? `id IN (SELECT rowid FROM ${fts} WHERE ${field} MATCH ?)` : `instr(lower(${field}),lower(?)) > 0`}
-      ORDER BY ${field} = ? COLLATE NOCASE DESC, length(${field}), ${field}, path, line LIMIT ?`
+      ORDER BY ${field} = ? DESC, length(${field}), ${field}${tieBreak} LIMIT ?`
     : `SELECT ${projection} FROM ${table} LIMIT ?`;
-  const rows = db.prepare(sql).all(...(query ? [trigram ? phrase(query) : query, query, limit] : [limit]));
+  const params = query ? [trigram ? phrase(query) : query, query] : [];
+  if (query && !files) params.push(query);
+  const rows = db.prepare(sql).all(...params, limit);
   return rows.map((row) => ({
     path: String(row.path),
     line: Number(row.line),

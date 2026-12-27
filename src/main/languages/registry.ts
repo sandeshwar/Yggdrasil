@@ -8,6 +8,9 @@ export interface Definition {
 
 export interface Dependency {
   specifier: string;
+  /** Additional resolver hint, kept separate from the written specifier. */
+  member?: string;
+  typeOnly?: boolean;
   line: number;
 }
 
@@ -16,7 +19,7 @@ export interface Analysis {
   imports: Dependency[];
 }
 
-export type Resolver = (from: string, specifier: string) => string | undefined;
+export type Resolver = (from: string, specifier: string, member?: string) => string | undefined;
 
 export interface Workspace {
   readonly paths: readonly string[];
@@ -42,7 +45,13 @@ function validate(results: Analysis): Analysis {
     symbols: results.symbols.filter(
       ({ name, kind, line }) => validText(name, 512) && validText(kind, 64) && validLine(line),
     ),
-    imports: results.imports.filter(({ specifier, line }) => validText(specifier, 2048) && validLine(line)),
+    imports: results.imports.filter(
+      ({ specifier, member, typeOnly, line }) =>
+        validText(specifier, 2048) &&
+        validLine(line) &&
+        (member === undefined || validText(member, 2048)) &&
+        (typeOnly === undefined || typeof typeOnly === 'boolean'),
+    ),
   };
 }
 
@@ -101,7 +110,7 @@ export function createRegistry(plugins: readonly LanguagePlugin[]) {
     // Build each language's lookup tables only on its first edge. Several
     // languages may share a resolver, e.g. TS and JS in a mixed project.
     const resolvers = new Map<NonNullable<LanguagePlugin['createResolver']>, Resolver>();
-    return (from, specifier) => {
+    return (from, specifier, member) => {
       if (!specifier || specifier.length > 2048) return;
       const factory = lookup(from)?.createResolver;
       if (!factory) return;
@@ -110,7 +119,7 @@ export function createRegistry(plugins: readonly LanguagePlugin[]) {
         resolve = factory(workspace);
         resolvers.set(factory, resolve);
       }
-      const target = resolve(from, specifier);
+      const target = resolve(from, specifier, member);
       return target && files.has(target) ? target : undefined;
     };
   }

@@ -64,3 +64,45 @@ it('switches 3D layouts and clears stale state when the scope changes', () => {
   expect(screen.getByRole('button', { name: 'Export map as SVG' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: 'main.ts' })).toBeNull();
 });
+
+it.each(['2d', '3d'] as const)('finds and centers a loaded path in %s without filtering the map', (mode) => {
+  const onSelect = vi.fn();
+  const onOpen = vi.fn();
+  const { container } = render(
+    createElement(DependencyMap, {
+      graph: {
+        ...graph,
+        nodes: [
+          { path: 'api/src/index.ts', language: 'TypeScript' },
+          { path: 'web/src/index.ts', language: 'TypeScript' },
+          ...graph.nodes,
+        ],
+      },
+      mode,
+      selected: null,
+      onMode: vi.fn(),
+      onOpen,
+      onSelect,
+    }),
+  );
+  const toggle = screen.getByRole('button', { name: 'Find on map' });
+  fireEvent.click(toggle);
+  const input = screen.getByRole('combobox', { name: 'Find on map' });
+  expect(input).toHaveFocus();
+  fireEvent.change(input, { target: { value: 'unknown' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(screen.getByRole('status')).toHaveTextContent('No matching nodes');
+  expect(onSelect).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: 'SRC/INDEX' } });
+  expect(screen.getAllByRole('option')).toHaveLength(2);
+  fireEvent.keyDown(input, { key: 'ArrowUp' });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(onSelect).toHaveBeenCalledWith('web/src/index.ts');
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'web/src/index.ts' })).toHaveFocus();
+  expect(container.querySelectorAll('[data-node]')).toHaveLength(5);
+  expect(input).not.toBeInTheDocument();
+  fireEvent.keyDown(document.activeElement!, { key: 'f', metaKey: true });
+  fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
+  expect(toggle).toHaveFocus();
+});

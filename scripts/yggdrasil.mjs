@@ -21,6 +21,7 @@ const usage = `Usage: node scripts/yggdrasil.mjs <workspace> <command> [argument
 Use workspace-relative paths with / separators.
 --limit N     Maximum search results, graph nodes, directory entries or lines (1–500, default 80)
 --depth N     Graph radius (1–4, default 2)
+--exclude-types   Skip explicit type-only links for impact and trace
 --no-cache    Index in memory for this command only
 --help        Show this help`;
 
@@ -71,6 +72,7 @@ async function main() {
   const { values, positionals } = parseArgs({
     options: {
       'no-cache': { type: 'boolean' },
+      'exclude-types': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
       limit: { type: 'string', default: '80' },
       depth: { type: 'string', default: '2' },
@@ -94,6 +96,9 @@ async function main() {
     ['graph', [0, 1]],
     ['architecture', [0, 1]],
   ]);
+  const excludeTypes = values['exclude-types'];
+  if (excludeTypes && !['impact', 'trace'].includes(command))
+    throw new Error('--exclude-types is supported for impact and trace only.');
   const range = arity.get(command);
   if (!workspace || !range || args.length < range[0] || args.length > range[1]) throw new Error(usage);
   const limit = number(values.limit, 'limit', 1, 500);
@@ -133,8 +138,8 @@ async function main() {
       architecture: () => index.architecture(first ?? '', limit),
       graph: () => index.graph(first ?? null, depth, limit),
       report: () => report(index.detail(first), impact(index, first)),
-      impact: () => impact(index, first),
-      trace: () => trace(index, first, second),
+      impact: () => impact(index, first, undefined, excludeTypes),
+      trace: () => trace(index, first, second, undefined, excludeTypes),
     }[command]();
     console.log(JSON.stringify(result));
   } finally {

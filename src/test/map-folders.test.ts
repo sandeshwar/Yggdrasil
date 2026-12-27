@@ -1,10 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import { describeNode, folderGraph, folderOf } from '../renderer/map/folders';
+import { describeNodes, folderGraph, folderOf } from '../renderer/map/folders';
 import type { Graph } from '../shared/platform';
 
 describe('directory map', () => {
   it('retains the root, nested names, disconnected folders and filtered counts', () => {
-    const paths = ['index.ts', 'web/src/z.ts', 'api/src/x.ts', 'api/src/y.ts', 'api/src/y.ts', 'tools/script.py'];
+    const paths = [
+      'index.ts',
+      'web/src/z.ts',
+      'api/src/x.ts',
+      'api/src/y.ts',
+      'api/src/y.ts',
+      'tools/script.py',
+    ];
     const files: Graph = {
       nodes: paths.map((path) => ({ path, language: 'Text' })),
       edges: [
@@ -25,8 +32,9 @@ describe('directory map', () => {
       { from: 'api/src', to: 'web/src', weight: 1 },
     ]);
     expect(graph.truncated).toBe(true);
-    expect(describeNode(graph.nodes[0])).toEqual({ name: 'Project root', subtitle: '1 file' });
-    expect(describeNode(graph.nodes[2])).toEqual({ name: 'src', subtitle: '2 files · api' });
+    const labels = describeNodes(graph.nodes);
+    expect(labels[0]).toEqual({ context: '', name: 'Project root', subtitle: '1 file' });
+    expect(labels[2]).toEqual({ context: 'api', name: 'src', subtitle: '2 files' });
     expect(folderOf('src/file.cs')).toBe('src');
   });
   it('does not add hidden entries, even if their parent folder is present', () => {
@@ -41,4 +49,18 @@ describe('directory map', () => {
     expect(graph.edges).toHaveLength(0);
     expect(graph.nodes).toHaveLength(2);
   });
+});
+
+it('keeps distinguishing path components for repeated filenames and folders', () => {
+  const paths = [
+    'packages/dom/src/index.ts',
+    'packages/core/src/index.ts',
+    'packages/dom/src/transforms',
+    'packages/dom/__tests__/transforms',
+    'packages/core/src/transforms',
+  ];
+  const descriptions = describeNodes(
+    paths.map((path) => ({ path, language: path.endsWith('.ts') ? 'TypeScript' : 'Folder' })),
+  );
+  expect(descriptions.map((d) => d.context)).toEqual(['dom', 'core', 'dom/src', 'dom/__tests__', 'core/src']);
 });

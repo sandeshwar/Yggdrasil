@@ -1,5 +1,5 @@
-import { report } from '../shared/reports';
-import { useState } from 'react';
+import { review } from '../shared/reports/brief';
+import { useMemo, useRef, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -18,7 +18,7 @@ import {
   TriangleAlert,
   Route,
 } from 'lucide-react';
-import { type Detail, type Graph } from '../shared/platform';
+import { type Detail, type Graph, type Workspace } from '../shared/platform';
 import { base, download, FileMark, type Go, number, Pending, size, useQuery, type View } from './ui';
 
 export function Inspector({
@@ -37,6 +37,19 @@ export function Inspector({
   focus: string | null;
 }) {
   const { path, imports, dependents, symbols } = detail;
+  const names = new Set<string>();
+  const conflicts = new Set<string>();
+  for (const dependent of dependents) {
+    const name = base(dependent.path);
+    if (names.has(name)) conflicts.add(name);
+    names.add(name);
+  }
+  function importName(item: Detail['imports'][number]) {
+    if (!item.target) return item.specifier;
+    const name = base(item.target);
+    if (name.startsWith('__init__.')) return item.target.split('/').slice(-3, -1).join('/') || item.specifier;
+    return name.startsWith('index.') ? item.specifier : name;
+  }
   const mainAction = view === 'Source' ? 'Map' : 'Source';
   return (
     <aside className="inspector">
@@ -70,7 +83,12 @@ export function Inspector({
               {mainAction === 'Source' ? <CodeXml size={16} /> : <GitFork size={15} />}View{' '}
               {mainAction.toLowerCase()}
             </button>
-            {view === 'Map' && focus !== path ? (
+            {view === 'Impact' ? (
+              <button className="small" onClick={() => go(path, 'Map')}>
+                <GitFork size={15} />
+                Map
+              </button>
+            ) : view === 'Map' && focus !== path ? (
               <button className="small" title="Focus map on file" onClick={() => go(path, 'Map')}>
                 <Focus size={15} />
                 Focus
@@ -97,8 +115,11 @@ export function Inspector({
               onClick={() => (item.target ? go(item.target) : go(path, 'Source', item.line))}
             >
               {item.target ? <FileCode2 size={14} /> : <Braces size={14} />}
-              <span className="clip">{item.target ? base(item.target) : item.specifier}</span>
-              <small>{item.target ? 'L' + item.line : 'Unresolved'}</small>
+              <span className="clip">{importName(item)}</span>
+              <small>
+                {item.typeOnly && 'Type · '}
+                {item.target ? 'L' + item.line : 'Unresolved'}
+              </small>
             </button>
           ))}
           {!imports.length && <div className="hint">No imports detected</div>}
@@ -116,7 +137,7 @@ export function Inspector({
               onClick={() => go(item.path, view === 'Source' ? 'Source' : undefined, item.line)}
             >
               <FileCode2 size={14} />
-              <span className="clip">{base(item.path)}</span>
+              <span className="clip">{conflicts.has(base(item.path)) ? item.path : base(item.path)}</span>
               <small>L{item.line}</small>
             </button>
           ))}
@@ -176,6 +197,9 @@ function RouteList({ paths, go, onMap }: { paths: string[]; go: Go; onMap?: () =
 }
 
 export function Impact({
+  workspace,
+  excludeTypes,
+  setExcludeTypes,
   detail,
   target,
   choose,
@@ -183,46 +207,126 @@ export function Impact({
   onMap,
 }: {
   detail: Detail;
+  workspace: Workspace;
+  excludeTypes: boolean;
+  setExcludeTypes: (exclude: boolean) => void;
   onMap: (map: Graph) => void;
   target?: string;
   choose: () => void;
   go: Go;
 }) {
   const path = detail.path;
-  const { data, error } = useQuery({ type: 'impact', path });
+  const { data, error } = useQuery({ type: 'impact', path, excludeTypes });
   const [inbound, from] = useState('');
-  const reverse = useQuery(inbound ? { type: 'trace', path: inbound, target: path } : null);
-  const trace = useQuery(target ? { type: 'trace', path, target } : null);
+  const reverse = useQuery(inbound ? { type: 'trace', excludeTypes, path: inbound, target: path } : null);
+  const trace = useQuery(target ? { type: 'trace', excludeTypes, path, target } : null);
   const [max, more] = useState(50);
-  if (!data) return <Pending error={error} />;
-  const findings = report(detail, data);
-  const direct = data.affected.filter((a) => a.depth === 1).length;
+  const [filter, setFilter] = useState('');
+  const [scope, setScope] = useState('all');
+  const field = useRef<HTMLInputElement>(null);
+  function jump(group: string) {
+    resetList();
+    setFilter('');
+    setScope(group);
+    field.current?.focus({ preventScroll: true });
+    field.current?.scrollIntoView({ block: 'center' });
+  }
+  const result = useMemo(
+    () => data && review(workspace, detail, data, excludeTypes),
+    [workspace, detail, data, excludeTypes],
+  );
+  function resetList() {
+    more(50);
+    from('');
+  }
+  if (!data || !result) return <Pending error={error} />;
+  const { findings, brief, direct, tests } = result;
+  const needle = filter.trim().toLowerCase();
+  const visible = data.affected.filter(
+    (item) =>
+      (!needle || item.path.toLowerCase().includes(needle)) &&
+      (scope === 'all' ||
+        (scope === 'direct' && item.depth === 1) ||
+        (scope === 'indirect' && item.depth > 1) ||
+        (scope === 'tests' && tests.has(item.path))),
+  );
   return (
     <div className="scroll insights">
       <div className="spread">
         <h2>Change impact</h2>
         <button
           className="small"
-          onClick={() => download('impact.json', JSON.stringify({ path, ...data, findings }, null, 2))}
+          onClick={() =>
+            download(
+              'impact.json',
+              JSON.stringify(
+                { path, indexed: workspace.summary.updated, excludeTypes, ...data, findings },
+                null,
+                2,
+              ),
+            )
+          }
+          title="Export the full analysis as JSON"
         >
-          Export report
+          Export JSON
         </button>
       </div>
-      <p className="muted">Files linked to {base(path)} through direct and indirect imports.</p>
-      <div className="stats">
-        <div>
-          <strong>{number(data.affected.length)}</strong>Affected files
-        </div>
-        <div>
-          <strong>{number(direct)}</strong>Direct
-        </div>
-        <div>
-          <strong>{number(data.affected.length - direct)}</strong>Indirect
-        </div>
+      <p className="muted wrap">Files that may depend on {base(path)} through indexed imports.</p>
+      {workspace.summary.languages.some((lang) => ['TypeScript', 'Vue', 'Svelte'].includes(lang.name)) && (
+        <label className="impact-types">
+          <input
+            type="checkbox"
+            checked={!excludeTypes}
+            onChange={(event) => {
+              resetList();
+              setExcludeTypes(!event.target.checked);
+            }}
+          />
+          Include type-only imports and exports
+        </label>
+      )}
+      <div className="stats impact-counts">
+        {(
+          [
+            ['all', 'Affected files', data.affected.length],
+            ['direct', 'Direct', direct],
+            ['indirect', 'Indirect', data.affected.length - direct],
+            ['tests', 'Likely tests', tests.size],
+          ] as const
+        ).map(([key, label, value]) => (
+          <button key={key} disabled={!value} title={'Show ' + label.toLowerCase()} onClick={() => jump(key)}>
+            <strong>{number(value)}</strong>
+            {label}
+          </button>
+        ))}
       </div>
       {data.truncated && (
         <p className="warning">Traversal limit reached. Counts or cycle results may be incomplete.</p>
       )}
+      <details className="review">
+        <summary>Change brief</summary>
+        <p className="wrap">{result.guidance}</p>
+        {result.areas.length > 0 && (
+          <div className="areas">
+            <b>Largest groups by folder</b>
+            {result.areas.map(([folder, count]) => (
+              <div key={folder}>
+                <span className="clip" title={folder}>
+                  {folder === '.' ? 'Root files' : folder + '/'}
+                </span>
+                <span>{number(count)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="muted">{result.caveat}</p>
+        <div className="spread">
+          <small className="muted">{result.scope}</small>
+          <button className="small" onClick={() => download('change-review.txt', brief + '\n')}>
+            Download brief
+          </button>
+        </div>
+      </details>
       {data.cycle.length ? (
         <>
           <h3 className="warning">
@@ -232,7 +336,7 @@ export function Impact({
           <RouteList paths={data.cycle} go={go} />
         </>
       ) : (
-        <p className="muted">No import cycle found through this file.</p>
+        <p className="muted">No cycle found in the imports checked.</p>
       )}
       {findings.map((f, i) => (
         <div key={i} className="finding">
@@ -275,9 +379,46 @@ export function Impact({
           <p className="muted">Find the shortest chain of imports from {base(path)} to another file.</p>
         )}
       </div>
-      <h3>Affected files</h3>
-      {!data.affected.length && <p className="muted">No indexed file imports this file.</p>}
-      {data.affected.slice(0, max).map(({ path: other, depth }) => (
+      <h3 id="affected-files">Affected files</h3>
+      {data.affected.length > 0 && (
+        <div className="affected-filter">
+          <input
+            ref={field}
+            aria-label="Filter affected files"
+            type="search"
+            placeholder="Filter by path"
+            value={filter}
+            onChange={(event) => {
+              resetList();
+              setFilter(event.target.value);
+            }}
+          />
+          <select
+            aria-label="Dependency group"
+            value={scope}
+            onChange={(event) => {
+              resetList();
+              setScope(event.target.value);
+            }}
+          >
+            <option value="all">All files ({data.affected.length})</option>
+            <option value="direct">Direct ({direct})</option>
+            <option value="indirect">Indirect ({data.affected.length - direct})</option>
+            <option value="tests">Likely tests ({tests.size})</option>
+          </select>
+          <span role="status">
+            {number(visible.length)} {visible.length === 1 ? 'match' : 'matches'}
+          </span>
+        </div>
+      )}
+      {!visible.length && (
+        <p className="muted">
+          {data.affected.length
+            ? 'No matching files. Try another path or group.'
+            : 'No dependents found in the imports checked.'}
+        </p>
+      )}
+      {visible.slice(0, max).map(({ path: other, depth }) => (
         <div key={other}>
           <div className="spread">
             <button className="file-link" title={other} onClick={() => go(other, 'Source')}>
@@ -306,7 +447,7 @@ export function Impact({
             ))}
         </div>
       ))}
-      {data.affected.length > max && (
+      {visible.length > max && (
         <button className="small more" onClick={() => more(max + 50)}>
           Show more
         </button>
@@ -393,14 +534,19 @@ export function History({ path, go, copy }: { path: string; go: Go; copy: (s: st
   return (
     <div className="scroll insights">
       <h2>File history</h2>
-      <p className="muted">Up to 40 recent commits on the current branch.</p>
+      <p className="muted">Up to 40 local revisions at this path on the current branch.</p>
+      {data.some((change) => change.shallowSnapshot) && (
+        <p className="warning">This checkout is shallow. Earlier changes may be missing.</p>
+      )}
       {data.map((c) => (
         <article key={c.hash}>
           <GitCommitHorizontal size={19} />
           <div>
-            <h3 className="wrap">{c.subject}</h3>
+            <h3 className="wrap">{c.shallowSnapshot ? 'Snapshot at the history boundary' : c.subject}</h3>
             <small>
-              {c.author} · {new Date(c.date).toLocaleString()}
+              {c.shallowSnapshot ? 'This commit may not have changed the file' : c.author}
+              {' · '}
+              {new Date(c.date).toLocaleString()}
             </small>
           </div>
           <button className="small" title="Compare with workspace" onClick={() => set(c.hash)}>

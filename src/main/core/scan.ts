@@ -22,7 +22,9 @@ function prepareWriters(db: DatabaseSync) {
   const insertFileIndex = db.prepare('INSERT INTO file_index(rowid,path,body) VALUES(?,?,?)');
   const insertSymbol = db.prepare('INSERT INTO symbols(path,name,kind,line) VALUES(?,?,?,?)');
   const insertSymbolIndex = db.prepare('INSERT INTO symbol_index(rowid,name) VALUES(?,?)');
-  const insertImport = db.prepare('INSERT INTO dependencies(src,specifier,line) VALUES(?,?,?)');
+  const insertImport = db.prepare(
+    'INSERT INTO dependencies(src,specifier,line,member,type_only) VALUES(?,?,?,?,?)',
+  );
   return {
     remove(file: string, id: number) {
       removeFileIndex.run(id);
@@ -48,7 +50,8 @@ function prepareWriters(db: DatabaseSync) {
         const symbol = insertSymbol.run(file, name, kind, line);
         insertSymbolIndex.run(symbol.lastInsertRowid, name);
       }
-      for (const { specifier, line } of facts.imports) insertImport.run(file, specifier, line);
+      for (const { specifier, line, member, typeOnly } of facts.imports)
+        insertImport.run(file, specifier, line, member ?? null, typeOnly ? 1 : 0);
     },
   };
 }
@@ -183,12 +186,17 @@ export function scan(
       const update = db.prepare('UPDATE dependencies SET target=? WHERE rowid=?');
       const all = topologyChanged || configChanged;
       const select = db.prepare(
-        'SELECT rowid,src,specifier,target FROM dependencies ' + (all ? 'NOT INDEXED' : 'WHERE src=?'),
+        'SELECT rowid,src,specifier,target,member FROM dependencies ' + (all ? 'NOT INDEXED' : 'WHERE src=?'),
       );
       const total = all ? Number(db.prepare('SELECT count(*) AS n FROM dependencies').get()?.n) : changed;
       let done = 0;
       function link(row: Record<string, unknown>) {
-        const target = resolve(String(row.src), String(row.specifier)) ?? null;
+        const target =
+          resolve(
+            String(row.src),
+            String(row.specifier),
+            typeof row.member === 'string' ? row.member : undefined,
+          ) ?? null;
         if (row.target !== target) update.run(target, Number(row.rowid));
       }
       if (all) {

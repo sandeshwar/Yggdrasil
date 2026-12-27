@@ -1,7 +1,7 @@
 import { type DisplayNode, type EdgeSurface, paint, radius, labelOffsets } from './edges';
 import { cubeFaces, type Orientation } from './cube';
 import { height, width, initialOrientation, type Network } from './layout';
-import { describeNode, isFolder } from './folders';
+import { isFolder } from './folders';
 import { languageColor, themes, type Scheme, type ThemeColors } from '../theme';
 
 function safe(text: string) {
@@ -74,10 +74,12 @@ export function graphSvg(
   const ys = projected.map((p) => p.y);
   const left = Math.min(...xs),
     top = Math.min(...ys);
-  const w = Math.ceil((Math.max(...xs) - left) / zoom + 340);
+  // Side labels need room for the projected block and the full tag.
+  const margin = spatial ? 230 : 170;
+  const w = Math.ceil((Math.max(...xs) - left) / zoom + margin * 2);
   const h = Math.ceil((Math.max(...ys) - top) / zoom + 172);
   const nodes = projected.map((p) => ({
-    x: (p.x - left) / zoom + 170,
+    x: (p.x - left) / zoom + margin,
     y: (p.y - top) / zoom + 86,
     z: p.z,
     scale: p.scale / zoom,
@@ -89,9 +91,9 @@ export function graphSvg(
     const { x, y } = nodes[i];
     const { language, path } = net.nodes[i];
     const limit = (s: string) => safe(s.length > 20 ? s.slice(0, 19) + '…' : s);
-    const { name, subtitle } = describeNode(net.nodes[i]);
-    const basename = limit(name);
-    const folder = limit(subtitle);
+    const { name, subtitle, context } = net.descriptions[i];
+    const basename = limit(!spatial && context && isFolder(net.nodes[i]) ? name + ' · ' + subtitle : name);
+    const folder = limit(context || subtitle);
     const color = isFolder(net.nodes[i]) ? colors.folder : languageColor(language, scheme);
     const selected = focus === i;
     const tint = selected ? colors.signal : color;
@@ -107,12 +109,12 @@ export function graphSvg(
     const shape = spatial
       ? `
       ${block}
-      ${tag ? `<text x="${tag.x}" y="${tag.y + 4}" text-anchor="middle" stroke="${colors.paper}" stroke-width="4" paint-order="stroke">${basename}</text>` : ''}`
+      ${tag ? `<text x="${tag.x}" y="${tag.y + (context ? -3 : 4)}" text-anchor="middle" stroke="${colors.paper}" stroke-width="4" paint-order="stroke">${basename}${context ? `<tspan x="${tag.x}" dy="14">${limit(context)}</tspan>` : ''}</text>` : ''}`
       : `<rect x="${-width / 2}" y="${-height / 2}" width="${width}" height="${height}" rx="4" fill="${selected ? colors.ink : colors.panel}" stroke="${colors.outline}"/>
       <circle cx="-72" r="5" fill="${tint}"/>
       <text x="-59" y="-2" fill="${selected ? colors.inverse : colors.ink}" font-weight="bold">${basename}</text>
       <text x="-59" y="15" font-size="11" fill="${selected ? colors.secondary : colors.dim}">${folder}</text>`;
-    return `<g transform="translate(${x},${y})"><title>${safe(path)}</title>${shape}</g>`;
+    return `<g transform="translate(${x},${y})"><title>${safe(path)}${isFolder(net.nodes[i]) ? ' · ' + safe(subtitle) : ''}</title>${shape}</g>`;
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="sans-serif" font-size="12" fill="${colors.ink}">
     <title>Yggdrasil dependency graph</title>

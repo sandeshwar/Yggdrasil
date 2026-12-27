@@ -1,8 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { compare } from '../main/analysis/compare';
 import { validate } from '../main/validation';
 import { impact, trace, type Neighbors } from '../shared/traversal';
-import { parseFrames } from '../renderer/Search';
+import { parseFrames, resolveLocation } from '../renderer/Search';
 import { initial, navigate } from '../renderer/navigation';
 import { diagram } from '../renderer/export';
 
@@ -88,6 +88,31 @@ describe('navigation', () => {
     for (let i = 0; i < 500; i++) state = navigate(state, { to: { path: String(i) } });
     expect(state.entries).toHaveLength(100);
     expect(state.cursor).toBe(99);
+  });
+  it('refuses conflicting stack paths, ambiguous names and clipped search results', async () => {
+    const paths = [
+      'packages/reactivity/src/ref.ts',
+      'packages/vue/src/index.ts',
+      'other/index.ts',
+      'my app/src/a.js',
+    ];
+    const query = ({ query }: { query: string }) =>
+      paths.filter((path) => path.includes(query)).map((path) => ({ path }));
+    vi.stubGlobal('window', { yggdrasil: { query } });
+    try {
+      expect(await resolveLocation('/packages/foo/src/ref.ts', 54)).toBeUndefined();
+      expect(await resolveLocation('src/ref.ts', 54)).toMatchObject({ path: paths[0], line: 54 });
+      expect(await resolveLocation('file:///my%20app/src/a.js?v=1', 7)).toMatchObject({ path: paths[3] });
+      expect(await resolveLocation('index.ts', 4)).toBeUndefined();
+      paths.push(...Array.from({ length: 90 }, (_, i) => i + '/index.ts'));
+      expect(await resolveLocation('index.ts', 4)).toBeUndefined();
+      expect(await resolveLocation('/work/packages/vue/src/index.ts', 4)).toMatchObject({ path: paths[1] });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(parseFrames('at setup (/Test App/@vue/foo bar.ts:42:2)')).toEqual([
+      { file: '/Test App/@vue/foo bar.ts', line: 42 },
+    ]);
   });
   it('extracts JavaScript, Java, Python, Windows and Go locations in order', () => {
     const sample = [

@@ -5,7 +5,7 @@ type Style = 'slash' | 'hash' | 'rust';
 
 export interface Collector {
   symbol(name: string, kind: string, line: number): void;
-  dependency(specifier: string, line: number): void;
+  dependency(specifier: string, line: number, member?: string): void;
 }
 
 /**
@@ -95,8 +95,8 @@ export function scan(style: Style, create: (collector: Collector) => Line) {
       symbol(name, kind, line) {
         symbols.push({ name, kind, line });
       },
-      dependency(specifier, line) {
-        imports.push({ specifier, line });
+      dependency(specifier, line, member) {
+        imports.push(member ? { specifier, line, member } : { specifier, line });
       },
     });
     for (const { text, line } of statements(source, style)) visit(text, line);
