@@ -29,7 +29,7 @@ const dev = !app.isPackaged && process.argv.includes('--dev');
 const origin = dev ? 'http://127.0.0.1:5173/' : pathToFileURL(entry).href;
 let win: BrowserWindow | undefined;
 let active: Session | undefined;
-type OpenRequest = { owner: BrowserWindow; pending?: Session; cancelled: boolean };
+type OpenRequest = { owner: BrowserWindow; pending?: Session; cancelled: boolean; linkedChanged?: boolean };
 let operation: OpenRequest | undefined;
 const github = new GitHub();
 function emit(channel: string, data: unknown) {
@@ -43,7 +43,20 @@ function closeConnections() {
   github.cancel();
   assistant.cancel();
 }
-const repositories = new Repositories(() => active, [app.getPath('userData')]);
+const repositories = new Repositories(
+  () => active,
+  [app.getPath('userData')],
+  (status) => {
+    if (active?.project.id !== status.id) return;
+    // Reads are blocked while the picker or a replacement workspace is open.
+    // Coalesce linked updates until the renderer can safely request results.
+    if (operation) {
+      if (status.linked) operation.linkedChanged = true;
+      return;
+    }
+    emit('project:update', status);
+  },
+);
 const assistant = new AssistantController(
   () => (operation ? undefined : active),
   async (file, undo) => {
@@ -150,7 +163,7 @@ async function open(id: unknown) {
         return;
       }
       if (status.workspace) void repositories.updatePrimary(status.workspace).catch(() => {});
-      emit('project:update', status);
+      emit('project:update', repositories.status(status));
     };
     const candidate: Session = new Session(
       info,
@@ -162,9 +175,9 @@ async function open(id: unknown) {
       info.id === 'demo' ? undefined : onUpdate,
     );
     request.pending = candidate;
+    if (previous && !resume) candidate.status(false);
     const workspace = await candidate.load();
     if (!current()) return null;
-    if (previous && !resume) candidate.status(false);
     closeConnections();
     assistant.reset(id === 'refresh');
     active?.close();
@@ -200,6 +213,9 @@ async function open(id: unknown) {
     request.pending?.close();
     operation = undefined;
     if (resume && active === previous) previous?.status(true);
+    if (request.linkedChanged && active && win === owner) {
+      emit('project:update', { ...repositories.status(active.status()), linked: { alias: '', total: 0 } });
+    }
   }
 }
 
@@ -311,7 +327,9 @@ else
     ipcMain.handle('project:monitor', (e, id, enabled) => {
       check(e);
       if (enabled !== undefined && typeof enabled !== 'boolean') throw new Error('Invalid monitor setting.');
-      return requireWorkspace(id).status(enabled);
+      const current = requireWorkspace(id);
+      if (enabled !== undefined) repositories.monitor(enabled);
+      return repositories.status(current.status(enabled));
     });
     ipcMain.handle('fleet:request', (e, req) => {
       check(e);

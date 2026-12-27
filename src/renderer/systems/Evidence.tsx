@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, FileCode2, MessageSquareText } from 'lucide-react';
 import type { Workspace } from '../../shared/platform';
 import type { FleetLocation } from '../../shared/fleet';
-import { api, message, Pending, type Go } from '../ui';
+import { api, IndexRevision, message, Pending, type Go } from '../ui';
 
 export type SystemsProps = {
   workspace: Workspace;
@@ -17,7 +17,13 @@ export function Evidence(props: Props) {
 function Excerpt({ workspace, go, ask, point, linked, compact }: Props) {
   const { repo, path, line } = point;
   const [start, seek] = useState(Math.max(1, line - (compact ? 3 : 8)));
-  const [text, show] = useState<{ start: number; lines?: string[]; error?: string }>();
+  const revision = useContext(IndexRevision);
+  const [text, show] = useState<{
+    revision: typeof revision;
+    start: number;
+    lines?: string[];
+    error?: string;
+  }>();
   const count = compact ? 7 : 32;
   const local = repo === 'r0';
   useEffect(() => {
@@ -25,21 +31,22 @@ function Excerpt({ workspace, go, ask, point, linked, compact }: Props) {
     const read = local
       ? api().query({ type: 'source', path, start, count: compact ? count : count + 1 })
       : api().lab?.source(workspace.id, repo, path, start, compact ? count : count + 1);
-    if (!read) show({ start, error: 'This repository is no longer available.' });
+    if (!read) show({ revision, start, error: 'This repository is no longer available.' });
     else
       read.then(
         (lines) => {
-          if (live) show({ start, lines });
+          if (live) show({ revision, start, lines });
         },
         (error) => {
-          if (live) show({ start, error: message(error) });
+          if (live) show({ revision, start, error: message(error) });
         },
       );
     return () => {
       live = false;
     };
-  }, [workspace, repo, path, start, count, local, compact]);
-  const lines = text?.start === start ? text.lines : undefined;
+  }, [workspace, repo, path, start, count, local, compact, revision]);
+  const current = text?.start === start && text.revision === revision ? text : undefined;
+  const lines = current?.lines;
   const inRange = !!lines && line >= start && line < start + Math.min(lines.length, count);
   const initial = Math.max(1, line - (compact ? 3 : 8));
   return (
@@ -88,7 +95,7 @@ function Excerpt({ workspace, go, ask, point, linked, compact }: Props) {
           </pre>
         </>
       ) : (
-        <Pending error={text?.start === start ? text.error : undefined} />
+        <Pending error={current?.error} />
       )}
       {!compact && (start > 1 || start !== initial || (lines && lines.length > count)) && (
         <div className="sys-bar">

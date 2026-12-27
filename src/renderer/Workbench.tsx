@@ -696,9 +696,15 @@ export function Workbench({
         <button onClick={() => setModal('stats')} title="Workspace details">
           <i /> Indexed
         </button>
-        <span>{number(summary.files)} files</span>
-        <span>{number(summary.symbols)} symbols</span>
-        <span>{number(summary.edges)} links</span>
+        <span>
+          {number(summary.files)} {summary.files === 1 ? 'file' : 'files'}
+        </span>
+        <span>
+          {number(summary.symbols)} {summary.symbols === 1 ? 'symbol' : 'symbols'}
+        </span>
+        <span>
+          {number(summary.edges)} {summary.edges === 1 ? 'link' : 'links'}
+        </span>
         {!!summary.warnings?.length && (
           <button className="warning" onClick={() => setModal('stats')}>
             Scan warnings

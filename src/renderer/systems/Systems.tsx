@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Download,
@@ -15,7 +15,7 @@ import { Requests } from './Requests';
 import './fleet.css';
 import type { RepoInfo } from '../../shared/repositories';
 import type { SystemLink, SystemNode, SystemsResult } from '../../shared/systems';
-import { api, download, message, number, Pending, useQuery } from '../ui';
+import { api, download, IndexRevision, message, number, Pending, useQuery } from '../ui';
 import { Diagram, SymbolIcon, caption, roles, group, location } from './Diagram';
 import { Connections } from './Connections';
 import './systems.css';
@@ -43,6 +43,14 @@ export function Systems(props: Props) {
   const [input, edit] = useState('');
   const [dir, setDir] = useState('');
   const [epoch, refresh] = useState(0);
+  const revision = useContext(IndexRevision);
+  const [linkedRevision, updateLinks] = useState(0);
+  useEffect(() => {
+    if (!lab) return;
+    return api().monitor?.subscribe((status) => {
+      if (status.id === id && status.linked) updateLinks((revision) => revision + 1);
+    });
+  }, [lab, id]);
   const [repos, list] = useState<RepoInfo[]>([]);
   const [linked, include] = useState(false);
   const [notice, warn] = useState('');
@@ -61,7 +69,7 @@ export function Systems(props: Props) {
     return () => {
       active = false;
     };
-  }, [id, lab, props.workspace]);
+  }, [id, lab, props.workspace, linkedRevision]);
   function update(updated: RepoInfo[]) {
     list(updated);
     include(updated.length > 1);
@@ -185,26 +193,43 @@ export function Systems(props: Props) {
             ))}
           </details>
         )}
-        {page === 'repositories' && fleet ? (
-          <Repositories {...props} key={id + '/' + epoch} bridge={fleet} repos={repos} />
-        ) : page === 'requests' ? (
-          <Requests {...props} key={id + '/' + epoch} repos={repos} />
-        ) : (
-          <Scan {...props} key={id + '/' + epoch + '/' + linked} linked={linked} dir={dir} />
-        )}
+        <IndexRevision.Provider
+          value={page === 'contracts' && !linked ? revision : revision + '/' + linkedRevision}
+        >
+          {page === 'repositories' && fleet ? (
+            <Repositories {...props} key={id + '/' + epoch} bridge={fleet} repos={repos} />
+          ) : page === 'requests' ? (
+            <Requests {...props} key={id + '/' + epoch} repos={repos} />
+          ) : (
+            <Scan {...props} key={id + '/' + epoch + '/' + linked} linked={linked} dir={dir} />
+          )}
+        </IndexRevision.Provider>
       </div>
     </section>
   );
 }
 
+function useFilters() {
+  const [kind, changeKind] = useState('all');
+  const [status, changeStatus] = useState('all');
+  const [filter, find] = useState('');
+  return { kind, changeKind, status, changeStatus, filter, find };
+}
+
 function Scan(props: Props & { dir: string; linked: boolean }) {
-  const { data, error } = useQuery({
-    type: 'systems',
-    dir: props.dir,
-    ...(props.linked ? { linked: props.workspace.id } : {}),
-  });
+  // Filter choices outlive a background refresh. Node IDs and traversal
+  // history belong to one scan and must not be reused in a new graph.
+  const filters = useFilters();
+  const { data, error } = useQuery(
+    {
+      type: 'systems',
+      dir: props.dir,
+      ...(props.linked ? { linked: props.workspace.id } : {}),
+    },
+    props.linked ? 100 : 0,
+  );
   if (!data) return <Pending error={error} />;
-  return <Explorer {...props} data={data} />;
+  return <Explorer {...props} filters={filters} data={data} />;
 }
 
 function analyze(data: SystemsResult) {
@@ -239,11 +264,10 @@ function Explorer({
   data,
   linked,
   dir,
-}: Props & { data: SystemsResult; linked: boolean; dir: string }) {
+  filters,
+}: Props & { data: SystemsResult; linked: boolean; dir: string; filters: ReturnType<typeof useFilters> }) {
   const { sorted, labels, incoming, outgoing, ambiguous, cross } = useMemo(() => analyze(data), [data]);
-  const [kind, changeKind] = useState('all');
-  const [status, changeStatus] = useState('all');
-  const [filter, find] = useState('');
+  const { kind, changeKind, status, changeStatus, filter, find } = filters;
   const [start, skip] = useState(0);
   const [trail, travel] = useState<Site[]>([]);
   const query = filter.trim().toLowerCase();

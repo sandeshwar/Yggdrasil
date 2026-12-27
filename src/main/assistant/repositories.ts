@@ -1,15 +1,22 @@
 import { realpath } from 'node:fs/promises';
 import { isBuiltin } from 'node:module';
 import { basename, isAbsolute, relative, sep } from 'node:path';
-import { RESULT_LIMIT, type Detail, type Hit, type Entry, type Workspace } from '../../shared/platform.js';
+import {
+  RESULT_LIMIT,
+  type Detail,
+  type Hit,
+  type Entry,
+  type IndexStatus,
+  type Workspace,
+} from '../../shared/platform.js';
 import type { Investigation } from '../../shared/investigate.js';
 import type { RepoInfo, RepoLink, RepoSearch } from '../../shared/repositories.js';
 import type { FleetRequest, FleetResponse } from '../../shared/fleet.js';
 import { savedLinks } from './savedLinks.js';
 import { Session } from '../session.js';
 
-type Repository = { info: RepoInfo; session: Session };
-type Operation = { candidate?: Session };
+type Repository = { info: RepoInfo; session: Session; revision?: number };
+type Operation = { candidate?: Session; staged?: Map<string, Repository> };
 const maxLinked = 3;
 const maxLinks = 64;
 const consumerLimit = 10;
@@ -93,7 +100,49 @@ export class Repositories {
   constructor(
     private readonly active: () => Session | undefined,
     private readonly protectedRoots: string[] = [],
+    private readonly notify?: (state: IndexStatus) => void,
   ) {}
+
+  // Aggregate health without transferring a linked worker's workspace,
+  // absolute root, or individual changed paths through the renderer bridge.
+  status(primary: IndexStatus): IndexStatus {
+    if (this.primary?.session !== this.active() || this.primary?.session.project.id !== primary.id)
+      return primary;
+    const result = { ...primary, repositories: 1 + this.linked.size };
+    for (const { session } of this.linked.values()) {
+      const child = session.status();
+      result.watching += child.watching;
+      result.limited ||= child.limited;
+      result.updating ||= child.updating;
+      if (child.error)
+        result.error ??= 'Linked index ' + child.id + ' unavailable. Refresh the workspace or unlink it.';
+    }
+    return result;
+  }
+  monitor(enabled: boolean) {
+    this.pending?.candidate?.status(enabled);
+    if (this.pending?.staged) for (const { session } of this.pending.staged.values()) session.status(enabled);
+    for (const { session } of this.linked.values()) session.status(enabled);
+  }
+  private publish(linked?: IndexStatus['linked']) {
+    if (!this.notify || !this.primary || this.primary.session !== this.active()) return;
+    const state = this.status(this.primary.session.status());
+    this.notify(linked ? { ...state, linked } : state);
+  }
+  private async onIndex(record: Repository, state: IndexStatus) {
+    // A saved set can take several scans to stage. Keep metadata fresh during
+    // that time, but notify the UI only once this exact worker is published.
+    const workspace = state.workspace;
+    if (workspace) {
+      const revision = (record.revision = (record.revision ?? 0) + 1);
+      const fallback = { alias: state.id, name: workspace.name, files: workspace.summary.files };
+      const info = await describe(record.session, state.id, workspace).catch(() => fallback);
+      if (record.revision !== revision) return;
+      record.info = info;
+    }
+    if (this.linked.get(state.id) !== record) return;
+    this.publish(workspace ? { alias: state.id, total: workspace.changes?.total ?? 0 } : undefined);
+  }
 
   cancel() {
     this.version++;
@@ -124,8 +173,9 @@ export class Repositories {
   async updatePrimary(workspace: Workspace) {
     const primary = this.check();
     if (workspace.id !== primary.session.project.id) throw new Error('Workspace changed.');
+    const revision = (primary.revision = (primary.revision ?? 0) + 1);
     const info = await describe(primary.session, 'r0', workspace);
-    if (this.check() === primary) primary.info = info;
+    if (this.check() === primary && primary.revision === revision) primary.info = info;
   }
 
   private check(version = this.version) {
@@ -153,6 +203,7 @@ export class Repositories {
     this.cancel();
     this.linked.delete(alias);
     session.close();
+    this.publish({ alias, total: 0 });
     return this.list();
   }
 
@@ -202,15 +253,31 @@ export class Repositories {
     this.check(version);
     const alias = replace ?? 'r' + this.next++;
     const project = { id: alias, name: basename(location), location };
-    const candidate = new Session(project, location, ':memory:', () => {});
-    op.candidate = candidate;
+    const initial = { alias, name: project.name, files: 0 };
+    const record: Repository = {
+      info: initial,
+      session: new Session(
+        project,
+        location,
+        ':memory:',
+        () => {},
+        this.notify
+          ? (state) => {
+              void this.onIndex(record, state);
+            }
+          : undefined,
+      ),
+    };
+    const candidate = (op.candidate = record.session);
+    if (this.notify && !primary.session.status().enabled) candidate.status(false);
     const workspace = await candidate.load();
     this.check(version);
     const info = await describe(candidate, alias, workspace);
     if ((await canonical(location)) !== location)
       throw new Error('Repository moved. Choose the folder again.');
     this.check(version);
-    return { info, session: candidate };
+    if (record.info === initial) record.info = info;
+    return record;
   }
 
   private async index(root: string, replace?: string) {
@@ -230,6 +297,7 @@ export class Repositories {
       op.candidate = undefined;
       previous?.session.close();
       this.version++;
+      this.publish({ alias, total: 0 });
       return this.list();
     } finally {
       op.candidate?.close();
@@ -246,6 +314,7 @@ export class Repositories {
     const op: Operation = {};
     this.pending = op;
     const staged = new Map<string, Repository>();
+    op.staged = staged;
     try {
       for (const root of roots) {
         const candidate = await this.prepare(root, version, op, staged, undefined, true);
@@ -255,6 +324,7 @@ export class Repositories {
       }
       this.linked = staged;
       this.version++;
+      this.publish({ alias: '', total: 0 });
     } finally {
       op.candidate?.close();
       if (this.linked !== staged) for (const item of staged.values()) item.session.close();

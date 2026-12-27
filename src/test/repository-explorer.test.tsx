@@ -1,8 +1,8 @@
 import { afterEach, it, expect, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Systems } from '../renderer/systems/Systems';
 import { captures } from '../renderer/flow/captures';
-import type { Workspace } from '../shared/platform';
+import type { IndexStatus, Workspace } from '../shared/platform';
 import type { FleetRequest } from '../shared/fleet';
 import type { RecordedSpan } from '../shared/otlp';
 const previous = window.yggdrasil;
@@ -50,15 +50,28 @@ async function setup() {
         }
       : ['// active workspace'],
   );
+  let receive: ((status: IndexStatus) => void) | undefined;
+  const monitor = {
+    subscribe: (listener: typeof receive) => {
+      receive = listener;
+      return () => {
+        receive = undefined;
+      };
+    },
+  };
+  const notify = (id = 'main', alias = 'r1') =>
+    act(() => {
+      receive?.({ id, enabled: true, watching: 2, limited: false, linked: { alias, total: 1 } });
+    });
   Object.defineProperty(window, 'yggdrasil', {
-    value: { query, lab: { list: async () => repos, source }, fleet: { request }, assistant: {} },
+    value: { monitor, query, lab: { list: async () => repos, source }, fleet: { request }, assistant: {} },
     configurable: true,
   });
   const go = vi.fn(),
     ask = vi.fn();
   render(<Systems {...{ workspace, go, ask }} />);
   await screen.findByText('2 repositories', { exact: false });
-  return { go, ask, request, source, query, workspace };
+  return { go, ask, request, source, query, workspace, notify };
 }
 async function click(name: string) {
   fireEvent.click(await screen.findByText(name, { selector: 'button' }));
@@ -135,4 +148,60 @@ it('shows trace uncertainty, filters identical paths and keeps trace fields out 
   fireEvent.click(screen.getByLabelText('Error spans only'));
   await click('Clear trace');
   expect(captures.has(workspace)).toBe(false);
+}, 15000);
+
+it('refreshes a linked preview without changing the search, filter or pending input and ignores late results', async () => {
+  const { request, source, notify } = await setup();
+  await click('Repositories');
+  const field = screen.getByLabelText('Search all repositories') as HTMLInputElement;
+  fireEvent.change(field, { target: { value: 'cart' } });
+  await click('Search');
+  await screen.findByText('2 matches');
+  fireEvent.change(screen.getByLabelText('Filter repository results'), { target: { value: 'r1' } });
+  await screen.findByText(/linked checkout/);
+  fireEvent.change(field, { target: { value: 'new query' } });
+  request.mockClear();
+  source.mockClear();
+  notify('another workspace');
+  expect(request).not.toHaveBeenCalled();
+  let resolve!: (lines: string[]) => void;
+  source.mockImplementationOnce(
+    () =>
+      new Promise<string[]>((done) => {
+        resolve = done;
+      }),
+  );
+  notify();
+  await waitFor(() => expect(source).toHaveBeenCalledTimes(1));
+  expect(screen.queryByText(/linked checkout/)).toBeNull();
+  source.mockResolvedValueOnce(['latest source']);
+  notify();
+  await screen.findByText(/latest source/);
+  await act(async () => {
+    resolve(['outdated content']);
+  });
+  expect(screen.queryByText(/outdated content/)).toBeNull();
+  expect(request).toHaveBeenLastCalledWith({
+    kind: 'find',
+    workspace: 'main',
+    mode: 'symbols',
+    query: 'cart',
+  });
+  expect((screen.getByLabelText('Filter repository results') as HTMLSelectElement).value).toBe('r1');
+  expect(field.value).toBe('new query');
+}, 15000);
+
+it('refreshes linked contracts only when included and preserves the filter across scans', async () => {
+  const { query, notify } = await setup();
+  await screen.findByLabelText('Filter systems');
+  const scans = () => query.mock.calls.filter(([q]) => q.type === 'systems').length;
+  const original = scans();
+  notify();
+  fireEvent.click(screen.getByLabelText('Include linked repositories'));
+  await screen.findByLabelText('Filter systems');
+  expect(scans()).toBe(original + 1);
+  fireEvent.change(screen.getByLabelText('Filter systems'), { target: { value: 'orders' } });
+  notify();
+  await waitFor(() => expect(scans()).toBe(original + 2));
+  expect(((await screen.findByLabelText('Filter systems')) as HTMLInputElement).value).toBe('orders');
 }, 15000);

@@ -81,6 +81,10 @@ export type IndexStatus = {
   updating?: boolean;
   error?: string;
   workspace?: Workspace;
+  // Linked updates cannot replace the active workspace or carry absolute paths.
+  // An empty alias invalidates the whole linked set, e.g. after restoring saved links.
+  linked?: { alias: string; total: number };
+  repositories?: number;
 };
 export interface Workspace extends Project {
   changes?: ChangeSet;

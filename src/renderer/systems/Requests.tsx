@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { ArrowRight, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import type { RecordedSpan, RecordedTrace } from '../../shared/otlp';
 import type { FleetLocation } from '../../shared/fleet';
 import type { RepoInfo } from '../../shared/repositories';
 import { RESULT_LIMIT } from '../../shared/platform';
 import { routeCandidates, servicePairs, servicePath, traceFile, type Crossing } from '../../shared/requests';
-import { api, message, number, useQuery } from '../ui';
+import { api, IndexRevision, message, number, useQuery } from '../ui';
 import { Recorded, duration } from '../flow/Recorded';
 import { TRACE_PAGE_SIZE as pageSize, type Capture } from '../flow/captures';
 import { Evidence, type SystemsProps } from './Evidence';
@@ -330,6 +330,8 @@ function Locate({
   ...props
 }: Props & { span: RecordedSpan; alias: string; receiver: boolean }) {
   const { workspace, repos } = props;
+  const revision = useContext(IndexRevision);
+  const [attempt, retry] = useState(0);
   const [loading, busy] = useState(false);
   const [messageText, inform] = useState('');
   const [locations, show] = useState<FleetLocation[]>([]);
@@ -342,9 +344,13 @@ function Locate({
     () => (graph.data ? routeCandidates(span, graph.data.nodes, alias) : []),
     [graph.data, span, alias],
   );
-  async function match() {
-    if (!span.source || loading) return;
-    const parsed = traceFile(span.source.file);
+  // Re-run a user-requested lookup when the underlying index changes. Keep
+  // the recording and the service mapping intact, and discard stale replies.
+  const file = span.source?.file;
+  const line = span.source?.line;
+  useEffect(() => {
+    if (!attempt || file === undefined || line === undefined) return;
+    const parsed = traceFile(file);
     if (!parsed) {
       inform('Cannot map this recorded filename.');
       return;
@@ -353,35 +359,43 @@ function Locate({
     inform('');
     show([]);
     open(undefined);
-    try {
-      const lookup = { mode: 'files' as const, query: parsed.name };
-      const fleet = workspace.id !== 'demo' ? api().fleet : undefined;
-      const result = fleet
-        ? await fleet.request({ kind: 'find', workspace: workspace.id, ...lookup })
-        : undefined;
-      const hits =
-        result?.kind === 'matches'
-          ? result.hits
-          : (await api().query({ type: 'search', ...lookup })).map((h) => ({ ...h, repo: 'r0' }));
-      const limited =
-        result?.kind === 'matches'
-          ? result.partial.some((repo) => !alias || alias === repo)
-          : hits.length >= RESULT_LIMIT;
-      const found = hits
-        .filter((hit) => (!alias || hit.repo === alias) && parsed.matches(hit))
-        .map(({ repo, path }) => ({ repo, path, line: span.source!.line }));
-      show(found);
-      if (limited) inform('File lookup reached the result limit. Verify the path or search manually.');
-      else if (!found.length)
-        inform('No indexed path matches this recording. Check service mapping and revision.');
-      else if (found.length > 1) inform('Several paths match. Choose the correct source.');
-      else open(found[0]);
-    } catch (e) {
-      inform(message(e));
-    } finally {
-      busy(false);
+    let live = true;
+    async function match(parsed: NonNullable<ReturnType<typeof traceFile>>, line: number) {
+      try {
+        const lookup = { mode: 'files' as const, query: parsed.name };
+        const fleet = workspace.id !== 'demo' ? api().fleet : undefined;
+        const result = fleet
+          ? await fleet.request({ kind: 'find', workspace: workspace.id, ...lookup })
+          : undefined;
+        const hits =
+          result?.kind === 'matches'
+            ? result.hits
+            : (await api().query({ type: 'search', ...lookup })).map((h) => ({ ...h, repo: 'r0' }));
+        if (!live) return;
+        const limited =
+          result?.kind === 'matches'
+            ? result.partial.some((repo) => !alias || alias === repo)
+            : hits.length >= RESULT_LIMIT;
+        const found = hits
+          .filter((hit) => (!alias || hit.repo === alias) && parsed.matches(hit))
+          .map(({ repo, path }) => ({ repo, path, line }));
+        show(found);
+        if (limited) inform('File lookup reached the result limit. Verify the path or search manually.');
+        else if (!found.length)
+          inform('No indexed path matches this recording. Check service mapping and revision.');
+        else if (found.length > 1) inform('Several paths match. Choose the correct source.');
+        else open(found[0]);
+      } catch (e) {
+        if (live) inform(message(e));
+      } finally {
+        if (live) busy(false);
+      }
     }
-  }
+    void match(parsed, line);
+    return () => {
+      live = false;
+    };
+  }, [file, line, alias, workspace.id, attempt, revision]);
   return (
     <>
       <div className="sys-bar req-lookup">
@@ -390,7 +404,7 @@ function Locate({
             <code className="wrap">
               {span.source.file} · L{span.source.line}
             </code>
-            <button className="small" disabled={loading} onClick={match}>
+            <button className="small" disabled={loading} onClick={() => retry((n) => n + 1)}>
               {loading ? 'Matching…' : 'Match recorded file'}
             </button>
           </>

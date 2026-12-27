@@ -1,7 +1,7 @@
 // Exercise native IPC in isolated checkouts. Never uses private repositories,
 // live telemetry, a model endpoint or a real application profile.
 import { _electron } from 'playwright-core';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
@@ -73,7 +73,7 @@ try {
     timeout: 40000,
   });
   page = await app.firstWindow();
-  page.setDefaultTimeout(18000);
+  page.setDefaultTimeout(25000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.locator('.ym-card').first().waitFor();
@@ -111,8 +111,67 @@ try {
   await page.locator('.fleet-match').filter({ hasText: 'getOrder' }).click();
   await page.locator('.sys-preview pre').filter({ hasText: 'store.find' }).waitFor();
   await shot('repositories');
+
+  // Keep the original search and selected linked file open across index revisions.
+  const results = page.locator('.fleet-results');
+  const selected = results.locator('.fleet-match[aria-pressed=true][title="getOrder"]');
+  const updated = page.locator('.fleet-code pre').filter({ hasText: 'store.findById' });
+  const added = results.locator('.fleet-match[title="cancelOrder"]');
+  const extra = join(catalog, 'cancel.ts');
+  const pause = button('Pause automatic indexing');
+  const resume = button('Resume automatic indexing');
+  await pause.waitFor();
+  assert.match(await pause.getAttribute('title'), /across 2 repositories/);
+  await page.locator('footer.status').getByText('1 file', { exact: true }).waitFor();
+  await page.locator('footer.status').getByText('1 symbol', { exact: true }).waitFor();
+  await writeFile(
+    join(catalog, 'catalog.ts'),
+    'export function getOrder(request) {\n  return store.findById(request.params.id);\n}',
+  );
+  await updated.waitFor();
+  await selected.waitFor();
+
+  await pause.click();
+  await resume.filter({ hasText: 'Paused' }).waitFor();
+  await writeFile(extra, 'export function cancelOrder() { return false; }\n');
+  // Keep observing through multiple debounce windows. Any appearance fails the test.
+  await assert.rejects(added.waitFor({ state: 'attached', timeout: 1500 }), { name: 'TimeoutError' });
+  assert.equal(await results.locator('.fleet-match').count(), 2);
+  assert(await resume.isVisible());
+  await resume.click();
+  await pause.waitFor();
+  await results.getByText('3 matches', { exact: true }).waitFor();
+  await added.waitFor();
+  await selected.waitFor();
+
+  await unlink(extra);
+  await results.getByText('2 matches', { exact: true }).waitFor();
+  await added.waitFor({ state: 'detached' });
+  await selected.waitFor();
+  await updated.waitFor();
+  assert.equal(await page.getByLabel('Search all repositories').inputValue(), 'Order');
   await button('Inspect with Auri').click();
-  await page.locator('.lab-preview').filter({ hasText: 'store.find' }).waitFor();
+  const preview = page.locator('.lab-preview');
+  await preview.filter({ hasText: 'store.findById' }).waitFor();
+  const edits = preview.getByRole('checkbox', { name: 'Allow edits', exact: true });
+  await edits.check();
+  const saveCatalog = (method) =>
+    writeFile(
+      join(catalog, 'catalog.ts'),
+      'export function getOrder(request) {\n  return store.' + method + '(request.params.id);\n}',
+    );
+  await saveCatalog('lookupById');
+  await preview.filter({ hasText: 'store.lookupById' }).waitFor();
+  assert.equal(await edits.isChecked(), false);
+  await button('Add excerpt').click();
+  await saveCatalog('fetchById');
+  await page.getByText(/Linked source may have changed/).waitFor();
+  await button('Compare current lines for r2/catalog.ts').click();
+  await preview.filter({ hasText: 'store.fetchById' }).waitFor();
+  await page.getByText(/current range differs from the selected excerpt/).waitFor();
+  assert.equal(await edits.isChecked(), false);
+  await page.locator('.lab details[open] pre').filter({ hasText: 'store.lookupById' }).waitFor();
+  await shot('linked-auri');
   await button('Hide Auri').click();
   await button('Requests').click();
   await page.getByLabel('Open OTLP trace').setInputFiles(recording);
@@ -125,6 +184,14 @@ try {
   await shot('requests');
   await page.getByLabel('Theme', { exact: true }).selectOption('dark');
   await shot('requests-dark');
+  // Keep the selected request and mapping while the linked HTTP route changes.
+  await writeFile(
+    join(catalog, 'orders.ts'),
+    "import { getOrder } from './catalog';\napp.get('/api/invoices/:id', getOrder);\n",
+  );
+  await page.getByText(/0 inferred handler/).waitFor();
+  await page.locator('.sys-preview pre').filter({ hasText: '/api/invoices/' }).waitFor();
+  assert.equal(await page.getByLabel('Service repository').inputValue(), 'r2');
   await button('Caller · storefront').click();
   await button('Match recorded file').click();
   await page.locator('.sys-preview pre').filter({ hasText: 'fetch' }).waitFor();
@@ -137,7 +204,7 @@ try {
   await page.getByText('Saved paths removed.').waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    'Verified linked browsing and search, saved paths, Auri handoff, OTLP parentage, mapped source, inferred routes and waterfall navigation.',
+    'Verified linked browsing and search, live updates, pause and resume, saved paths, Auri handoff, OTLP parentage, mapped source, inferred routes and waterfall navigation.',
   );
 } catch (error) {
   await shot('fleet-error').catch(() => {});

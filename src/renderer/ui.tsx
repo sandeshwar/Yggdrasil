@@ -25,7 +25,7 @@ export type View =
   | 'Profile';
 export type Go = (path: string, view?: View, line?: number) => void;
 
-export const IndexRevision = createContext(0);
+export const IndexRevision = createContext<number | string>(0);
 export function useQuery<Q extends Query>(q: Q | null, delay = 0) {
   type Response = { id: string; data?: Results[Q['type']]; error?: string };
   const key = useContext(IndexRevision) + ' ' + JSON.stringify(q);

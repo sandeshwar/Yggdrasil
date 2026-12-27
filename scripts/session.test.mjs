@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { Session } from '../dist-electron/main/main/session.js';
+import { Repositories } from '../dist-electron/main/main/assistant/repositories.js';
 
 function fixture(t) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ygg-worker-'));
@@ -210,5 +211,124 @@ test(
     write('lib.ts', 'export const restored=1');
     const restored = await next((w) => w.changes.added.includes('lib.ts'));
     assert.equal(restored.summary.edges, 1);
+  },
+);
+
+test(
+  'linked repository monitors aggregate status, refresh metadata and stop on pause or unlink',
+  { timeout: 60000 },
+  async (t) => {
+    const { create, root, write } = fixture(t);
+    write('app.ts', 'export const main = true');
+    const primary = create(undefined, () => {});
+    const events = [];
+    const repos = new Repositories(
+      () => primary,
+      [],
+      (event) => events.push(event),
+    );
+    const status = () => repos.status(primary.status());
+    const wait = (check) => t.waitFor(check, { timeout: 10000, interval: 60 });
+    const pulses = () => events.filter((s) => s.linked?.total > 0).map((s) => s.linked);
+    const symbols = (session, query) => session.query({ type: 'search', mode: 'symbols', query });
+    const first = fs.mkdtempSync(path.join(path.dirname(root), 'billing-'));
+    const second = fs.mkdtempSync(path.join(path.dirname(root), 'orders-'));
+    const bill = path.join(first, 'billing.ts');
+    const manifest = path.join(second, 'package.json');
+    const entry = path.join(second, 'new.ts');
+    fs.writeFileSync(bill, 'export const oldRate = 1');
+    fs.writeFileSync(manifest, '{"name":"orders","main":"index.ts"}');
+    fs.writeFileSync(path.join(second, 'index.ts'), 'export const original = true');
+    fs.writeFileSync(entry, 'export const replacement = true');
+    try {
+      await repos.bind(await primary.load());
+      await repos.link(first);
+      await repos.link(second);
+      const billing = repos.resolve('r1');
+      const orders = repos.resolve('r2');
+      assert.equal(status().repositories, 3);
+      assert.equal(status().watching, 3);
+      assert.equal(status().limited, false);
+      assert.equal(repos.list()[2].entry, 'index.ts');
+
+      // Different workers can finish in either order.
+      fs.writeFileSync(bill, 'export const currentRate = 125');
+      fs.writeFileSync(manifest, '{"name":"@shop/orders","main":"./new.ts"}');
+      await wait(() => {
+        for (const alias of ['r1', 'r2'])
+          assert.deepEqual(
+            pulses().find((p) => p.alias === alias),
+            { alias, total: 1 },
+          );
+      });
+      for (const state of events) {
+        assert.equal(state.id, primary.project.id);
+        assert.equal(state.workspace, undefined);
+        if (state.linked) assert.deepEqual(Object.keys(state.linked).sort(), ['alias', 'total']);
+      }
+      assert.equal((await symbols(billing, 'currentRate'))[0].path, 'billing.ts');
+      assert.deepEqual(await symbols(billing, 'oldRate'), []);
+      assert.equal(repos.list()[2].packageName, '@shop/orders');
+      assert.equal(repos.list()[2].entry, 'new.ts');
+
+      primary.status(false);
+      repos.monitor(false);
+      await wait(() => assert.equal(status().watching, 0));
+      assert.ok([primary, billing, orders].every((worker) => !worker.status().enabled));
+      events.length = 0;
+      fs.unlinkSync(entry);
+      fs.writeFileSync(bill, 'export const reconciledRate = 15');
+      assert.deepEqual(await symbols(billing, 'reconciledRate'), []);
+      assert.equal((await symbols(orders, 'replacement')).length, 1);
+      assert.deepEqual(pulses(), []);
+
+      primary.status(true);
+      repos.monitor(true);
+      await wait(() => {
+        assert.equal(status().watching, 3);
+        assert.deepEqual([...new Set(pulses().map((p) => p.alias))].sort(), ['r1', 'r2']);
+        assert.equal(repos.list()[2].files, 2);
+        assert.equal(repos.list()[2].entry, 'index.ts');
+      });
+      assert.equal((await symbols(billing, 'reconciledRate')).length, 1);
+      assert.deepEqual(await symbols(orders, 'replacement'), []);
+
+      repos.unlink('r1');
+      assert.equal(status().repositories, 2);
+      assert.equal(status().watching, 2);
+      assert.equal(billing.status().enabled, false);
+      await assert.rejects(symbols(billing, 'currentRate'), /offline/);
+      events.length = 0;
+      fs.writeFileSync(bill, 'export const detached = 9');
+      fs.writeFileSync(entry, 'export const reconnected = true');
+      await wait(() => assert.equal(repos.list()[1].entry, 'new.ts'));
+      assert.deepEqual(pulses(), [{ alias: 'r2', total: 1 }]);
+
+      // Linking and refreshing while paused must not start new watchers.
+      primary.status(false);
+      repos.monitor(false);
+      await wait(() => assert.equal(status().watching, 0));
+      await repos.link(first);
+      const relinked = repos.resolve('r3');
+      assert.equal(relinked.status().enabled, false);
+      assert.equal((await symbols(relinked, 'detached')).length, 1);
+      await repos.refresh('r3');
+      assert.equal(repos.resolve('r3').status().enabled, false);
+      assert.equal(status().watching, 0);
+      events.length = 0;
+      fs.writeFileSync(bill, 'export const latestInvoice = 18');
+      primary.status(true);
+      repos.monitor(true);
+      await wait(() => assert.deepEqual(pulses(), [{ alias: 'r3', total: 1 }]));
+      await wait(() => assert.equal(status().watching, 3));
+      assert.equal((await symbols(repos.resolve('r3'), 'latestInvoice')).length, 1);
+      repos.reset();
+      assert.equal(orders.status().enabled, false);
+      assert.equal(orders.status().watching, 0);
+      await assert.rejects(symbols(orders, 'reconnected'), /offline/);
+      assert.equal(primary.status().watching, 1);
+    } finally {
+      repos.reset();
+    }
   },
 );

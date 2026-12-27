@@ -18,12 +18,13 @@ export class Session {
   private serial = 0;
   private closed = false;
   private monitoring = { enabled: false, watching: 0, limited: false };
+  private requested?: boolean;
   private updating = false;
   private next?: string[];
   private error?: string;
   status(enabled?: boolean): IndexStatus {
     if (enabled !== undefined && !this.closed && this.onUpdate) {
-      this.monitoring.enabled = enabled;
+      this.requested = this.monitoring.enabled = enabled;
       this.worker.postMessage({ enabled });
     }
     return { ...this.monitoring, id: this.project.id, updating: this.updating, error: this.error };
@@ -69,7 +70,9 @@ export class Session {
     });
     this.worker.on('message', ({ id, progress, error, result, monitor, dirty }) => {
       if (this.closed) return;
-      if (monitor) this.monitoring = monitor;
+      // A queued scan can report its old setting after the user has paused.
+      if (monitor && (this.requested === undefined || monitor.enabled === this.requested))
+        this.monitoring = monitor;
       if (dirty) {
         void this.reconcile(dirty);
         return;
@@ -139,13 +142,12 @@ export class Session {
   close(message = 'Workspace closed.') {
     if (this.closed) return;
     this.closed = true;
-    if (this.onUpdate && message !== 'Workspace closed.')
-      this.onUpdate({
-        ...this.status(),
-        enabled: false,
-        updating: false,
-        error: 'Index offline. Reopen workspace.',
-      });
+    this.monitoring = { enabled: false, watching: 0, limited: false };
+    this.updating = false;
+    if (this.onUpdate && message !== 'Workspace closed.') {
+      this.error = 'Index offline. Reopen workspace.';
+      this.onUpdate(this.status());
+    }
     this.cancel();
     for (const entry of this.pending.values()) {
       clearTimeout(entry.timer);

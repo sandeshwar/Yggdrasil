@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -13,7 +13,7 @@ import {
 import type { FleetAction, FleetBridge, FleetHit, FleetResponse } from '../../shared/fleet';
 import type { RepoInfo } from '../../shared/repositories';
 import { PAGE_SIZE, type SearchMode } from '../../shared/platform';
-import { message, number, Pending } from '../ui';
+import { IndexRevision, message, number, Pending } from '../ui';
 import { Evidence, type SystemsProps } from './Evidence';
 
 type Props = SystemsProps & { bridge: FleetBridge; repos: RepoInfo[] };
@@ -106,22 +106,28 @@ export function SavedLinks({ bridge, repos, id, busy, setBusy, update }: Saved) 
 }
 
 function useRequest(bridge: FleetBridge, workspace: Props['workspace'], request: Request) {
-  const [response, set] = useState<{ key: Request; data?: FleetResponse; error?: string }>();
+  const revision = useContext(IndexRevision);
+  const [response, set] = useState<{
+    revision: typeof revision;
+    key: Request;
+    data?: FleetResponse;
+    error?: string;
+  }>();
   useEffect(() => {
     let active = true;
     bridge.request({ ...request, workspace: workspace.id }).then(
       (data) => {
-        if (active) set({ key: request, data });
+        if (active) set({ revision, key: request, data });
       },
       (error) => {
-        if (active) set({ key: request, error: message(error) });
+        if (active) set({ revision, key: request, error: message(error) });
       },
     );
     return () => {
       active = false;
     };
-  }, [bridge, workspace, request]);
-  return response?.key === request ? response : undefined;
+  }, [bridge, workspace, request, revision]);
+  return response?.key === request && response.revision === revision ? response : undefined;
 }
 
 function parent(dir: string) {

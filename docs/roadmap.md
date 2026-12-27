@@ -14,7 +14,7 @@ This tracker distinguishes implemented behavior from the longer-term ideas in th
 | Diagnose a bug | [Linked repositories](linked.md), package import evidence, local or model-assisted drafts, [isolated JS and TS checks](verification.md), [bounded model repairs and optional Docker test runs](repair.md), reviewed changes to up to five files and batch undo | Other package systems, cross-repository project suites and crash recovery across files |
 | Understand agent work | [Activity replay](activity.md) and [live agent monitoring](live-agents.md), local agent tokens, filters, overlapping edits and failures | Managed identities, vendor adapters and durable audit history |
 | Hand off findings | [Guided tours and offline discussion](investigations.md), mergeable replies, resolution, portable JSON | Live shared sessions, identity, permissions and conflict handling for edits to the same note |
-| Scale and extend | [Continuous primary indexing](continuous.md), CLI, local browser mode, [language](languages.md) and [report](reports.md) extensions | Persistent multi-project indexes, third-party extension distribution, enterprise deployment and signing |
+| Scale and extend | [Continuous indexing across linked repositories](continuous.md), CLI, local browser mode, [language](languages.md) and [report](reports.md) extensions | Persistent multi-project indexes, third-party extension distribution, enterprise deployment and signing |
 
 ## Suggested next sequence
 

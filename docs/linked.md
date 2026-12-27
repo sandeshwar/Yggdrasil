@@ -35,4 +35,6 @@ Search is bounded. For each package containing matches, Auri also checks up to t
 
 Each additional checkout uses a separate in-memory index and worker. Unlinking closes its worker. Opening a different workspace or closing the window drops the linked set. A new link receives a fresh alias so an old excerpt cannot silently point to a different checkout.
 
-Use the manual workspace refresh after external edits in linked folders. Background indexing covers the primary checkout. The desktop app refreshes additional indexes one at a time, retaining their aliases. If a refresh fails, the previous index may still show old results. Source previews check the indexed version and reject files that have changed or disappeared. Retry the refresh or unlink the unavailable folder and select it again.
+[Automatic indexing](continuous.md) follows edits in all open checkouts. **Watching** in the status bar pauses or resumes them together. Search results, source previews, package entry points and file counts update as each worker finishes. Auri preserves any excerpts already selected for diagnosis. Use **Compare current lines** to check a selection against the new source.
+
+For recovery, use **Refresh index**. This rebuilds additional indexes one at a time, retaining their aliases. If a refresh fails, the previous index may still show old results. Source previews check the indexed version and reject files that have changed or disappeared. Retry the refresh or unlink the unavailable folder and select it again.

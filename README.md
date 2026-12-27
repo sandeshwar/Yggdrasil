@@ -2,7 +2,7 @@
 
 Yggdrasil is a local code explorer for investigating unfamiliar repositories and reviewing the effects of a change. Start at a directory, follow an import to a definition, find the tests that depend on a file, or work backwards from a stack frame or CPU hotspot.
 
-The desktop app keeps a persistent SQLite index and [watches for changes](docs/continuous.md) in the active checkout. The browser keeps a smaller workspace in memory. Both expose the same file maps, impact analysis and source navigation. The CLI provides JSON for scripts and coding agents.
+The desktop app keeps a persistent SQLite index and [watches for changes](docs/continuous.md) in the active checkout and up to three linked repositories. The browser keeps a smaller workspace in memory. Both expose the same file maps, impact analysis and source navigation. The CLI provides JSON for scripts and coding agents.
 
 See the [feature tracker](docs/roadmap.md) for current capabilities, limits and planned work.
 

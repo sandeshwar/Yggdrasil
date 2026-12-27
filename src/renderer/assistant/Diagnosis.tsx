@@ -15,7 +15,7 @@ import {
 import type { Workspace } from '../../shared/platform';
 import type { RepoInfo, RepoSearch } from '../../shared/repositories';
 import { probeLimit, type VerificationOutcome, type VerificationResult } from '../../shared/verification';
-import { message, download, number } from '../ui';
+import { api, message, download, number } from '../ui';
 import { record } from './recording';
 import type { ProjectChecks } from '../../shared/projectChecks';
 import { RepairForm, RepairHistory, ProjectCheckPanel } from './Repair';
@@ -34,7 +34,8 @@ type Props = {
   refresh: () => void;
   back: () => void;
 };
-type Draft = Scope & { revision?: string };
+type Draft = Scope & { revision?: string; index?: number };
+type Preview = Scope & { index: number; unavailable?: boolean; refreshed?: boolean };
 function numbered(text: string, start: number) {
   return text
     .split('\n')
@@ -125,7 +126,15 @@ export function DiagnosisPanel({
   const [report, describe] = useState(initial?.question ?? '');
   const [query, search] = useState('');
   const [trace, found] = useState<RepoSearch>();
-  const [preview, show] = useState<Scope>();
+  const [preview, show] = useState<Preview>();
+  // Index stamps stay in the panel. Only the reviewed Scope crosses the
+  // diagnosis bridge, never replacement text from a background refresh.
+  const [indexes, stamp] = useState<Record<string, number>>({});
+  const events = useRef(0);
+  const metadata = useRef(0);
+  function currentIndex(repo: string) {
+    return repo === 'r0' ? 0 : (indexes[repo] ?? indexes[''] ?? 0);
+  }
   const [first, startAt] = useState(1);
   const [length, count] = useState(60);
   const [loadedLength, markLoaded] = useState(60);
@@ -156,22 +165,75 @@ export function DiagnosisPanel({
       show(undefined);
     }
   }, [connection.endpoint]);
-  useEffect(() => {
-    let alive = true;
+  function refreshMetadata() {
+    const request = ++metadata.current;
     lab.list(id).then(
       (data) => {
-        if (alive) list(data);
+        if (request === metadata.current) list(data);
       },
       (e) => {
-        if (alive) fail(message(e));
+        if (request === metadata.current) fail((current) => current || message(e));
       },
     );
+  }
+  useEffect(() => {
+    refreshMetadata();
+    const unsubscribe = api()?.monitor?.subscribe(({ id: owner, linked }) => {
+      if (owner !== id || !linked) return;
+      const revision = ++events.current;
+      // An empty alias represents restoring a set of linked checkouts.
+      stamp((prev) => (linked.alias ? { ...prev, [linked.alias]: revision } : { '': revision }));
+      refreshMetadata();
+    });
     return () => {
-      alive = false;
+      unsubscribe?.();
+      metadata.current++;
       generation.current++;
       lab.cancel();
     };
   }, [id, lab]);
+
+  const previewIndex = preview ? currentIndex(preview.repo) : 0;
+  const reloading = preview && preview.index < previewIndex;
+  useEffect(() => {
+    if (!preview || !reloading || result) return;
+    let active = true;
+    const { repo, path, start, index } = preview;
+    function complete(lines: string[]) {
+      if (!active) return;
+      show((current) => {
+        if (
+          !current ||
+          current.index !== index ||
+          current.repo !== repo ||
+          current.path !== path ||
+          current.start !== start
+        )
+          return current;
+        if (!lines.length) return { ...current, index: previewIndex, unavailable: true, editable: false };
+        const text = lines.join('\n');
+        if (text === current.text && !current.unavailable) return { ...current, index: previewIndex };
+        return { repo, path, start, text, index: previewIndex, editable: false, refreshed: true };
+      });
+    }
+    // Refresh only the range that was already on screen. Keep any pending
+    // line-range edits, and never cancel an in-flight foreground diagnosis.
+    lab.source(id, repo, path, start, loadedLength).then(complete, () => complete([]));
+    return () => {
+      active = false;
+    };
+  }, [
+    id,
+    lab,
+    previewIndex,
+    preview?.repo,
+    preview?.path,
+    preview?.start,
+    preview?.index,
+    loadedLength,
+    result,
+  ]);
+  const stale = drafts.filter((file) => (file.index ?? 0) < currentIndex(file.repo));
   const files = drafts.map(({ repo, path, start, text, editable }) => ({
     repo,
     path,
@@ -209,15 +271,22 @@ export function DiagnosisPanel({
       if (seq === generation.current) setBusy('');
     }
   }
-  function inspect(repo: string, path: string, line: number, start = Math.max(1, line - 8)) {
+  function inspect(
+    repo: string,
+    path: string,
+    line: number,
+    start = Math.max(1, line - 8),
+    linesToRead = length,
+  ) {
     run(
       'Reading',
-      () => lab.source(id, repo, path, start, length),
+      () => lab.source(id, repo, path, start, linesToRead),
       (lines) => {
         if (!lines.length) throw new Error('No lines here. Try an earlier line.');
         startAt(start);
-        markLoaded(length);
-        show({ repo, path, start, text: lines.join('\n'), editable: false });
+        count(linesToRead);
+        markLoaded(linesToRead);
+        show({ repo, path, start, text: lines.join('\n'), editable: false, index: currentIndex(repo) });
         requestAnimationFrame(() => previewPane.current?.scrollIntoView({ block: 'nearest' }));
       },
     );
@@ -226,11 +295,15 @@ export function DiagnosisPanel({
     if (previewTarget) inspect(previewTarget.repo, previewTarget.path, previewTarget.line);
   }, [previewTarget]);
   function manage(alias?: string) {
+    const request = metadata.current;
     run(
       alias ? 'Unlinking' : 'Linking',
       () => (alias ? lab.unlink(id, alias) : lab.link(id)),
       (items) => {
-        list(items);
+        if (request === metadata.current) {
+          metadata.current++;
+          list(items);
+        }
         found(undefined);
         show(undefined);
         if (alias) select(drafts.filter((f) => f.repo !== alias));
@@ -266,12 +339,20 @@ export function DiagnosisPanel({
     fail('');
     top();
   }
-  function add(file: Scope) {
+  function add({ repo, path, start, text, editable, index }: Preview) {
+    const file = { repo, path, start, text, editable, index };
     const keep = drafts.filter((f) => scopeKey(f) !== scopeKey(file));
-    select([...keep, file]);
+    select([...keep, { ...file, revision: keepRevision ? already?.revision : undefined }]);
     show(undefined);
   }
-  const already = preview && files.some((f) => scopeKey(f) === scopeKey(preview));
+  const already = preview && drafts.find((f) => scopeKey(f) === scopeKey(preview));
+  // Never transplant a user-written replacement onto a different range.
+  const keepRevision =
+    preview &&
+    already &&
+    stale.includes(already) &&
+    preview.start === already.start &&
+    preview.text.split('\n').length === already.text.split('\n').length;
   return (
     <div className="auri scroll lab" ref={scroll}>
       <div className="lab-bar">
@@ -290,12 +371,21 @@ export function DiagnosisPanel({
                   lab.cancel();
                   if (result) revise();
                   setBusy('');
-                  lab.list(id).then(list, () => {});
+                  refreshMetadata();
                 }}
               >
                 Cancel
               </button>
             )}
+          </span>
+        )}
+        {!!stale.length && (
+          <span role="status" className="warning wrap">
+            Linked source may have changed for {stale.map(scopeKey).join(', ')}. Selected excerpts and drafts
+            are unchanged.{' '}
+            {result
+              ? 'Revise the investigation to compare current lines.'
+              : 'Compare current lines before continuing.'}
           </span>
         )}
         {error && (
@@ -596,7 +686,35 @@ export function DiagnosisPanel({
                   {(first !== preview.start || loadedLength !== length) && (
                     <p role="status">Reload to preview this range.</p>
                   )}
+                  {reloading ? (
+                    <p role="status">Checking the linked preview…</p>
+                  ) : preview.unavailable ? (
+                    <p className="warning" role="status">
+                      Linked preview unavailable. These are the last loaded lines. Reload or choose another
+                      file.
+                    </p>
+                  ) : (
+                    preview.refreshed && (
+                      <p role="status">
+                        The linked preview changed. Review the new lines before allowing edits.
+                      </p>
+                    )
+                  )}
+                  {already && stale.includes(already) && !reloading && !preview.unavailable && (
+                    <strong>Current source</strong>
+                  )}
                   <pre>{numbered(preview.text, preview.start)}</pre>
+                  {already && stale.includes(already) && !reloading && !preview.unavailable && (
+                    <p role="status">
+                      {already.start === preview.start && already.text === preview.text
+                        ? 'The current lines match the selected excerpt.'
+                        : 'The current range differs from the selected excerpt.'}
+                      {already.revision !== undefined &&
+                        (keepRevision
+                          ? ' Replacing the excerpt keeps your local revision. Check it against the new lines.'
+                          : ' Replacing with a different range discards the local revision. Copy it first.')}
+                    </p>
+                  )}
                   {preview.text.length > scopeLength && (
                     <p className="warning">Reduce the excerpt to 8,000 characters and reload.</p>
                   )}
@@ -605,6 +723,7 @@ export function DiagnosisPanel({
                       <label>
                         <input
                           type="checkbox"
+                          disabled={reloading || preview.unavailable}
                           checked={preview.editable}
                           onChange={(e) => show({ ...preview, editable: e.target.checked })}
                         />
@@ -614,6 +733,8 @@ export function DiagnosisPanel({
                     <button
                       className="small"
                       disabled={
+                        reloading ||
+                        preview.unavailable ||
                         first !== preview.start ||
                         loadedLength !== length ||
                         !preview.text.trim() ||
@@ -640,6 +761,7 @@ export function DiagnosisPanel({
             <fieldset disabled={!!busy}>
               {drafts.map((file, i) => {
                 const key = scopeKey(file);
+                const comparing = !!preview && scopeKey(preview) === key && stale.includes(file);
                 const update = (changes: Partial<Draft>) =>
                   select(drafts.map((f, index) => (i === index ? { ...file, ...changes } : f)));
                 return (
@@ -653,9 +775,21 @@ export function DiagnosisPanel({
                         <X size={15} />
                       </button>
                     </div>
-                    <details open={file.revision !== undefined}>
+                    {stale.includes(file) && (
+                      <button
+                        aria-label={'Compare current lines for ' + key}
+                        className="auri-link"
+                        onClick={() =>
+                          inspect(file.repo, file.path, file.start, file.start, file.text.split('\n').length)
+                        }
+                      >
+                        Compare current lines
+                      </button>
+                    )}
+                    <details open={file.revision !== undefined || comparing}>
                       <summary>
-                        L{file.start}–{file.start + file.text.split('\n').length - 1} ·{' '}
+                        {comparing && 'Selected excerpt · '}L{file.start}–
+                        {file.start + file.text.split('\n').length - 1} ·{' '}
                         {file.editable ? 'Editable' : 'Read-only'}
                       </summary>
                       <pre>{numbered(file.text, file.start)}</pre>

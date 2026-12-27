@@ -27,7 +27,11 @@ export function WatchControl({ id }: { id: string }) {
     state.error ||
     (state.limited ? 'Some folders use periodic scans. ' : '') +
       number(state.watching) +
-      ' folders watched. ' +
+      (state.watching === 1 ? ' folder' : ' folders') +
+      (state.repositories && state.repositories > 1
+        ? ' across ' + state.repositories + ' repositories'
+        : '') +
+      ' watched. ' +
       label +
       '.';
   return (
