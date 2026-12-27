@@ -1,0 +1,120 @@
+.auri-toggle {
+  padding: 0 10px;
+  height: 31px;
+  margin-left: 5px;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+.auri-toggle svg,
+.auri-head > svg {
+  color: var(--accent);
+}
+.auri-toggle[aria-pressed='true'] {
+  background: var(--wash);
+  border-color: transparent;
+  color: var(--accent);
+}
+.auri-dock {
+  container-type: inline-size;
+  width: clamp(370px, 31vw, 525px);
+  border-left: 1px solid var(--line);
+  background: var(--canvas);
+}
+.auri-dock:focus {
+  outline: none;
+}
+.auri-dock[hidden] {
+  display: none;
+}
+.auri-dock.expanded {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  border: 0;
+  width: 100%;
+}
+.work:has(.auri-dock.expanded) > :is(main, .explorer) {
+  visibility: hidden;
+}
+.auri-head,
+.auri-pin {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px 0 18px;
+  height: 46px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.auri-head h2 {
+  margin-right: auto;
+  font-size: 18px;
+  letter-spacing: -0.45px;
+}
+.auri-pin {
+  height: 39px;
+  font: 12px var(--mono);
+  color: var(--dim);
+}
+.auri-pin button:first-of-type {
+  margin-right: auto;
+  justify-content: start;
+  color: var(--ink);
+}
+.auri-pin button + button {
+  flex: none;
+  font:
+    600 13px 'Hanken Grotesk Variable',
+    sans-serif;
+  color: var(--accent);
+}
+@media (min-width: 1100px) and (max-width: 1400px) {
+  .top .commands {
+    padding-right: 0;
+  }
+  .top .quick {
+    width: min(27vw, 340px);
+  }
+}
+@media (max-width: 1050px) {
+  .auri-toggle {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 759px) {
+  .auri-dock {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    z-index: 7;
+    border: 0;
+  }
+  .work:has(.auri-dock:not([hidden])) > :is(main, .explorer) {
+    visibility: hidden;
+  }
+  .auri-head button:first-of-type,
+  .auri-toggle span {
+    display: none;
+  }
+  .auri-toggle {
+    margin: 0;
+    padding: 0;
+    width: 28px;
+    border: 0;
+  }
+}
+@media (max-width: 470px) {
+  .commands .icon {
+    display: none;
+  }
+  .commands {
+    flex: none;
+  }
+  .top .workspace {
+    flex: 1;
+    max-width: none;
+  }
+}

@@ -12,6 +12,10 @@ const usage = `Usage: node scripts/yggdrasil.mjs <workspace> <command> [argument
   detail <file>                        Symbols, imports and direct dependents
   source <file> [line]                 Source lines starting at line 1 by default
   search <files|symbols|text> <query>  Literal search (text needs 3 characters)
+  inspect <file>                       Local diagnostics and duplicate block candidates
+  knowledge <file> [line]              Bounded symbol, import and static call graph
+  timeline [head] [limit]              First-parent commit timeline (1–100)
+  review [base] [head] [file]          Local Git comparison from the merge base
   report <file>                        Extension findings for one file
   impact <file>                        Transitive dependents and cycle evidence
   trace <from> <to>                    Shortest import route from one file to another
@@ -21,6 +25,7 @@ const usage = `Usage: node scripts/yggdrasil.mjs <workspace> <command> [argument
 Use workspace-relative paths with / separators.
 --limit N     Maximum search results, graph nodes, directory entries or lines (1–500, default 80)
 --depth N     Graph radius (1–4, default 2)
+--callers     Follow incoming links in a knowledge graph
 --exclude-types   Skip explicit type-only links for impact and trace
 --no-cache    Index in memory for this command only
 --help        Show this help`;
@@ -72,6 +77,7 @@ async function main() {
   const { values, positionals } = parseArgs({
     options: {
       'no-cache': { type: 'boolean' },
+      callers: { type: 'boolean' },
       'exclude-types': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
       limit: { type: 'string', default: '80' },
@@ -85,6 +91,10 @@ async function main() {
   }
   const [workspace, command, ...args] = positionals;
   const arity = new Map([
+    ['timeline', [0, 2]],
+    ['inspect', [1, 1]],
+    ['knowledge', [1, 2]],
+    ['review', [0, 3]],
     ['summary', [0, 0]],
     ['list', [0, 2]],
     ['detail', [1, 1]],
@@ -96,6 +106,7 @@ async function main() {
     ['graph', [0, 1]],
     ['architecture', [0, 1]],
   ]);
+  if (values.callers && command !== 'knowledge') throw new Error('--callers requires knowledge.');
   const excludeTypes = values['exclude-types'];
   if (excludeTypes && !['impact', 'trace'].includes(command))
     throw new Error('--exclude-types is supported for impact and trace only.');
@@ -119,6 +130,11 @@ async function main() {
   const { WorkspaceIndex } = await import(moduleURL.href);
   const { report } = await import('../dist-electron/main/shared/reports/index.js');
   const { impact, trace } = await import('../dist-electron/main/shared/traversal.js');
+  const { inspect } = await import('../dist-electron/main/shared/inspection.js');
+  const { knowledge } = await import('../dist-electron/main/shared/knowledge.js');
+  const { timeline } = await import('../dist-electron/main/main/analysis/timeline.js');
+  const { review } = await import('../dist-electron/main/main/analysis/review.js');
+  const { validate } = await import('../dist-electron/main/main/validation.js');
   const index = new WorkspaceIndex(root, values['no-cache'] ? ':memory:' : cacheFile(root));
   try {
     const summary = index.refresh();
@@ -131,6 +147,32 @@ async function main() {
     }
     const result = {
       summary: () => summary,
+      inspect: () => inspect(index, first),
+      knowledge: () => {
+        const q = {
+          type: 'knowledge',
+          path: first,
+          line: second ? number(second, 'line', 1, 2000000) : undefined,
+          depth,
+          direction: values.callers ? 'in' : 'out',
+        };
+        validate(q);
+        return knowledge(index, q);
+      },
+      timeline: () => {
+        const q = {
+          type: 'timeline',
+          head: first,
+          limit: second ? number(second, 'limit', 1, 100) : undefined,
+        };
+        validate(q);
+        return timeline(root, q);
+      },
+      review: () => {
+        const q = { type: 'review', base: first, head: second, path: args[2] };
+        validate(q);
+        return review(root, index, q);
+      },
       list: () => index.list(first ?? '', number(second ?? '0', 'offset', 0, 100000000), limit),
       detail: () => index.detail(first),
       source: () => index.source(first, number(second ?? '1', 'line', 1, 2000000), limit),

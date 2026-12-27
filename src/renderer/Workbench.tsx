@@ -1,3 +1,4 @@
+import { AuriDock, useAuri, type AuriFocus } from './assistant/Dock';
 import { useState, useEffect, useMemo, useReducer, Suspense, lazy } from 'react';
 import {
   ArrowLeft,
@@ -12,6 +13,8 @@ import {
   Database,
   HardDrive,
   Terminal,
+  Bookmark,
+  AudioLines,
 } from 'lucide-react';
 import type { Workspace } from '../shared/platform';
 import { Logo, number, Pending, useQuery, type Go } from './ui';
@@ -26,9 +29,15 @@ import { folderOf, folderGraph } from './map/folders';
 import { initial, navigate, type Location } from './navigation';
 import { MapFilter } from './MapFilter';
 import { filterMap, unfiltered } from './map/filters';
+const Flow = lazy(() => import('./flow/Flow').then((m) => ({ default: m.Flow })));
+const Timeline = lazy(() => import('./review/Timeline').then((m) => ({ default: m.Timeline })));
+const Notebook = lazy(() => import('./investigations/Notebook').then((m) => ({ default: m.Notebook })));
+const Review = lazy(() => import('./review/Review').then((m) => ({ default: m.Review })));
+const SemanticMap = lazy(() => import('./map/SemanticMap').then((m) => ({ default: m.SemanticMap })));
+
 const Profile = lazy(() => import('./profile/Profile'));
 const Source = lazy(() => import('./Source'));
-export type Snapshot = { current: Location; mode: '2d' | '3d' };
+export type Snapshot = { current: Location; mode: '2d' | '3d'; auri?: AuriFocus };
 export function Workbench({
   workspace,
   desktop,
@@ -54,12 +63,15 @@ export function Workbench({
   const current = history.entries[history.cursor];
   const { path, view, line, root, depth, dir, grouped = false, folder, route } = current;
   const [mode, setMode] = useState<'2d' | '3d'>(start?.mode ?? '2d');
+  const wide = view === 'Zoom' || view === 'Review';
+  const auri = useAuri({ path, line }, start?.auri);
   const [profileLoaded, loadProfile] = useState(view === 'Profile');
   useEffect(() => {
     if (view === 'Profile') loadProfile(true);
   }, [view]);
   const [left, showLeft] = useState(window.innerWidth >= 930);
   const [right, showRight] = useState(window.innerWidth >= 760);
+  const [notebook, setNotebook] = useState(false);
   const [modal, setModal] = useState<'help' | 'stats' | 'export' | 'filters'>();
   const [search, find] = useState<SearchState>();
   const [stackText, saveStack] = useState('');
@@ -89,8 +101,8 @@ export function Workbench({
     view === 'Map' && folder && map?.nodes.some((n) => n.path === folder && n.language === 'Folder')
       ? folder
       : undefined;
-  const overlay = blocked || modal !== undefined || !!search;
-  selected.current = { current, mode };
+  const overlay = notebook || blocked || modal !== undefined || !!search;
+  selected.current = { current, mode, auri: auri.visible ? auri.target : undefined };
   useEffect(() => {
     const sidebar = matchMedia('(min-width:930px)');
     const inspectPanel = matchMedia('(min-width:760px)');
@@ -106,10 +118,16 @@ export function Workbench({
     };
   }, []);
   function toggleLeft() {
+    if (window.innerWidth < 760) auri.hide();
     if (window.innerWidth < 760) showRight(false);
     showLeft((v) => !v);
   }
   function toggleRight() {
+    if (auri.visible) {
+      auri.hide();
+      showRight(true);
+      return;
+    }
     if (window.innerWidth < 760) showLeft(false);
     showRight((v) => !v);
   }
@@ -130,6 +148,16 @@ export function Workbench({
     const key = (e: KeyboardEvent) => {
       if (overlay) return;
       const k = e.key.toLowerCase();
+      if (
+        k === 'escape' &&
+        auri.visible &&
+        (auri.expanded ||
+          window.innerWidth < 760 ||
+          (e.target instanceof Element && e.target.closest('.auri-dock')))
+      ) {
+        auri.hide();
+        return;
+      }
       if (k === 'escape' && window.innerWidth < 930) {
         showLeft(false);
         if (window.innerWidth < 760) showRight(false);
@@ -138,9 +166,13 @@ export function Workbench({
         e.preventDefault();
         move(k === 'arrowleft' ? -1 : 1);
       } else if (e.ctrlKey || e.metaKey) {
-        if (['k', 'p', 'o', 'b'].includes(k) || (e.shiftKey && k === 'f')) {
+        if (k === 'j' && path) {
+          e.preventDefault();
+          if (!e.repeat) auri.toggle();
+        } else if (['k', 'p', 'o', 'b'].includes(k) || (e.shiftKey && k === 'f')) {
           e.preventDefault();
           if (k === 'o') choose();
+          else if (k === 'b' && e.shiftKey && path) setNotebook(true);
           else if (k === 'b') toggleLeft();
           else find({ mode: k === 'f' ? 'text' : 'files' });
         }
@@ -154,13 +186,20 @@ export function Workbench({
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [overlay]);
+  }, [overlay, path, line, auri.visible, auri.expanded, auri.target]);
   const go: Go = (file, next = view, at = 1) => {
+    if (next === 'Assist') {
+      auri.open({ path: file, line: at, task: view === 'Impact' ? 'Improve' : undefined });
+      return;
+    }
+    auri.browse();
     dispatch({
       to: {
         path: file,
+        comparison: undefined,
+        zoom: next === 'Zoom' ? { file, dir: file.split('/').slice(0, -1).join('/'), line: at } : undefined,
         root: file,
-        view: next === 'Profile' || (next === 'History' && !desktop) ? 'Source' : next,
+        view: next === 'Review' || next === 'Profile' || (next === 'History' && !desktop) ? 'Source' : next,
         line: at,
         dir: undefined,
         grouped: false,
@@ -192,7 +231,7 @@ export function Workbench({
     if (map?.nodes.some((n) => n.path === node && n.language === 'Folder')) inspect(node);
     else {
       inspect(undefined);
-      dispatch({ to: { path: node, line: 1 } });
+      dispatch({ to: { path: node, line: 1, zoom: undefined, comparison: undefined } });
     }
     if (window.innerWidth < 930) showLeft(false);
     showRight(true);
@@ -263,14 +302,35 @@ export function Workbench({
           <button className="icon" title="Toggle explorer" aria-pressed={left} onClick={toggleLeft}>
             <PanelLeft size={17} />
           </button>
-          <button className="icon" title="Toggle inspector" aria-pressed={right} onClick={toggleRight}>
+          <button
+            hidden={wide}
+            className="icon"
+            title="Toggle inspector"
+            aria-pressed={right && !auri.visible}
+            onClick={toggleRight}
+          >
             <PanelRight size={17} />
+          </button>
+          <button className="icon" title="Investigations" disabled={!path} onClick={() => setNotebook(true)}>
+            <Bookmark size={16} />
           </button>
           <button className="icon" title="Help and shortcuts" onClick={() => setModal('help')}>
             <CircleHelp size={17} />
           </button>
           <i />
           <ThemePicker />
+          <button
+            className="auri-toggle"
+            aria-label="Auri"
+            title="Auri (Ctrl / ⌘ J)"
+            aria-keyshortcuts="Control+J Meta+J"
+            aria-pressed={auri.visible}
+            disabled={!path}
+            onClick={auri.toggle}
+          >
+            <AudioLines size={17} strokeWidth={2.3} />
+            <span>Auri</span>
+          </button>
         </div>
       </header>
       <div className="work">
@@ -295,6 +355,7 @@ export function Workbench({
           <>
             <main>
               <Toolbar
+                desktop={desktop}
                 current={current}
                 map={map}
                 workspaceName={workspace.name}
@@ -330,6 +391,83 @@ export function Workbench({
                     ) : (
                       <Pending error={graph.error} />
                     )
+                  ) : view === 'Review' ? (
+                    <Suspense fallback={<Pending />}>
+                      <div className="review-hub">
+                        <div className="review-switch">
+                          <button
+                            aria-pressed={!current.timeline}
+                            onClick={() => dispatch({ to: { timeline: false } })}
+                          >
+                            Changes
+                          </button>
+                          <button
+                            aria-pressed={!!current.timeline}
+                            onClick={() => dispatch({ to: { timeline: true } })}
+                          >
+                            Timeline
+                          </button>
+                        </div>
+                        {current.timeline ? (
+                          <Timeline
+                            workspace={workspace}
+                            go={go}
+                            compare={(base, head) =>
+                              dispatch({ to: { timeline: false, reviewRange: { base, head } } })
+                            }
+                          />
+                        ) : (
+                          <Review
+                            initialRange={current.reviewRange}
+                            go={go}
+                            workspace={workspace}
+                            onAnalyze={(file, base, head) =>
+                              auri.open({ path: file, line: 1, comparison: { base, head }, task: 'Review' })
+                            }
+                          />
+                        )}
+                      </div>
+                    </Suspense>
+                  ) : view === 'Zoom' || view === 'Flow' ? (
+                    detail.data ? (
+                      <Suspense fallback={<Pending />}>
+                        {view === 'Zoom' ? (
+                          <SemanticMap
+                            scope={current.zoom}
+                            onScope={(zoom) =>
+                              dispatch({
+                                to: {
+                                  zoom,
+                                  ...(zoom.file
+                                    ? {
+                                        path: zoom.file,
+                                        line: zoom.line ?? 1,
+                                        root: zoom.file,
+                                        dir: undefined,
+                                        route: undefined,
+                                        grouped: false,
+                                        folder: undefined,
+                                        filter: undefined,
+                                      }
+                                    : {}),
+                                },
+                              })
+                            }
+                            workspace={workspace}
+                            detail={detail.data}
+                            line={line}
+                            mode={mode}
+                            onMode={setMode}
+                            go={go}
+                            lookup={(word: string) => find({ mode: 'symbols', query: word })}
+                          />
+                        ) : (
+                          <Flow workspace={workspace} key={path} detail={detail.data} line={line} go={go} />
+                        )}
+                      </Suspense>
+                    ) : (
+                      <Pending error={detail.error} />
+                    )
                   ) : view === 'Source' ? (
                     detail.data ? (
                       <Suspense fallback={<Pending />}>
@@ -346,6 +484,7 @@ export function Workbench({
                   ) : view === 'Impact' ? (
                     detail.data ? (
                       <Impact
+                        line={line}
                         key={path}
                         workspace={workspace}
                         excludeTypes={!!current.excludeTypes}
@@ -380,6 +519,8 @@ export function Workbench({
               )}
             </main>
             {right &&
+              !auri.visible &&
+              !wide &&
               (activeFolder && map ? (
                 <FolderInfo
                   graph={map}
@@ -403,6 +544,9 @@ export function Workbench({
                   <Pending error={detail.error} />
                 </aside>
               ))}
+            {auri.target && (
+              <AuriDock state={auri} workspace={workspace} go={go} refresh={refresh} stackText={stackText} />
+            )}
           </>
         )}
       </div>
@@ -437,6 +581,10 @@ export function Workbench({
           initial={search}
           stackText={stackText}
           saveStack={saveStack}
+          ask={(hit) => {
+            find(undefined);
+            auri.open({ path: hit.path, line: hit.line ?? 1, task: 'Debug' });
+          }}
           close={() => find(undefined)}
           choose={(hit) => {
             if (search.target) setTarget({ from: path, to: hit.path });
@@ -444,6 +592,36 @@ export function Workbench({
             find(undefined);
           }}
         />
+      )}
+      {notebook && (
+        <Suspense fallback={<Pending />}>
+          <Notebook
+            workspace={workspace}
+            current={current}
+            mode={mode}
+            go={go}
+            restore={(location, nextMode) => {
+              setMode(nextMode);
+              dispatch({
+                to: {
+                  comparison: undefined,
+                  reviewRange: undefined,
+                  timeline: undefined,
+                  zoom: undefined,
+                  route: undefined,
+                  filter: undefined,
+                  folder: undefined,
+                  dir: undefined,
+                  grouped: false,
+                  excludeTypes: false,
+                  ...location,
+                },
+              });
+            }}
+            close={() => setNotebook(false)}
+            desktop={desktop}
+          />
+        </Suspense>
       )}
       {modal === 'filters' && fullMap && (
         <MapFilter

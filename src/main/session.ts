@@ -19,7 +19,7 @@ export class Session {
 
   constructor(
     readonly project: Project,
-    root: string,
+    readonly root: string,
     dbPath: string,
     onProgress: (p: Progress) => void,
   ) {

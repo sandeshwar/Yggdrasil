@@ -1,3 +1,6 @@
+import { isTimelineQuery } from '../shared/timeline.js';
+import { isKnowledgeQuery } from '../shared/knowledge/validate.js';
+import { isReviewQuery } from '../shared/review.js';
 import type { Query } from '../shared/platform.js';
 
 function validPath(path: unknown): path is string {
@@ -15,6 +18,15 @@ export function validate(value: unknown): asserts value is Query {
   if (value && typeof value === 'object') {
     const q = value as Query;
     switch (q.type) {
+      case 'knowledge':
+        if (isKnowledgeQuery(q)) return;
+        break;
+      case 'timeline':
+        if (isTimelineQuery(q)) return;
+        break;
+      case 'review':
+        if (isReviewQuery(q)) return;
+        break;
       case 'architecture':
         if (q.dir === '' || validPath(q.dir)) return;
         break;
@@ -29,6 +41,7 @@ export function validate(value: unknown): asserts value is Query {
         )
           return;
         break;
+      case 'inspect':
       case 'detail':
       case 'history':
         if (validPath(q.path)) return;

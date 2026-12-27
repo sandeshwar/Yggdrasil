@@ -1,0 +1,338 @@
+.pr-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  container-type: inline-size;
+  min-width: 0;
+  min-height: 0;
+}
+.pr-bar,
+.pr-caption,
+.pr-list-head,
+.pr-filters,
+.pr-local,
+.pr-controls,
+.pr-filename {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pr-bar {
+  padding: 15px 22px 11px;
+}
+.pr-bar h2,
+.pr-bar label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pr-bar h2 {
+  margin-right: 12px;
+}
+.pr-bar label {
+  color: var(--dim);
+  font-size: 13px;
+  min-width: 0;
+  flex: 0 1 230px;
+}
+.pr-shell input,
+.pr-shell select {
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  height: 31px;
+  min-width: 0;
+  color: var(--ink);
+  background: var(--panel);
+  padding: 0 8px;
+}
+.pr-shell input {
+  flex: 1;
+}
+.pr-bar input {
+  font: 12px var(--mono);
+}
+.pr-bar input[aria-invalid='true'] {
+  border-color: var(--warning);
+}
+.pr-caption {
+  border-bottom: 1px solid var(--line);
+  padding: 0 22px 12px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.pr-caption code {
+  font: 11px var(--mono);
+  color: var(--ink);
+}
+.pr-caption button {
+  margin-left: auto;
+}
+.pr-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: clamp(295px, 29%, 460px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.pr-list,
+.pr-detail {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+.pr-list {
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+}
+.pr-list-head {
+  font-size: 12px;
+  padding: 16px;
+  justify-content: space-between;
+}
+.pr-list-head h3 span {
+  color: var(--dim);
+  font: 12px var(--mono);
+}
+.pr-filters {
+  padding: 0 15px 12px;
+  gap: 6px;
+  font-size: 13px;
+}
+.pr-scope {
+  margin: 0 15px 12px;
+  font-size: 12px;
+  justify-content: flex-start;
+  padding: 4px;
+  color: var(--accent);
+  background: var(--wash);
+}
+.pr-item {
+  width: 100%;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  justify-content: flex-start;
+  padding: 10px 16px;
+  border-radius: 0;
+  gap: 12px;
+}
+.pr-item[aria-pressed='true'] {
+  background: var(--wash);
+  color: var(--ink);
+}
+.pr-title {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  font-weight: 520;
+  font-size: 13px;
+}
+.pr-title small {
+  font: 11px var(--mono);
+  color: var(--dim);
+}
+.pr-indicator {
+  font: 500 12px var(--mono);
+  color: var(--caller);
+}
+.pr-A {
+  color: var(--positive);
+}
+.pr-D {
+  color: var(--negative);
+}
+.pr-R {
+  color: var(--symbol);
+}
+.pr-counts {
+  font: 11px var(--mono);
+  white-space: nowrap;
+}
+.pr-overview {
+  padding: clamp(18px, 3cqw, 44px);
+}
+.pr-overview h2 {
+  font-size: 26px;
+  letter-spacing: -0.7px;
+}
+.pr-overview h3 {
+  font-size: 16px;
+}
+.pr-overview p {
+  font-size: 13px;
+  margin: 6px 0 14px;
+}
+.pr-totals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 24px 0 32px;
+}
+.pr-totals > * {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding-inline: 15px;
+  font-size: 13px;
+  color: var(--dim);
+  border-radius: 0;
+  border-left: 1px solid var(--line);
+}
+.pr-totals > :first-child {
+  padding-left: 0;
+  border: none;
+}
+.pr-totals b {
+  font-size: clamp(18px, 2.2cqw, 28px);
+  font-weight: 630;
+  letter-spacing: -0.6px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.pr-totals b:not(.positive, .negative) {
+  color: var(--ink);
+}
+.pr-chart {
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.pr-chart button {
+  display: grid;
+  grid-template-columns: minmax(0, 42fr) minmax(0, 58fr) 112px;
+  gap: 18px;
+  width: 100%;
+  height: 38px;
+  font: 12px var(--mono);
+  text-align: left;
+  border-radius: 0;
+  border-top: 1px solid var(--line);
+}
+.pr-chart .pr-counts {
+  text-align: right;
+}
+.pr-volume {
+  height: 7px;
+  background: var(--raised);
+  display: flex;
+}
+.pr-volume i:first-child {
+  background: var(--positive);
+}
+.pr-volume i:last-child {
+  background: var(--negative);
+}
+.pr-controls {
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  padding: 10px 18px;
+}
+.pr-controls button:first-child {
+  margin-right: auto;
+}
+.pr-controls button[aria-pressed='true'] {
+  color: var(--positive);
+  border-color: var(--positive);
+}
+.pr-filename {
+  padding: 15px 18px;
+  font: 13px var(--mono);
+  justify-content: space-between;
+}
+.pr-diff .pr-local {
+  margin: 0 18px 14px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.pr-note {
+  font-size: 13px;
+  padding: 12px 18px;
+}
+.pr-note:not(.warning) {
+  color: var(--dim);
+}
+.pr-evidence {
+  border-block: 1px solid var(--line);
+}
+.pr-evidence + .pr-evidence {
+  border-top: none;
+}
+.pr-evidence .file-link {
+  font: 12px var(--mono);
+}
+.pr-evidence .file-link:disabled {
+  opacity: 1;
+  color: var(--dim);
+}
+.pr-detail .patch {
+  border-top: 1px solid var(--line);
+}
+@container (max-width: 980px) {
+  .pr-bar label {
+    flex: 1 1 148px;
+  }
+  .pr-totals {
+    grid-template-columns: repeat(2, 1fr);
+    row-gap: 18px;
+  }
+  .pr-totals > :nth-child(odd) {
+    border: none;
+    padding-left: 0;
+  }
+  .pr-chart button {
+    gap: 10px;
+    grid-template-columns: minmax(0, 52fr) minmax(0, 48fr) 90px;
+  }
+}
+@container (max-width: 700px) {
+  .pr-bar,
+  .pr-caption {
+    padding-inline: 14px;
+    gap: 8px;
+  }
+  .pr-bar h2 {
+    display: none;
+  }
+  .pr-bar label {
+    flex-basis: 135px;
+  }
+  .pr-caption .clip {
+    flex: 1 1 180px;
+  }
+  .pr-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 55%) minmax(0, 45%);
+  }
+  .pr-list {
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
+  .pr-list-head {
+    padding: 7px 14px;
+  }
+  .pr-body[data-patch='true'] {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .pr-body[data-patch='true'] .pr-list {
+    display: none;
+  }
+  .pr-controls {
+    padding: 7px 14px;
+  }
+  .pr-totals {
+    margin: 14px 0;
+  }
+  .pr-overview h2 {
+    font-size: 20px;
+  }
+  .pr-overview {
+    padding: 14px;
+  }
+  .pr-detail .patch span {
+    width: 38px;
+    padding-right: 3px;
+  }
+}

@@ -17,6 +17,10 @@ try {
     'dist',
     'dist-electron',
     'node_modules/ignore',
+    'node_modules/@lezer/common',
+    'node_modules/@lezer/highlight',
+    'node_modules/@lezer/lr',
+    'node_modules/@lezer/python',
     'node_modules/typescript',
     'node_modules/diff',
   ]) {

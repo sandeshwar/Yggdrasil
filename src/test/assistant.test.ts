@@ -1,0 +1,201 @@
+import { Blob as NodeBlob } from 'node:buffer';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { validateRequest, parseAnswer, askProvider } from '../main/assistant/provider.js';
+import { commitEdit, prepareEdit } from '../main/assistant/edits.js';
+import { AssistantController } from '../main/assistant/controller.js';
+import type { Session } from '../main/session.js';
+import { WorkspaceIndex } from '../main/core/index.js';
+import { inspect } from '../shared/inspection.js';
+import { MemoryIndex } from '../renderer/browser/memory.js';
+
+const req = {
+  endpoint: 'http://127.0.0.1:11434/v1/chat/completions',
+  model: 'local',
+  key: 'private',
+  workspace: 'test',
+  path: 'file.ts',
+  start: 1,
+  prompt: 'Explain this.',
+  evidence: '{}',
+  excerpt: 'const y = 2;',
+};
+const edit = { reason: 'Check value.', before: 'const y = 2;', after: 'const y = 3;' };
+const roots: string[] = [];
+function temp() {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'auri-')));
+  roots.push(dir);
+  return dir;
+}
+afterEach(() => {
+  vi.unstubAllGlobals();
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
+function mockModel() {
+  const fetch = vi.fn(async () =>
+    Response.json({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              answer: 'One change.',
+              findings: [
+                { title: 'Check', detail: 'Value', line: 1, path: 'file.ts' },
+                { title: 'Invalid', detail: 'Hidden', line: 1, path: 'other.ts' },
+              ],
+              edit,
+            }),
+          },
+        },
+      ],
+    }),
+  );
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+}
+describe('Auri connection', () => {
+  it.each([
+    'http://example.com',
+    'file:///project/a',
+    'https://key@localhost',
+    'https://host/path?token=x',
+    'https://host/#x',
+    'http://localhost.invalid',
+  ])('blocks %s', (endpoint) => expect(() => validateRequest({ ...req, endpoint })).toThrow());
+  it('uses an explicit endpoint with no redirects or account details in the payload', async () => {
+    const fetch = mockModel();
+    const answer = await askProvider(req, new AbortController().signal);
+    expect(answer.edit).toEqual(edit);
+    const [, options] = fetch.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(options.redirect).toBe('error');
+    expect(options.body).not.toContain('private');
+    expect(options.headers).toMatchObject({ authorization: 'Bearer private' });
+    expect(validateRequest({ ...req, endpoint: 'https://example.com/v1/chat/completions' }).protocol).toBe(
+      'https:',
+    );
+  });
+  it('treats responses as text and drops bad suggestions and invalid path links', () => {
+    expect(parseAnswer('<img>')).toEqual({ answer: '<img>', findings: [] });
+    const result = parseAnswer(
+      JSON.stringify({
+        answer: 'x',
+        findings: [{ title: 'a', detail: 'b', path: '../x', line: 1 }],
+        edit: { ...edit, after: '\u202e' },
+      }),
+    );
+    expect(result.edit).toBeUndefined();
+    expect(result.findings).toEqual([]);
+    expect(result.note).toBeTruthy();
+  });
+  it('rejects oversized responses and omits provider error bodies', async () => {
+    vi.stubGlobal('fetch', async () => new Response('x'.repeat(524289)));
+    await expect(askProvider(req, new AbortController().signal)).rejects.toThrow(/512/);
+    vi.stubGlobal('fetch', async () => new Response('sensitive', { status: 401 }));
+    await expect(askProvider(req, new AbortController().signal)).rejects.toThrow(
+      /^Model request failed \(HTTP 401\). Check the endpoint, model and key\.$/,
+    );
+  });
+});
+describe('reviewed writes', () => {
+  it('preserves UTF-8 BOM and CRLF, rejects stale undo, and writes exact originals', () => {
+    const root = temp(),
+      file = path.join(root, req.path);
+    const text = req.excerpt + '\r\nconst a = 1;\r\n';
+    fs.writeFileSync(file, '\uFEFF' + text);
+    const { change } = prepareEdit(root, req.path, req.excerpt, 1, edit, text);
+    const reverse = commitEdit(change);
+    expect(fs.readFileSync(file, 'utf8')).toBe('\uFEFF' + text.replace('2', '3'));
+    commitEdit(reverse);
+    expect(fs.readFileSync(file, 'utf8')).toBe('\uFEFF' + text);
+    fs.writeFileSync(file, 'Edited outside');
+    expect(() => commitEdit(change)).toThrow(/changed/);
+    expect(fs.readFileSync(file, 'utf8')).toBe('Edited outside');
+  });
+  it('rejects ambiguous matches, unshared lines, hard links and replaced paths', () => {
+    const root = temp(),
+      file = path.join(root, req.path),
+      text = req.excerpt + '\n' + req.excerpt;
+    fs.writeFileSync(file, text);
+    expect(() => prepareEdit(root, req.path, req.excerpt, 1, edit, text)).toThrow(/unique/);
+    expect(() => prepareEdit(root, req.path, '', 1, edit, text)).toThrow(/exactly/);
+    fs.writeFileSync(file, req.excerpt);
+    const { change } = prepareEdit(root, req.path, req.excerpt, 1, edit, req.excerpt);
+    fs.linkSync(file, path.join(root, 'link'));
+    expect(() => commitEdit(change)).toThrow();
+    if (process.platform !== 'win32') {
+      fs.unlinkSync(file);
+      fs.symlinkSync('link', file);
+      expect(() => commitEdit(change)).toThrow();
+    }
+  });
+  it('does not replace a read-only file or another inode containing identical code', () => {
+    const root = temp(),
+      file = path.join(root, req.path);
+    fs.writeFileSync(file, req.excerpt);
+    const { change } = prepareEdit(root, req.path, req.excerpt, 1, edit, req.excerpt);
+    fs.chmodSync(file, 0o444);
+    expect(() => prepareEdit(root, req.path, req.excerpt, 1, edit, req.excerpt)).toThrow();
+    fs.chmodSync(file, 0o644);
+    fs.renameSync(file, path.join(root, 'other.ts'));
+    fs.writeFileSync(file, req.excerpt);
+    expect(() => commitEdit(change)).toThrow(/changed/);
+    expect(fs.readFileSync(file, 'utf8')).toEqual(req.excerpt);
+  });
+  it('requires native confirmation and one-use IDs and never applies a metadata-only response', async () => {
+    const root = temp(),
+      file = path.join(root, req.path);
+    fs.writeFileSync(file, req.excerpt);
+    const session = {
+      project: { id: 'test' },
+      root,
+      query: async (q: { type: string; path: string }) => {
+        if (q.path !== req.path) throw new Error();
+        return q.type === 'source' ? [req.excerpt] : { lines: 1 };
+      },
+    } as unknown as Session;
+    const consent = vi.fn(async () => false);
+    const assistant = new AssistantController(() => session, consent);
+    mockModel();
+    expect((await assistant.ask({ ...req, excerpt: '' })).suggestion).toBeUndefined();
+    const result = await assistant.ask(req);
+    expect(result.findings).toHaveLength(1);
+    const id = result.suggestion!.id;
+    await expect(assistant.write('unknown', false)).rejects.toThrow();
+    expect(await assistant.write(id, false)).toBe(false);
+    expect(fs.readFileSync(file, 'utf8')).toEqual(req.excerpt);
+    consent.mockResolvedValue(true);
+    expect(await assistant.write(id, false)).toBe(true);
+    expect(fs.readFileSync(file, 'utf8')).toEqual(edit.after);
+    await expect(assistant.write(id, false)).rejects.toThrow();
+    expect(await assistant.write(req.workspace, true)).toBe(true);
+    expect(fs.readFileSync(file, 'utf8')).toEqual(req.excerpt);
+  });
+});
+it('finds repeated code with source evidence in both index modes', async () => {
+  const root = temp(),
+    index = new WorkspaceIndex(root, ':memory:');
+  const copy = Array.from({ length: 7 }, (_, i) => 'const quantity' + i + ' = order' + i + '.items;').join(
+    '\n',
+  );
+  const files = new Map([
+    ['app.ts', "import './other';\nimport './missing';\n" + copy],
+    ['other.ts', copy],
+  ]);
+  try {
+    for (const [name, text] of files) fs.writeFileSync(path.join(root, name), text);
+    index.refresh();
+    const local = inspect(index, 'app.ts');
+    expect(local.duplicates[0]).toEqual({ line: 3, path: 'other.ts', otherLine: 1, length: 6 });
+    expect(local.issues[0].line).toBe(2);
+    const memory = await MemoryIndex.build({
+      name: 'test',
+      files: new Map([...files].map(([name, text]) => [name, new NodeBlob([text]) as unknown as Blob])),
+      skipped: 0,
+    });
+    expect(memory.execute({ type: 'inspect', path: 'app.ts' })).toEqual(local);
+  } finally {
+    index.close();
+  }
+});

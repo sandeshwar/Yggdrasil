@@ -182,6 +182,26 @@ try {
     assert.equal(await page.locator('.crumbs div.clip').getAttribute('title'), filename(target));
     await painted();
   });
+  await measure('auriLocalChecks', async () => {
+    await page.getByTitle('Ask Auri at cursor').click();
+    await page.locator('.auri').getByText('Repeated blocks', { exact: true }).waitFor();
+    assert.match(await page.locator('.auri-pin').innerText(), /L2/);
+    await painted();
+  });
+  await measure('knowledgeGraph', async () => {
+    await page.locator('.auri').getByText('Trace static flow', { exact: true }).click();
+    await page
+      .locator('.flow-tree')
+      .getByText(symbol(target + 1), { exact: true })
+      .first()
+      .waitFor();
+    await page.getByRole('button', { name: 'Knowledge graph', exact: true }).click();
+    await page.locator('.flow-graph').waitFor();
+    await painted();
+  });
+  await page.getByTitle('Hide Auri').click();
+  await page.locator('.tabs').getByText('Source', { exact: true }).click();
+  await page.locator('.cm-activeLine').filter({ hasText: exact }).waitFor();
   fs.writeFileSync(path.join(root, filename(target)), moduleText(target, changed));
   await startProbe();
   await measure('refreshThroughChangedLine', async () => {

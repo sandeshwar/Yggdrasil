@@ -1,5 +1,9 @@
+import { useRef, useEffect } from 'react';
 import {
   ListFilter,
+  Scan,
+  Workflow,
+  GitPullRequest,
   Activity,
   CodeXml,
   Download,
@@ -14,9 +18,19 @@ import {
 import type { Graph } from '../shared/platform';
 import type { Location } from './navigation';
 import { type View } from './ui';
-const tabs = { Map: Network, Source: CodeXml, Impact: Route, History: Time, Profile: Activity };
+const tabs = {
+  Map: Network,
+  Zoom: Scan,
+  Source: CodeXml,
+  Flow: Workflow,
+  Impact: Route,
+  Review: GitPullRequest,
+  History: Time,
+  Profile: Activity,
+};
 
 export function Toolbar({
+  desktop,
   current,
   map,
   workspaceName,
@@ -26,6 +40,7 @@ export function Toolbar({
   scope,
   drill,
 }: {
+  desktop: boolean;
   current: Location;
   map?: Graph;
   workspaceName: string;
@@ -36,12 +51,19 @@ export function Toolbar({
   drill: (dir: string) => void;
 }) {
   const { view, path, root, depth, dir, route, grouped } = current;
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    nav.current
+      ?.querySelector('button[aria-pressed="true"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [view]);
   const architecture = dir !== undefined;
   return (
     <>
       {' '}
-      <nav className="tabs">
-        {(Object.keys(tabs) as View[]).map((v) => {
+      <nav ref={nav} aria-label="Workspace views" className="tabs">
+        {(Object.keys(tabs) as (keyof typeof tabs)[]).map((v) => {
+          if (!desktop && (v === 'Review' || v === 'History')) return null;
           const Icon = tabs[v];
           return (
             <button key={v} aria-pressed={v === view} onClick={() => changeView(v)}>
@@ -57,99 +79,101 @@ export function Toolbar({
           </button>
         )}
       </nav>
-      <div className="crumbs">
-        {view === 'Profile' ? (
-          <>
-            <Activity size={16} />
-            <b>CPU profile</b>
-          </>
-        ) : view === 'Map' && route ? (
-          <>
-            <Route size={16} />
-            <b className="clip" title={route.nodes.map((n) => n.path).join(' → ')}>
-              {route.nodes[0].path} → {route.nodes[route.nodes.length - 1].path}
-              {current.excludeTypes && ' · type-only links excluded'}
-            </b>
-          </>
-        ) : view === 'Map' && architecture ? (
-          <>
-            <FolderTree size={16} />
-            <button
-              className="icon"
-              title="Parent folder"
-              disabled={!dir}
-              onClick={() => drill(dir.split('/').slice(0, -1).join('/'))}
-            >
-              <FolderUp size={16} />
-            </button>
-            <b className="clip">{dir || workspaceName}</b>
-          </>
-        ) : view === 'Map' && !root ? (
-          <>
-            <GitFork size={16} />
-            <b>Workspace</b>
-          </>
-        ) : (
-          <>
-            <FileCode2 size={15} />
-            <div className="clip" title={view === 'Map' ? root! : path}>
-              {(view === 'Map' ? root! : path).split('/').map((part, i, a) => (
-                <span key={i}>
-                  {i !== 0 && <span className="slash">/</span>}
-                  {i === a.length - 1 ? <b>{part}</b> : part}
-                </span>
-              ))}
-            </div>
-          </>
-        )}
-        {view === 'Map' && (
-          <>
-            <small title={map?.truncated ? 'Showing a limited subset of the graph' : undefined}>
-              {map &&
-                (map.truncated ? 'Partial · ' : '') +
-                  map.nodes.length +
-                  ' nodes · ' +
-                  map.edges.length +
-                  ' links'}
-            </small>
-            {!route && (
+      {view !== 'Zoom' && view !== 'Review' && (
+        <div className="crumbs">
+          {view === 'Profile' ? (
+            <>
+              <Activity size={16} />
+              <b>CPU profile</b>
+            </>
+          ) : view === 'Map' && route ? (
+            <>
+              <Route size={16} />
+              <b className="clip" title={route.nodes.map((n) => n.path).join(' → ')}>
+                {route.nodes[0].path} → {route.nodes[route.nodes.length - 1].path}
+                {current.excludeTypes && ' · type-only links excluded'}
+              </b>
+            </>
+          ) : view === 'Map' && architecture ? (
+            <>
+              <FolderTree size={16} />
               <button
-                className="icon filter-button"
-                title="Filter map"
-                aria-pressed={filtered}
-                disabled={!map}
-                onClick={() => setModal('filters')}
+                className="icon"
+                title="Parent folder"
+                disabled={!dir}
+                onClick={() => drill(dir.split('/').slice(0, -1).join('/'))}
               >
-                <ListFilter size={16} />
+                <FolderUp size={16} />
               </button>
-            )}
-            <select
-              aria-label="Map scope"
-              value={
-                route
-                  ? 'path'
-                  : architecture
-                    ? 'architecture'
-                    : grouped
-                      ? 'group'
-                      : root === null
-                        ? 'all'
-                        : String(depth)
-              }
-              onChange={(e) => scope(e.target.value)}
-            >
-              <option value="1">1 hop</option>
-              <option value="2">2 hops</option>
-              <option value="3">3 hops</option>
-              <option value="4">4 hops</option>
-              <option value="all">Workspace</option>
-              {route && <option value="path">Import path</option>}
-              {!route && !architecture && <option value="group">Group by folder</option>}
-              <option value="architecture">Architecture</option>
-            </select>
-          </>
-        )}
-      </div>
+              <b className="clip">{dir || workspaceName}</b>
+            </>
+          ) : view === 'Map' && !root ? (
+            <>
+              <GitFork size={16} />
+              <b>Workspace</b>
+            </>
+          ) : (
+            <>
+              <FileCode2 size={15} />
+              <div className="clip" title={view === 'Map' ? root! : path}>
+                {(view === 'Map' ? root! : path).split('/').map((part, i, a) => (
+                  <span key={i}>
+                    {i !== 0 && <span className="slash">/</span>}
+                    {i === a.length - 1 ? <b>{part}</b> : part}
+                  </span>
+                ))}
+              </div>
+            </>
+          )}
+          {view === 'Map' && (
+            <>
+              <small title={map?.truncated ? 'Showing a limited subset of the graph' : undefined}>
+                {map &&
+                  (map.truncated ? 'Partial · ' : '') +
+                    map.nodes.length +
+                    ' nodes · ' +
+                    map.edges.length +
+                    ' links'}
+              </small>
+              {!route && (
+                <button
+                  className="icon filter-button"
+                  title="Filter map"
+                  aria-pressed={filtered}
+                  disabled={!map}
+                  onClick={() => setModal('filters')}
+                >
+                  <ListFilter size={16} />
+                </button>
+              )}
+              <select
+                aria-label="Map scope"
+                value={
+                  route
+                    ? 'path'
+                    : architecture
+                      ? 'architecture'
+                      : grouped
+                        ? 'group'
+                        : root === null
+                          ? 'all'
+                          : String(depth)
+                }
+                onChange={(e) => scope(e.target.value)}
+              >
+                <option value="1">1 hop</option>
+                <option value="2">2 hops</option>
+                <option value="3">3 hops</option>
+                <option value="4">4 hops</option>
+                <option value="all">Workspace</option>
+                {route && <option value="path">Import path</option>}
+                {!route && !architecture && <option value="group">Group by folder</option>}
+                <option value="architecture">Architecture</option>
+              </select>
+            </>
+          )}
+        </div>
+      )}
     </>
   );
 }

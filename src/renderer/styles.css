@@ -1527,3 +1527,102 @@ main {
     font-size: 12px;
   }
 }
+
+.tools .icon[hidden] {
+  display: none;
+}
+.tabs {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  justify-content: start;
+  gap: 2px;
+  padding-inline: 10px;
+}
+.tabs button {
+  flex-shrink: 0;
+  padding-inline: 10px;
+  font-size: 13px;
+}
+.tabs button[aria-pressed='true']:after {
+  bottom: 0;
+}
+@container (max-width: 925px) {
+  .tabs button {
+    padding-inline: 8px;
+    gap: 5px;
+  }
+  .tabs .export span {
+    display: none;
+  }
+}
+@container (max-width: 802px) {
+  .tabs button:not(.export) svg {
+    display: none;
+  }
+  .tabs button {
+    padding-inline: 7px;
+  }
+}
+@container (max-width: 630px) {
+  .tabs button {
+    font-size: 12px;
+    padding-inline: 6px;
+  }
+  .tabs {
+    padding-inline: 5px;
+  }
+}
+.source-actions > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-hub {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.review-switch {
+  display: flex;
+  gap: 16px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 13px;
+}
+.review-switch button {
+  padding: 3px 0;
+}
+.review-switch button[aria-pressed='true'] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.review-hub > .pr-shell {
+  height: auto;
+  flex: 1;
+  min-height: 0;
+}
+.removal label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.removal select {
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.removal .spread {
+  flex-wrap: wrap;
+}
+.removal p {
+  margin-block: 12px;
+  font-size: 13px;
+}

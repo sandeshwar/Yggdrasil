@@ -37,7 +37,7 @@ function Workspaces({ choose, desktop }: { choose: (id: string) => void; desktop
       ))}
       <p className="muted">
         {desktop
-          ? 'Source stays on this machine. Local indexes contain search tokens and metadata.'
+          ? 'Indexing stays on this machine. Auri only sends context to a model when you choose to send it.'
           : 'Files stay in this browser tab. For larger repositories and Git history, use the desktop app.'}
       </p>
     </div>
@@ -72,7 +72,7 @@ export function App({ desktop }: { desktop: boolean }) {
         (desktop || next.name === workspace.name)
       ) {
         try {
-          const { current, mode } = selected.current;
+          const { current, mode, auri } = selected.current;
           await api().query({ type: 'detail', path: current.path });
           let root = current.root;
           if (root && root !== current.path) {
@@ -82,7 +82,18 @@ export function App({ desktop }: { desktop: boolean }) {
               root = current.path;
             }
           }
-          keep = { mode, current: { ...current, root, route: undefined, filter: undefined } };
+          keep = {
+            mode,
+            auri: auri && { path: auri.path, line: auri.line },
+            current: {
+              ...current,
+              root,
+              route: undefined,
+              filter: undefined,
+              comparison: undefined,
+              zoom: undefined,
+            },
+          };
         } catch {
           /* File deleted. Start at the next available file. */
         }

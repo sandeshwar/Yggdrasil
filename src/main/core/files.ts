@@ -5,7 +5,7 @@ import ignore, { type Ignore } from 'ignore';
 import { MAX_BYTES, EXCLUDED_DIRS, EXCLUDED_FILE } from '../../shared/exclusions.js';
 
 // All paths crossing the index boundary are relative to a single, canonical workspace.
-function checkedPath(root: string, relative: string): string {
+export function checkedPath(root: string, relative: string): string {
   if (
     !relative ||
     relative.includes('\\') ||
@@ -27,7 +27,7 @@ function checkedPath(root: string, relative: string): string {
   return absolute;
 }
 
-function signature(stat: fs.Stats): string {
+export function signature(stat: fs.Stats): string {
   return [stat.ino, stat.size, stat.ctimeMs, stat.mtimeMs].join(':');
 }
 

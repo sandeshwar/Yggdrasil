@@ -1,0 +1,41 @@
+# Reviewing changes and history
+
+Open a Git worktree in the desktop app and choose **Review**. Comparisons and history use local Git objects. The checkout stays on its current branch. The browser and the packaged demo do not provide a Git worktree.
+
+## Changes
+
+Enter **Base** and **Head** and choose **Compare**. The initial range shows the latest commit relative to its first parent. To inspect a feature branch, set Base to your local copy of the target branch, for example `origin/main`, and Head to the feature branch or `HEAD`. Branch tips must already be available locally. Git 2.31 or newer is recommended.
+
+The comparison starts at the common ancestor of the two tips and ends at Head. This leaves unrelated commits on the target branch out of the review. The caption shows the resolved merge base and head IDs. The patch reader pins those IDs even if a branch moves. Choose Compare again to update them.
+
+- The folder chart groups files by immediate parent and shows line additions and removals. Choose a folder to narrow the file list. Search both old and new paths or filter by status, likely tests and unreviewed files.
+- Select a file for a unified patch. Renames, permission changes, binary files and unavailable source have distinct indicators. The analyzer compares definition names and written import occurrences, so a body-only edit can change behavior without changing the list of definitions.
+- A patch line opens Source only when the current indexed file matches the committed head, allowing normalized CRLF line endings. **Ask Auri**, when enabled, opens the assistant for that matching source with the comparison range. Check the proposed context before sending anything to a provider.
+- **Workspace impact** and likely direct tests come from the current index, which can differ from either revision. Refresh after switching branches. Suggested tests are based on naming, and reviewing changes runs no tests.
+- **Mark reviewed** records progress in memory for this comparison. **Next unreviewed** follows the current filter. Refreshing or closing the workspace clears progress. **Export JSON** downloads a summary with IDs, paths, counts and reviewed paths. Source text is omitted. Treat file names and derived data as sensitive.
+
+## Timeline
+
+Pick a local Head and a window of up to 100 commits, then choose **Load history**. Bars show added and removed lines from oldest to newest. Use the slider, previous or next buttons, or select a bar. The selected change shows paths and line counts. The cumulative view ranks the ten most frequently changed paths and ten most frequent recorded author names through the selection. Counts group by exact names and paths, so renames and aliases can split the results. Commit counts do not measure an individual's productivity.
+
+**Compare revision** opens the selected commit against its first parent. **Compare to latest shown** summarizes changes after the selected revision. Choose a file to view its local history if the path still exists in the current index. The timeline follows the first parent and counts merges once. Root snapshots and shallow boundaries are omitted to avoid attributing an entire codebase to one commit. A window can contain fewer changes than requested when commits have no eligible files.
+
+## Command line
+
+After building the main process, run these from the application checkout with a local worktree path.
+
+```sh
+node scripts/yggdrasil.mjs /path/to/project review
+node scripts/yggdrasil.mjs /path/to/project review origin/main HEAD
+node scripts/yggdrasil.mjs /path/to/project review origin/main HEAD src/app.ts
+node scripts/yggdrasil.mjs /path/to/project timeline HEAD 20
+```
+
+A review with a path includes source rows. Avoid writing this output to public logs.
+
+## Boundaries
+
+- Only committed snapshots are compared. Staged and uncommitted changes are excluded. No remote fetch, checkout, repository hook, external diff or text conversion is requested. Use simple branch and tag names, commit IDs or an ancestor such as `HEAD~2`. A missing or ambiguous merge base prevents comparison.
+- Changes are confined to the selected folder. Git reports tracked historical files even when the current workspace ignores or no longer contains them. Built-in exclusions and unsupported path names are skipped. Git submodules are omitted. Only regular file revisions are eligible for a patch. Rename detection uses a 60 percent similarity threshold and limits exhaustive matching to 200 candidates.
+- Each Git subprocess has a four-second timeout and a 1 MiB output ceiling. The combined Git budget is 14 seconds per request. Narrow the history window, range or opened folder for large changes. A comparison shows at most 1,000 eligible files. Inline patches read local UTF-8 blobs up to 1 MiB and show up to 1,500 rows and 4,096 characters per row. Large edits may be refused. Git line counts and the inline diff algorithm can disagree, especially on line endings.
+- Definition and import evidence is capped at 60 changes. Workspace evidence considers up to 500 direct importers and displays up to 12 likely tests. These are review aids. They cannot prove runtime behavior, API compatibility or test coverage.

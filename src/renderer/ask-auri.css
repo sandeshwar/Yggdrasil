@@ -1,0 +1,60 @@
+.auri-evidence,
+.auri-impact-actions {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.auri-evidence > button:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.auri-evidence > button.auri-ask,
+.auri-ask.auri-header {
+  padding: 0 7px;
+  width: auto;
+  flex: none;
+  min-height: 28px;
+  gap: 5px;
+  color: var(--dim);
+  font:
+    530 12px 'Hanken Grotesk Variable',
+    system-ui,
+    sans-serif;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+.auri-ask.auri-header {
+  margin-right: 5px;
+}
+.auri-evidence > button.auri-frame {
+  margin-inline: 4px;
+}
+.auri-evidence > button.auri-inline {
+  margin-right: 5px;
+}
+.inspector .auri-evidence > .file-link {
+  padding-right: 4px;
+}
+.auri-impact-heading {
+  flex-wrap: wrap;
+}
+.auri-impact-actions {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+@media (hover: hover) and (pointer: fine) {
+  .auri-evidence:not(:hover, :focus-within) > .auri-inline {
+    opacity: 0;
+  }
+}
+
+.hits .auri-evidence .muted {
+  font-family: var(--mono);
+  flex: none;
+}
+@media (max-width: 480px) {
+  .hits .auri-evidence > button:first-child {
+    gap: 7px;
+    padding-inline: 7px;
+  }
+}

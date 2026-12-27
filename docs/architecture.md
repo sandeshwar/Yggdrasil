@@ -70,3 +70,9 @@ These are trusted build-time extension points. Worker threads protect responsive
 - Browser files, pasted stacks and imported recordings stay in process memory. Exports and screenshots may reveal repository details. Limit access to them. Ignore rules and filename exclusions do not detect all secrets.
 - The package script stages an explicit set of runtime directories and example files, includes dependency notices and produces a host-native unsigned folder. Protect the installation directory. Before deployment, review archive integrity and Electron fuses, sign installers, verify update and rollback paths, review license obligations and validate accessibility and performance against representative workloads.
 - The [benchmark report](index.md) includes Linux cloud results for synthetic workspaces. Other platforms, networked filesystems, organization-wide concurrent access, long-running soak behavior and cross-service runtime relationships require separate evaluation.
+
+## Extended exploration
+
+The query protocol now exposes versioned neighborhood graphs, local inspections, merge-base comparisons and first-parent history. Both index adapters supply bounded source and detail reads to the graph engine. The desktop Git reader stays in the workspace worker. Trace recordings are parsed in a separate browser worker. Semantic maps and symbol removal scenarios reuse the existing index.
+
+[Auri](auri.md) has a separate optional preload bridge. The main process validates the request, binds a proposed edit to the active session and stages at most one exact change. Only the main process handles provider traffic and file replacement. The CLI has read-only analysis commands. The browser does not expose the model bridge.

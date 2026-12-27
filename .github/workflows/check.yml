@@ -37,5 +37,8 @@ jobs:
       - name: Verify Electron navigation
         if: runner.os == 'macOS'
         run: node scripts/desktop-smoke.mjs
+      - name: Verify exploration and reviewed edits with a loopback fixture
+        if: runner.os == 'macOS'
+        run: node scripts/exploration-smoke.mjs
       - name: Package for host OS
         run: node scripts/package.mjs

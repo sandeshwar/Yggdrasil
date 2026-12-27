@@ -139,6 +139,29 @@ try {
   await checkSurfaces();
   await theme.selectOption('system');
   await scheme('light');
+  await clickTab('Zoom');
+  await page.getByLabel('Item to explore').waitFor();
+  await checkSurfaces();
+  await clickTab('Flow');
+  await page.locator('.flow-tree').getByText('titleCase', { exact: true }).waitFor();
+  await checkSurfaces();
+  await button('Auri').click();
+  await page.getByText('Repeated blocks', { exact: true }).waitFor();
+  assert.equal(await page.locator('.auri input[type=password]').count(), 0);
+  assert.equal(await page.locator('.tabs').getByText('Review', { exact: true }).count(), 0);
+  assert.equal(await page.evaluate(() => document.body.scrollWidth > window.innerWidth), false);
+  await checkSurfaces();
+  for (const width of [360, 760, 1024, 1121, 1280]) {
+    await page.setViewportSize({ width, height: 780 });
+    const overflow = await page
+      .locator('.top,.auri,.auri-pin')
+      .evaluateAll((elements) =>
+        elements.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className),
+      );
+    assert.deepEqual(overflow, [], 'Dock and header must fit ' + width + 'px');
+  }
+  await page.getByTitle('Hide Auri').click();
+  await clickTab('Map');
   await page.setViewportSize({ width: 1260, height: 780 });
   await page.locator('.explorer').waitFor();
   await mkdir(path.join(fixture, 'lib'));

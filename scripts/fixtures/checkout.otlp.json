@@ -1,0 +1,161 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "storefront"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "demo.instrumentation",
+            "version": "1.0"
+          },
+          "spans": [
+            {
+              "traceId": "0123456789abcdef0123456789abcdef",
+              "spanId": "0000000000000001",
+              "name": "POST /checkout",
+              "kind": 2,
+              "startTimeUnixNano": "1773333333333333333",
+              "endTimeUnixNano": "1773333333453333333",
+              "status": {
+                "code": 2
+              },
+              "attributes": [
+                {
+                  "key": "code.file.path",
+                  "value": {
+                    "stringValue": "src/App.tsx"
+                  }
+                },
+                {
+                  "key": "code.line.number",
+                  "value": {
+                    "intValue": "10"
+                  }
+                }
+              ]
+            },
+            {
+              "traceId": "0123456789abcdef0123456789abcdef",
+              "spanId": "0000000000000002",
+              "name": "render summary",
+              "kind": 2,
+              "startTimeUnixNano": "1773333333334333333",
+              "endTimeUnixNano": "1773333333338833333",
+              "status": {
+                "code": 1
+              },
+              "parentSpanId": "0000000000000001",
+              "attributes": [
+                {
+                  "key": "code.file.path",
+                  "value": {
+                    "stringValue": "components/Header.tsx"
+                  }
+                },
+                {
+                  "key": "code.line.number",
+                  "value": {
+                    "intValue": "3"
+                  }
+                }
+              ]
+            },
+            {
+              "traceId": "0123456789abcdef0123456789abcdef",
+              "spanId": "0000000000000004",
+              "name": "render error",
+              "kind": 2,
+              "startTimeUnixNano": "1773333333443333334",
+              "endTimeUnixNano": "1773333333453233333",
+              "status": {
+                "code": 1
+              },
+              "parentSpanId": "0000000000000001",
+              "attributes": [
+                {
+                  "key": "code.file.path",
+                  "value": {
+                    "stringValue": "components/Button.tsx"
+                  }
+                },
+                {
+                  "key": "code.line.number",
+                  "value": {
+                    "intValue": "9"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "payments"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "demo.instrumentation",
+            "version": "1.0"
+          },
+          "spans": [
+            {
+              "traceId": "0123456789abcdef0123456789abcdef",
+              "spanId": "0000000000000003",
+              "name": "authorize",
+              "kind": 2,
+              "startTimeUnixNano": "1773333333342333333",
+              "endTimeUnixNano": "1773333333443333333",
+              "status": {
+                "code": 2
+              },
+              "parentSpanId": "0000000000000001"
+            },
+            {
+              "traceId": "0123456789abcdef0123456789abcdef",
+              "spanId": "0000000000000005",
+              "name": "check policy",
+              "kind": 2,
+              "startTimeUnixNano": "1773333333351333333",
+              "endTimeUnixNano": "1773333333354333333",
+              "status": {
+                "code": 1
+              },
+              "parentSpanId": "0000000000000003"
+            },
+            {
+              "traceId": "0123456789abcdef0123456789abcdef",
+              "spanId": "0000000000000006",
+              "name": "submit payment",
+              "kind": 2,
+              "startTimeUnixNano": "1773333333355333333",
+              "endTimeUnixNano": "1773333333443133333",
+              "status": {
+                "code": 2
+              },
+              "parentSpanId": "0000000000000003"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

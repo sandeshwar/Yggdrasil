@@ -1,3 +1,8 @@
+import type { TimelineQuery, TimelineResult } from './timeline.js';
+import type { Inspection } from './inspection.js';
+import type { KnowledgeQuery, KnowledgeResult } from './knowledge.js';
+import type { ReviewQuery, ReviewResult } from './review.js';
+import type { AssistantBridge } from './assistant.js';
 // Only plain structured-cloneable values cross the renderer boundary.
 // Paths in the protocol are relative to the active workspace, with POSIX separators.
 export interface Progress {
@@ -65,6 +70,10 @@ export interface Impact {
   truncated: boolean;
 }
 export type Query =
+  | KnowledgeQuery
+  | TimelineQuery
+  | ReviewQuery
+  | { type: 'inspect'; path: string }
   | { type: 'list'; dir: string; offset: number }
   | { type: 'search'; mode: SearchMode; query: string }
   | { type: 'detail'; path: string }
@@ -76,6 +85,10 @@ export type Query =
   | { type: 'impact'; path: string; excludeTypes?: boolean }
   | { type: 'trace'; path: string; target: string; excludeTypes?: boolean };
 export interface Results {
+  inspect: Inspection;
+  knowledge: KnowledgeResult;
+  review: ReviewResult;
+  timeline: TimelineResult;
   list: Entry[];
   search: Hit[];
   detail: Detail;
@@ -90,6 +103,7 @@ export interface Results {
 export type ThemePreference = 'light' | 'dark' | 'system';
 
 export interface Platform {
+  assistant?: AssistantBridge;
   setNativeTheme?(theme: ThemePreference): void;
   recent(): Promise<Project[]>;
   open(id: string): Promise<Workspace | null>;

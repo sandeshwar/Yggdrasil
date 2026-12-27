@@ -1,0 +1,80 @@
+import type { Comparison } from './platform.js';
+
+export interface ReviewQuery {
+  type: 'review';
+  base?: string;
+  head?: string;
+  /** Relative path from a comparison. Omitting this returns only the summary. */
+  path?: string;
+}
+
+export interface ReviewFile {
+  path: string;
+  oldPath?: string;
+  status: 'A' | 'D' | 'M' | 'R' | 'T';
+  additions: number;
+  deletions: number;
+  binary: boolean;
+  indexed: boolean;
+  modeChanged: boolean;
+}
+
+export interface ReviewEvidence {
+  kind: 'definition' | 'import';
+  change: 'added' | 'removed';
+  name: string;
+  line: number;
+}
+
+export interface ReviewResult {
+  /** All three identifiers are full immutable object IDs. */
+  base: string;
+  head: string;
+  mergeBase: string;
+  refs: string[];
+  files: ReviewFile[];
+  skipped: number;
+  truncated: boolean;
+  patch?: Comparison & {
+    path: string;
+    /** Only a matching indexed copy supports exact line jumps. */
+    matchesWorkspace: boolean;
+    evidence: ReviewEvidence[];
+    evidenceTruncated: boolean;
+    evidenceUnavailable: boolean;
+    dependents: number;
+    dependentsTruncated: boolean;
+    tests: string[];
+  };
+}
+
+export function validRef(ref: unknown): ref is string {
+  return (
+    typeof ref === 'string' &&
+    ref.length <= 256 &&
+    /^[\p{L}\p{N}_][\p{L}\p{N}._/-]*(?:~[0-9]{1,5})?$/u.test(ref) &&
+    !ref.includes('..') &&
+    !ref.includes('//') &&
+    !ref.endsWith('/')
+  );
+}
+
+export function validReviewPath(path: unknown): path is string {
+  return (
+    typeof path === 'string' &&
+    path.length <= 4096 &&
+    !/[\x00-\x1f\x7f\\:\uFFFD\u202A-\u202E\u2066-\u2069]/.test(path) &&
+    path.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
+  );
+}
+
+export function isReviewQuery(input: unknown): input is ReviewQuery {
+  if (!input || typeof input !== 'object') return false;
+  const q = input as ReviewQuery;
+  return (
+    q.type === 'review' &&
+    (q.base === undefined || validRef(q.base)) &&
+    (q.head === undefined || validRef(q.head)) &&
+    (q.path === undefined || validReviewPath(q.path))
+  );
+}

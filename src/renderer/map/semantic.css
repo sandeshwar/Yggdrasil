@@ -1,0 +1,417 @@
+.sz {
+  --margin: clamp(12px, 2.6cqw, 36px);
+  container-type: inline-size;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  outline: none;
+}
+.sz .sz-bar,
+.sz nav,
+.sz nav span,
+.sz-actions,
+.sz-views,
+.sz-info,
+.sz-readout,
+.sz-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sz-bar {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  min-height: 42px;
+  font: 12px/1.4 var(--mono);
+}
+.sz nav {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  gap: 4px;
+  scrollbar-width: thin;
+  white-space: nowrap;
+}
+.sz nav span {
+  gap: 4px;
+}
+.sz nav button {
+  flex: none;
+  display: block;
+  max-width: 34cqw;
+  padding: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--dim);
+}
+.sz nav button:disabled {
+  opacity: 1;
+  color: var(--ink);
+  font-weight: 500;
+}
+.sz-focus {
+  min-width: 0;
+  max-width: 34cqw;
+  padding: 4px 7px;
+  color: var(--accent);
+}
+.sz-focus svg,
+.sz-readout svg {
+  flex: none;
+}
+.sz-heading {
+  justify-content: space-between;
+  padding: 18px var(--margin) 6px;
+}
+.sz-heading > div:first-child {
+  min-width: 0;
+}
+.sz-level {
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  font: 500 10.5px/1.4 var(--mono);
+}
+.sz-heading h2 {
+  font-size: clamp(20px, 3cqw, 29px);
+  letter-spacing: -0.035em;
+  font-weight: 660;
+  margin-top: 2px;
+  line-height: 1.24;
+}
+.sz-views {
+  padding: 3px;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+  border-radius: 4px;
+  gap: 2px;
+}
+.sz-views button {
+  padding: 6px 11px;
+  font-size: 13px;
+  font-weight: 560;
+}
+.sz .sz-views button[aria-pressed='true'],
+.sz .sz-views button[aria-pressed='true']:hover {
+  color: var(--inverse);
+  background: var(--ink);
+}
+.sz-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  padding: 0 var(--margin);
+}
+.sz-info {
+  color: var(--dim);
+  font-size: 12px;
+  gap: 3px 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 0 0 12px;
+}
+.sz-readout {
+  padding: 12px 0;
+  font-size: 13px;
+  color: var(--dim);
+  border-top: 1px solid var(--line);
+}
+.sz-readout select {
+  font: 12px var(--mono);
+  color: var(--ink);
+  background: var(--panel);
+  padding: 5px;
+  width: clamp(100px, 23cqw, 300px);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+}
+.sz-links {
+  border-left: 1px solid var(--rule);
+  padding-left: 10px;
+}
+.sz-readout button {
+  margin-left: auto;
+}
+.sz-readout .sz-ask + button {
+  margin-left: 0;
+}
+.sz-chart,
+.sz-file {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+}
+.sz-chart {
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--paper) url(./grid.svg);
+  background-size: 100px 100px;
+}
+[data-theme='dark'] .sz-chart {
+  background-image: url(./grid-dark.svg);
+}
+.sz-chart .sz-tile {
+  position: absolute;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--swatch) 8%, var(--panel));
+  border: 2px solid var(--canvas);
+  padding: 4px;
+  color: var(--ink);
+  border-radius: 0;
+  overflow: hidden;
+  gap: 3px;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+.sz-chart .sz-tile strong,
+.sz-chart .sz-tile span {
+  max-width: 100%;
+}
+.sz-chart .sz-tile strong {
+  font-size: var(--label);
+  font-weight: 630;
+  letter-spacing: -0.032em;
+  line-height: 1.2;
+}
+.sz-tile span {
+  color: var(--swatch);
+  font-size: 13px;
+  font-weight: 530;
+}
+.sz-tile small {
+  font: 11px var(--mono);
+  color: var(--dim);
+}
+.sz-chart button.sz-tile[aria-pressed='true'],
+.sz-chart button.sz-tile[aria-pressed='true']:hover {
+  background: var(--ink);
+  color: var(--inverse);
+}
+.sz-tile[aria-pressed='true'] small,
+.sz-tile[aria-pressed='true'] span {
+  color: var(--secondary);
+}
+.sz-tile[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  background: var(--signal);
+}
+.sz .sz-tile:focus-visible {
+  outline-offset: -4px;
+}
+.sz-city {
+  display: block;
+  touch-action: none;
+  cursor: grab;
+}
+.sz-city:active {
+  cursor: grabbing;
+}
+.sz-city [role='button'] {
+  cursor: pointer;
+  stroke: color-mix(in srgb, var(--swatch) 65%, var(--paper));
+  stroke-width: 0.9;
+  stroke-linejoin: round;
+}
+.sz-city [aria-pressed='true'] {
+  --swatch: var(--signal) !important;
+  stroke: var(--accent);
+}
+.sz-city [role='button']:focus-visible {
+  outline: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.sz-side {
+  fill: color-mix(in srgb, var(--swatch) 50%, var(--paper));
+}
+.sz-front {
+  fill: color-mix(in srgb, var(--swatch) 33%, var(--paper));
+}
+.sz-roof {
+  fill: color-mix(in srgb, var(--swatch) 13%, var(--panel));
+}
+.sz-city [aria-pressed='true'] .sz-roof {
+  fill: color-mix(in srgb, var(--signal) 75%, var(--panel));
+}
+.sz-city-label rect {
+  fill: var(--panel);
+}
+.sz-city-label text {
+  fill: var(--ink);
+  font: 12px var(--mono);
+}
+.sz-city-label[data-active='true'] rect {
+  fill: var(--ink);
+}
+.sz-city-label[data-active='true'] text {
+  fill: var(--inverse);
+}
+.sz .sz-reset {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+}
+.sz-matrix {
+  background: var(--canvas);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.sz-matrix .scroll {
+  min-height: 0;
+  border: 1px solid var(--line);
+  flex: 1;
+}
+.sz-matrix > .clip {
+  padding: 8px 0;
+  font-size: 12px;
+  color: var(--dim);
+}
+.sz-matrix table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font: 12px var(--mono);
+  text-align: center;
+}
+.sz-matrix th,
+.sz-matrix td {
+  padding: 0 4px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  min-width: 36px;
+  height: 36px;
+}
+.sz-matrix th {
+  background: var(--paper);
+  position: sticky;
+  color: var(--body);
+  font-weight: 500;
+}
+.sz-matrix th:first-child {
+  left: 0;
+  width: clamp(115px, 25cqw, 245px);
+  text-align: left;
+  padding-inline: 8px;
+}
+.sz-matrix thead th {
+  top: 0;
+  z-index: 1;
+}
+.sz-matrix thead th:first-child {
+  z-index: 2;
+}
+.sz-matrix th button {
+  max-width: clamp(115px, 25cqw, 245px);
+  width: 100%;
+  padding: 6px 4px;
+  justify-content: start;
+}
+.sz-matrix th small {
+  color: var(--dim);
+}
+.sz-matrix tbody tr:hover th,
+.sz-matrix th button[aria-pressed='true'] {
+  color: var(--accent);
+}
+.sz-matrix td {
+  background: color-mix(in srgb, var(--caller) var(--density, 0%), var(--panel));
+}
+.sz-matrix td:not(:empty):hover {
+  outline: 1px solid var(--ink);
+  outline-offset: -2px;
+}
+.sz-matrix td.sz-diagonal {
+  background: var(--line);
+}
+.sz-file {
+  display: flex;
+  border: 1px solid var(--line);
+  border-bottom: none;
+}
+.sz-symbols {
+  width: clamp(210px, 29cqw, 345px);
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+}
+.sz-symbols button {
+  display: flex;
+  padding: 10px 12px;
+  width: 100%;
+  border-radius: 0;
+  justify-content: start;
+  border-bottom: 1px solid var(--line);
+  font: 12px var(--mono);
+}
+.sz-symbols button:focus-visible {
+  outline-offset: -2px;
+}
+.sz-symbols button small {
+  color: var(--symbol);
+}
+.sz-symbols button b {
+  font-weight: 500;
+}
+.sz-symbols button span {
+  margin-left: auto;
+  color: var(--dim);
+  font-size: 11px;
+}
+.sz .sz-symbols button[aria-pressed='true'] {
+  background: var(--wash);
+  color: var(--accent);
+}
+@container (max-width:620px) {
+  .sz-views span,
+  .sz-actions span,
+  .sz-ask span,
+  .sz-links {
+    display: none;
+  }
+  .sz-file[data-outline='true'] .source-pane {
+    display: none;
+  }
+  .sz-symbols {
+    width: 100%;
+    border-right: 0;
+  }
+  .sz-focus span {
+    display: none;
+  }
+  .sz-heading {
+    padding-top: 9px;
+  }
+}
+@container (max-width:390px) {
+  .sz-views button {
+    padding-inline: 7px;
+  }
+  .sz-readout > span {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sz-chart,
+  .sz-file {
+    animation: sz-enter 145ms ease-out;
+  }
+}
+@keyframes sz-enter {
+  from {
+    opacity: 0.7;
+    transform: scale(0.977);
+  }
+}

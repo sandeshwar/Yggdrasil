@@ -1,3 +1,5 @@
+import { inspect } from '../../shared/inspection.js';
+import { knowledge } from '../../shared/knowledge.js';
 import { symbolPathRank } from '../../shared/search.js';
 import { detectFrameworks } from '../../shared/frameworks.js';
 import { analyze, createResolver, languageFor } from '../../main/languages/index.js';
@@ -224,6 +226,26 @@ export class MemoryIndex implements GraphSource {
     switch (q.type) {
       case 'list':
         return this.children.get(q.dir)?.slice(q.offset, q.offset + PAGE_SIZE) ?? [];
+      case 'inspect':
+        return inspect(
+          {
+            detail: (path) => this.execute({ type: 'detail', path }) as Detail,
+            readSource: (path) => this.file(path).body,
+            neighbors: this.neighbors.bind(this),
+          },
+          q.path,
+        );
+      case 'knowledge':
+        return knowledge(
+          {
+            detail: (path) => this.execute({ type: 'detail', path }) as Detail,
+            readSource: (path) => this.file(path).body,
+          },
+          q,
+        );
+      case 'timeline':
+      case 'review':
+        throw new Error('Git comparisons require the desktop app.');
       case 'architecture':
         return buildArchitecture(q.dir, GRAPH_LIMIT, this.files(), this.edges());
       case 'graph':

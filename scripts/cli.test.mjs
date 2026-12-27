@@ -72,3 +72,20 @@ test('only explicit type links can be excluded from impact and paths', (t) => {
   assert.deepEqual(run('impact', 'db.ts', '--exclude-types').affected, []);
   assert.notEqual(exec(['summary', '--exclude-types']).status, 0);
 });
+
+test('knowledge graph and diagnostics use indexed source and reject malformed CLI options', (t) => {
+  const { run, root, exec } = fixture(t);
+  fs.writeFileSync(
+    path.join(root, 'api.ts'),
+    "import {transaction} from './db';\nexport function save() { return transaction() }",
+  );
+  const graph = run('knowledge', 'api.ts', '2');
+  assert.equal(graph.mode, 'calls');
+  assert.equal(graph.edges[graph.steps[0].edge].label, 'transaction');
+  const callers = run('knowledge', 'db.ts', '1', '--callers');
+  assert.equal(callers.edges[callers.steps[0].edge].path, 'api.ts');
+  assert.equal(run('inspect', 'db.ts').direct, 1);
+  assert.notEqual(exec(['timeline', 'HEAD', '101']).status, 0);
+  assert.notEqual(exec(['review', '../bad']).status, 0);
+  assert.notEqual(exec(['inspect', 'api.ts', '--callers']).status, 0);
+});

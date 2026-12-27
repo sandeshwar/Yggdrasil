@@ -1,3 +1,7 @@
+import { timeline } from './analysis/timeline.js';
+import { inspect } from '../shared/inspection.js';
+import { knowledge } from '../shared/knowledge.js';
+import { review } from './analysis/review.js';
 import { workerData, parentPort } from 'node:worker_threads';
 import { WorkspaceIndex } from './core/index.js';
 import {
@@ -26,6 +30,14 @@ function report(progress: Progress) {
 
 function execute(q: Query): Results[keyof Results] {
   switch (q.type) {
+    case 'inspect':
+      return inspect(index, q.path);
+    case 'knowledge':
+      return knowledge(index, q);
+    case 'timeline':
+      return timeline(root, q);
+    case 'review':
+      return review(root, index, q);
     case 'architecture':
       return index.architecture(q.dir, GRAPH_LIMIT);
     case 'list':

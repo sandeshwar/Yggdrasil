@@ -104,12 +104,23 @@ export function InfoDialog({
             Use Impact to trace a chain of imports or find files that depend on your selection. Paste an error
             stack into Stack trace to jump to matching source lines.
           </p>
+          <h3>Investigate a change</h3>
+          <p>
+            Use Zoom to move from folders to symbols. In Flow, compare inferred calls with a recorded
+            OpenTelemetry trace. Save a view and add notes with the bookmark button.
+          </p>
+          <p>
+            On desktop, Review compares local Git revisions. Auri can send your chosen context to an optional
+            model. Inspect the preview and check the destination before sending.
+          </p>
           {Object.entries({
             'Search files': 'Ctrl K',
             'Search text': 'Ctrl Shift F',
             'Open workspace': 'Ctrl O',
             'Back / forward': 'Alt ← / →',
             'Toggle explorer': 'Ctrl B',
+            'Toggle Auri': 'Ctrl / ⌘ J',
+            Investigations: 'Ctrl Shift B',
             'Find in source page': 'Ctrl F',
             'Keyboard help': '?',
           }).map(([action, key]) => (

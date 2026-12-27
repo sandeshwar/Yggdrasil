@@ -1,3 +1,4 @@
+import { AskAuri } from './AskAuri';
 import { useEffect, useRef, useState } from 'react';
 import { File, CodeXml, Search, Terminal, TextSearch, ArrowDownLeft } from 'lucide-react';
 import type { Hit, SearchMode } from '../shared/platform';
@@ -64,6 +65,7 @@ export type SearchState = { mode: Mode; query?: string; target?: boolean };
 export function Finder({
   initial,
   choose,
+  ask,
   close,
   stackText,
   saveStack,
@@ -72,6 +74,7 @@ export function Finder({
   saveStack: (text: string) => void;
   initial: SearchState;
   choose: (hit: Hit, mode: Mode) => void;
+  ask?: (hit: Hit) => void;
   close: () => void;
 }) {
   const [mode, change] = useState(initial.mode);
@@ -106,7 +109,7 @@ export function Finder({
     };
   }, [input, stack]);
   useEffect(() => {
-    active.current?.scrollIntoView({ block: 'nearest' });
+    active.current?.scrollIntoView?.({ block: 'nearest' });
   }, [index, hits]);
   useEffect(() => {
     field.current?.focus();
@@ -204,25 +207,39 @@ export function Finder({
                     : 'No matches')}
             </div>
           ) : (
-            hits.map((h, i) => (
-              <button
-                ref={i === index ? active : null}
-                key={i}
-                className={i === index ? 'current' : ''}
-                onClick={() => open(h)}
-              >
-                {mode === 'files' || stack ? <FileMark lang={h.kind} /> : <CodeXml size={16} />}
-                <span className="clip">
-                  <b>{mode === 'files' || stack ? base(h.path) : h.label}</b>
-                  <small>
-                    {h.path}
-                    {mode !== 'files' && ' · L' + h.line}
-                  </small>
-                </span>
-                <span className="muted">{h.kind}</span>
-                {i === index && <ArrowDownLeft size={14} />}
-              </button>
-            ))
+            hits.map((h, i) => {
+              const hit = (
+                <button
+                  ref={i === index ? active : null}
+                  key={i}
+                  className={i === index ? 'current' : ''}
+                  title={stack ? h.path + ' · L' + h.line : undefined}
+                  onClick={() => open(h)}
+                >
+                  {mode === 'files' || stack ? <FileMark lang={h.kind} /> : <CodeXml size={16} />}
+                  <span className="clip">
+                    <b>{mode === 'files' || stack ? base(h.path) : h.label}</b>
+                    <small>
+                      {h.path}
+                      {!stack && mode !== 'files' && ' · L' + h.line}
+                    </small>
+                  </span>
+                  <span className="muted">{stack ? 'L' + h.line : h.kind}</span>
+                  {!stack && i === index && <ArrowDownLeft size={14} />}
+                </button>
+              );
+              if (!stack || !ask) return hit;
+              return (
+                <div key={i} className="auri-evidence">
+                  {hit}
+                  <AskAuri
+                    variant="frame"
+                    about={'the stack frame in ' + h.path + ' at line ' + h.line}
+                    ask={() => ask(h)}
+                  />
+                </div>
+              );
+            })
           )}
         </div>
         <footer>

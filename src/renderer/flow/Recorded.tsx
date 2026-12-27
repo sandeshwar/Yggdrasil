@@ -1,0 +1,369 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp, ChevronLeft, ChevronRight, FileUp, MessageSquareText, X } from 'lucide-react';
+import type { RecordedSpan, RecordedTrace } from '../../shared/otlp';
+import { resolveLocation } from '../Search';
+import { number, type Go } from '../ui';
+import './recorded.css';
+
+type Capture = {
+  filename: string;
+  traces: RecordedTrace[];
+  index: number;
+  service: string;
+  selected: string;
+  offset: number;
+  active: boolean;
+};
+type Job = { worker: Worker; timer: number };
+type Result = { traces: RecordedTrace[] } | { error: string };
+
+// A source jump unmounts Flow. Keep a recording in memory only for the active
+// workspace object. A workspace change/refresh creates a different key.
+const captures = new WeakMap<object, Capture>();
+export function recordedActive(key: object) {
+  return !!captures.get(key)?.active;
+}
+export function suspendTrace(key: object) {
+  const current = captures.get(key);
+  if (current) captures.set(key, { ...current, active: false });
+}
+
+export function Recorded({ session, go }: { session: object; go: Go }) {
+  const input = useRef<HTMLInputElement>(null);
+  const job = useRef<Job>();
+  const [busy, setBusy] = useState(false);
+  const [error, fail] = useState('');
+  const [capture, setCapture] = useState(() => captures.get(session));
+  const stop = useCallback(() => {
+    if (!job.current) return;
+    clearTimeout(job.current.timer);
+    job.current.worker.terminate();
+    job.current = undefined;
+  }, []);
+  useEffect(() => {
+    const saved = captures.get(session);
+    if (saved) captures.set(session, { ...saved, active: true });
+    return stop;
+  }, [stop, session]);
+
+  function save(next?: Capture) {
+    if (next) captures.set(session, next);
+    else captures.delete(session);
+    setCapture(next);
+  }
+  function load(file: File) {
+    stop();
+    fail('');
+    setBusy(true);
+    try {
+      const worker = new Worker(new URL('./trace.worker.ts', import.meta.url), { type: 'module' });
+      function finish(result: Result) {
+        if (worker !== job.current?.worker) return;
+        stop();
+        setBusy(false);
+        if ('error' in result) {
+          fail(result.error);
+          return;
+        }
+        save({
+          filename: file.name,
+          traces: result.traces,
+          index: 0,
+          service: '',
+          offset: 0,
+          selected: result.traces[0].spans[0].id,
+          active: true,
+        });
+      }
+      job.current = {
+        worker,
+        timer: window.setTimeout(
+          () => finish({ error: 'Trace import timed out. Try a smaller file.' }),
+          15000,
+        ),
+      };
+      worker.onmessage = ({ data }: MessageEvent<Result>) => finish(data);
+      worker.onerror = worker.onmessageerror = () =>
+        finish({ error: 'Trace processing failed. Try a smaller file.' });
+      worker.postMessage(file);
+    } catch {
+      stop();
+      setBusy(false);
+      fail('Trace import is unavailable in this session.');
+    }
+  }
+
+  return (
+    <div className="recorded">
+      <input
+        ref={input}
+        type="file"
+        hidden
+        aria-label="Open OTLP trace"
+        accept=".json,.jsonl,.ndjson,application/json"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) load(file);
+        }}
+      />
+      <div className="recorded-head">
+        <h3 className="clip" title={capture?.filename}>
+          {capture?.filename ?? 'OpenTelemetry'}
+        </h3>
+        {busy ? (
+          <button
+            className="small"
+            onClick={() => {
+              stop();
+              setBusy(false);
+            }}
+          >
+            Cancel import
+          </button>
+        ) : (
+          <button className="small" onClick={() => input.current?.click()}>
+            <FileUp size={14} />
+            Import trace
+          </button>
+        )}
+        {capture && (
+          <button
+            className="small"
+            onClick={() => {
+              stop();
+              setBusy(false);
+              save();
+              fail('');
+            }}
+          >
+            <X size={14} />
+            Clear trace
+          </button>
+        )}
+      </div>
+      {busy && (
+        <p className="flow-note" role="status">
+          Reading spans…
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="warning">
+          {error}
+        </p>
+      )}
+      {capture ? (
+        <Waterfall capture={capture} go={go} save={save} />
+      ) : (
+        <p className="flow-note">
+          Choose an OTLP JSON file up to 8 MiB to inspect recorded spans, timing and service boundaries.
+          Processing stays on this device. Clearing the trace or reloading the workspace discards it.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function duration(ns: bigint) {
+  if (ns < 1000n) return ns + ' ns';
+  if (ns < 1_000_000n) return +(Number(ns) / 1e3).toFixed(2) + ' μs';
+  if (ns < 1_000_000_000n) return +(Number(ns) / 1e6).toFixed(2) + ' ms';
+  return +(Number(ns) / 1e9).toFixed(3) + ' s';
+}
+function Jump({ span, go }: { span: RecordedSpan; go: Go }) {
+  const [busy, setBusy] = useState(false);
+  const [error, fail] = useState('');
+  if (!span.source) return <small>No recorded source location</small>;
+  const { file, line } = span.source;
+  async function jump(button: HTMLButtonElement, view: 'Source' | 'Assist') {
+    setBusy(true);
+    fail('');
+    try {
+      const hit = await resolveLocation(file, line);
+      if (!button.isConnected || !button.getClientRects().length) return;
+      if (hit) go(hit.path, view, hit.line);
+      else fail('No unique source match in this workspace.');
+    } catch {
+      fail('Could not look up this location.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button
+        className="small"
+        title={file + ' · L' + line}
+        disabled={busy}
+        onClick={(e) => jump(e.currentTarget, 'Source')}
+      >
+        Open source
+      </button>
+      <button
+        className="small"
+        title="Ask Auri about this source location without sharing trace data"
+        disabled={busy}
+        onClick={(e) => jump(e.currentTarget, 'Assist')}
+      >
+        <MessageSquareText size={15} /> Ask Auri
+      </button>
+      {error && (
+        <small role="alert" className="warning">
+          {error}
+        </small>
+      )}
+    </>
+  );
+}
+
+const page = 80;
+function Waterfall({ capture, save, go }: { capture: Capture; save: (next: Capture) => void; go: Go }) {
+  const { traces, index, service, selected, offset } = capture;
+  const trace = traces[index];
+  const rows = useMemo(
+    () => (service ? trace.spans.filter((s) => s.service === service) : trace.spans),
+    [trace, service],
+  );
+  const services = useMemo(() => [...new Set(trace.spans.map((s) => s.service))].sort(), [trace]);
+  const current = rows.find((s) => s.id === selected) ?? rows[0];
+  const parent = trace.spans.find((s) => s.id === current.parent);
+  const update = (changes: Partial<Capture>) => save({ ...capture, ...changes, active: true });
+  const percent = (ns: bigint) => (trace.duration ? (100 * Number(ns)) / Number(trace.duration) : 0);
+  function changeService(service: string) {
+    const first = trace.spans.find((s) => !service || s.service === service)!;
+    update({ service, offset: 0, selected: first.id });
+  }
+  function changeTrace(index: number) {
+    update({ index, offset: 0, service: '', selected: traces[index].spans[0].id });
+  }
+  function jumpParent(span: RecordedSpan) {
+    update({ offset: page * Math.floor(trace.spans.indexOf(span) / page), selected: span.id, service: '' });
+  }
+  return (
+    <>
+      <div className="flow-controls">
+        <label className="flow-entry">
+          Trace
+          <select value={index} onChange={(event) => changeTrace(+event.target.value)}>
+            {traces.map((item, i) => (
+              <option key={item.id} value={i}>
+                {item.spans[0].name} · {item.id}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Service
+          <select
+            aria-label="Service"
+            value={service}
+            onChange={(event) => changeService(event.target.value)}
+          >
+            <option value="">All services</option>
+            {services.map((item) => (
+              <option key={item} value={item}>
+                {item}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <p className="flow-note">
+        {number(rows.length)} of {number(trace.spans.length)} spans · {duration(trace.duration)} elapsed ·{' '}
+        {number(trace.errors)} errors in trace
+      </p>
+      {trace.missing > 0 && (
+        <p className="flow-note warning">
+          Partial trace. {number(trace.missing)} parent links point outside this recording.
+        </p>
+      )}
+      <div className="recorded-selection">
+        <strong className="wrap">{current.name}</strong>
+        <p className="wrap">
+          {current.service} · {current.status} · starts at +{duration(current.start - trace.start)} · lasts{' '}
+          {duration(current.duration)}
+        </p>
+        {current.source && (
+          <code className="wrap">
+            {current.source.file} · L{current.source.line}
+          </code>
+        )}
+        <div className="recorded-actions">
+          <Jump key={JSON.stringify([trace.id, current.id, current.source])} span={current} go={go} />
+          {parent ? (
+            <button title={parent.name} className="small" onClick={() => jumpParent(parent)}>
+              <ArrowUp size={14} />
+              Parent span
+            </button>
+          ) : (
+            <small>{current.parent ? 'Parent unavailable' : 'Root span'}</small>
+          )}
+        </div>
+      </div>
+      <div className="recorded-axis">
+        <span>Service / span</span>
+        <span>
+          <span>0</span>
+          <span>{duration(trace.duration)}</span>
+        </span>
+        <span>Duration</span>
+      </div>
+      {rows.slice(offset, offset + page).map((span) => (
+        <button
+          key={span.id}
+          className="flow-span recorded-row"
+          title={
+            span.service +
+            ' · ' +
+            span.name +
+            ' · +' +
+            duration(span.start - trace.start) +
+            ' · depth ' +
+            span.depth
+          }
+          aria-pressed={span.id === current.id}
+          data-status={span.status}
+          onClick={() => update({ selected: span.id })}
+        >
+          <span className="clip" style={{ paddingLeft: Math.min(6, span.depth) * 8 }}>
+            <small className="clip">{span.service}</small>
+            <span>
+              {span.depth > 0 ? '↳ ' : ''}
+              {span.name}
+            </span>
+          </span>
+          <span className="recorded-track">
+            <i
+              style={{ left: percent(span.start - trace.start) + '%', width: percent(span.duration) + '%' }}
+            />
+          </span>
+          <span>
+            {duration(span.duration)}
+            <small>{span.status}</small>
+          </span>
+        </button>
+      ))}
+      {rows.length > page && (
+        <div className="recorded-pages">
+          <button
+            className="icon"
+            title="Previous spans"
+            disabled={!offset}
+            onClick={() => update({ offset: offset - page, selected: rows[offset - page].id })}
+          >
+            <ChevronLeft size={15} />
+          </button>
+          {offset + 1}–{Math.min(offset + page, rows.length)} of {number(rows.length)}
+          <button
+            className="icon"
+            title="Next spans"
+            disabled={offset + page >= rows.length}
+            onClick={() => update({ offset: offset + page, selected: rows[offset + page].id })}
+          >
+            <ChevronRight size={15} />
+          </button>
+        </div>
+      )}
+    </>
+  );
+}

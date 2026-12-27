@@ -1,3 +1,4 @@
+import { AssistantController } from './assistant/controller.js';
 import {
   app,
   BrowserWindow,
@@ -25,6 +26,24 @@ let win: BrowserWindow | undefined;
 let active: Session | undefined;
 type OpenRequest = { owner: BrowserWindow; pending?: Session; cancelled: boolean };
 let operation: OpenRequest | undefined;
+const assistant = new AssistantController(
+  () => (operation ? undefined : active),
+  async (file, undo) => {
+    if (!win) return false;
+    const verb = undo ? 'Undo' : 'Apply';
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning',
+      buttons: ['Cancel', verb + ' edit'],
+      defaultId: 0,
+      cancelId: 0,
+      message: verb + ' the reviewed edit to ' + file + '?',
+      detail: undo
+        ? 'Restore the contents immediately before Auri’s last edit.'
+        : 'Review every changed line before saving. This updates your working copy. No tests or commands will run.',
+    });
+    return response === 1;
+  },
+);
 let recent: Project[] = [];
 const data = app.getPath('userData');
 const recentPath = join(data, 'workspaces.json');
@@ -99,6 +118,7 @@ async function open(id: unknown) {
     request.pending = candidate;
     const workspace = await candidate.load();
     if (!current()) return null;
+    assistant.reset(id === 'refresh');
     active?.close();
     active = candidate;
     request.pending = undefined;
@@ -146,6 +166,7 @@ function show() {
   window.once('ready-to-show', () => window.show());
   window.on('closed', () => {
     cancel();
+    assistant.reset();
     active?.close();
     active = undefined;
     win = undefined;
@@ -195,6 +216,25 @@ else
       check(e);
       if (!active) throw new Error('Open a workspace first.');
       return active.query(q);
+    });
+    ipcMain.handle('assistant:ask', (e, req) => {
+      check(e);
+      return assistant.ask(req);
+    });
+    ipcMain.handle('assistant:apply', (e, id) => {
+      check(e);
+      return assistant.write(id, false);
+    });
+    ipcMain.handle('assistant:undo', (e, id) => {
+      check(e);
+      return assistant.write(id, true);
+    });
+    ipcMain.handle('assistant:last', (e, id) => {
+      check(e);
+      return assistant.last(id);
+    });
+    ipcMain.on('assistant:cancel', (e) => {
+      if (trusted(e)) assistant.cancel();
     });
     ipcMain.on('app:theme', (event, theme: unknown) => {
       if (trusted(event) && (theme === 'system' || theme === 'light' || theme === 'dark')) {

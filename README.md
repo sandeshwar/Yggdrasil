@@ -18,6 +18,12 @@ The development launcher compiles the desktop code and starts Vite on `127.0.0.1
 
 For [browser mode](docs/browser.md), use `npm run dev:renderer` after `npm ci`. Choose a folder in a recent browser with directory input support. No server receives the selected files. The browser workspace has a 10,000-file, 32 MiB limit. Git and persistent indexing require desktop.
 
+## Auri
+
+Open **Auri** in the workspace header or press **⌘ J** on macOS or **Ctrl J** on Windows and Linux. Start from a symbol, call site, matching stack frame, impacted file or review patch. Keep the panel beside the code as you follow evidence, or expand it to review a fix.
+
+Try it without an account. In the demo, open `src/format.ts` and choose **Ask Auri**. Inspect linked tests, incoming dependencies and repeated code. Desktop users can connect a local or hosted model to diagnose a failure, review a change or propose an edit. [Connect a model and review how edits work](docs/auri.md).
+
 ## Appearance
 
 Choose **Light**, **Dark**, or **System** from the theme selector at the right end of the top toolbar. On smaller screens, look for the sun, moon, or monitor icon. **System** is the default and follows operating system changes while you work. The desktop app and browser each remember their choice locally across workspaces. If storage is disabled, the preference lasts for the current session.
@@ -33,6 +39,14 @@ Switching themes preserves the current view, including graph zoom and source nav
 5. Use **Open folder** to inspect a local project. Choose **Architecture** in the scope menu to drill through folders. Click **Indexed** for language counts, detected frameworks and the manifest paths behind each match.
 6. In a Git repository, select **History → Compare** to compare a recent committed file with its indexed working copy. Click a changed line to open the current source. Refresh after editing files on disk.
 7. Import an existing V8 CPU profile or sampled Speedscope recording under **Profile**. Follow a hotspot through its call path and open the corresponding source. [Profile guide](docs/profiles.md)
+
+### Investigate a change across views
+
+- In **Zoom**, switch between a treemap, a rotatable code city and an import matrix. Explore a folder, file and symbol, then open its source.
+- In **Flow**, follow the demo's `App → Header → titleCase` call chain. Select **Knowledge graph** to filter relationships. Choose **Recorded trace** to import `scripts/fixtures/checkout.otlp.json` and inspect a synthetic request across services.
+- Use **Impact → Simulate removing a symbol** to see possible callers before changing a definition. This is a read-only analysis.
+- In the desktop app, **Review** compares local Git commits from their merge base. Use **Timeline** to explore when a path changed. Use the bookmark button to save a guided investigation.
+- Open **Auri** for local checks. To use a model on desktop, enter a trusted Chat Completions URL, model ID and optional key. Choose context, preview it, then select **Send to model**. Review proposed edits before applying them. Read [Auri setup and safeguards](docs/auri.md) before using private code.
 
 ### Automation
 
@@ -53,6 +67,7 @@ Read [CLI commands and cache controls](docs/cli.md) for more options. Pass `--no
 | `npm run check` | Type-check the renderer, main process and preload, run Vitest, rebuild all targets and exercise real CLI and worker processes |
 | `npm start` | Run the built application without Vite |
 | `npm run test:desktop` | Build and run Playwright against Electron with an isolated user profile and the checkout as a Git fixture |
+| `npm run test:exploration` | Verify the new views and Auri's reviewed edit workflow with a temporary Git checkout and a loopback model fixture |
 | `npm run test:browser` | Build and test in Chromium. Set `CHROMIUM_PATH` if the executable is outside `/usr/bin/chromium` |
 | `npm run package` | Build an unsigned application directory for the current platform under `release/` |
 | `npm run benchmark` | Measure the local index on generated TypeScript files |
@@ -63,6 +78,9 @@ Run build-dependent checks sequentially. The build cleans `dist` and `dist-elect
 
 ## Architecture and evidence
 
+- [Knowledge graph, static calls and recorded traces](docs/knowledge.md)
+- [Visual review and revision timeline](docs/review.md)
+- [Saved investigations and tours](docs/investigations.md)
 - [Core, extension boundaries and operational limits](docs/architecture.md)
 - [Language coverage and adding an analyzer](docs/languages.md)
 - [Framework discovery](docs/frameworks.md) and [report extensions](docs/reports.md)

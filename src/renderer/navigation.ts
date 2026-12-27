@@ -1,8 +1,13 @@
+import type { ZoomLevel } from './map/SemanticMap';
 import type { Filter } from './map/filters';
 import type { Graph } from '../shared/platform';
 import type { View } from './ui';
 
 export type Location = {
+  timeline?: boolean;
+  reviewRange?: { base: string; head: string };
+  comparison?: { base: string; head: string };
+  zoom?: ZoomLevel;
   path: string;
   view: View;
   line: number;

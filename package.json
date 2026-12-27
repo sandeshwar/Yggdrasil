@@ -29,6 +29,7 @@
     "test:cli": "npm run build:main && node --test scripts/cli.test.mjs",
     "package": "npm run build && node scripts/package.mjs",
     "benchmark:polyglot": "npm run build:main && node scripts/benchmark-polyglot.mjs",
+    "test:exploration": "npm run build && node scripts/exploration-smoke.mjs",
     "test:browser": "npm run build:renderer && node scripts/browser-smoke.mjs",
     "test:integration": "node --test scripts/cli.test.mjs scripts/session.test.mjs",
     "test:scale": "npm run build && node scripts/desktop-scale.mjs"
@@ -41,7 +42,9 @@
     "@codemirror/view": "^6.44.5",
     "@fontsource-variable/hanken-grotesk": "^6.0.1",
     "@fontsource/ibm-plex-mono": "^6.0.1",
+    "@lezer/common": "^1.5.7",
     "@lezer/highlight": "^1.2.5",
+    "@lezer/python": "^1.1.22",
     "diff": "^10.0.1",
     "ignore": "^7.0.18",
     "lucide-react": "^0.468.0",

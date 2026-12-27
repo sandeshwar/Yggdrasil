@@ -14,6 +14,10 @@ Open **Change brief** for the largest folder groups, an index timestamp and revi
 
 The report uses only the file details and impact traversal already loaded. Truncated results can omit relevant links. [Language coverage](languages.md) also affects both dependency and report accuracy. An empty report cannot establish that a change is safe.
 
+## Simulate removing a definition
+
+Open **Simulate removing a symbol** on a JavaScript, TypeScript or Python file. Choose a callable definition. The incoming [knowledge graph](knowledge.md) identifies matched call sites and up to four levels of callers. Use the evidence links to inspect individual lines or export the scenario as JSON. The file-level counts above this section still describe the whole file. This simulation does not change the checkout, run a build or guarantee that a removal compiles.
+
 ## Add a report check
 
 Report plugins are synchronous, trusted functions shipped with the application. Keep them deterministic, inexpensive and free of I/O. Never execute plugins from a selected repository. Each receives a frozen copy of the supplied facts. The host catches exceptions and validates findings. A worker or permission boundary does not protect the app from hostile plugin code or infinite loops.

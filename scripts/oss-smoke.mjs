@@ -174,6 +174,22 @@ try {
   await page.getByText(/2 results .*1 unmatched or ambiguous/).waitFor();
   await page.locator('.hits .current').click();
   await page.locator('.cm-activeLine').filter({ hasText: 'export function ref(value' }).waitFor();
+  await tab('Flow');
+  await page.locator('.flow-tree').getByText('createRef', { exact: true }).first().waitFor();
+  await capture('vue-flow');
+  await page.locator('.flow-root').getByText('Ask Auri').click();
+  await page.locator('.auri-pin').getByText(ref, { exact: true }).waitFor();
+  await page.locator('.auri-metric').filter({ hasText: '9 direct · 439 total dependents' }).waitFor();
+  await page.locator('.auri-checks').click();
+  await capture('vue-auri');
+  await page.getByTitle('Hide Auri').click();
+  await tab('Review');
+  await button('Timeline').click();
+  await button('Compare revision').waitFor();
+  await capture('vue-timeline');
+  await button('Compare revision').click();
+  await page.locator('.pr-item').first().waitFor();
+  await capture('vue-review');
   await open(path.join(vue, 'packages/reactivity'));
   await search('src/ref.ts:59');
   await tab('History');
@@ -187,6 +203,11 @@ try {
   await page.locator('.cm-activeLine').filter({ hasText: 'from flask import json' }).waitFor();
   await imports.locator('[title="src/flask/json/__init__.py"]').click();
   await page.locator('.inspector .path [title="src/flask/json/__init__.py"]').waitFor();
+  await search('src/flask/cli.py:941');
+  await page.locator('.inspector h2').getByText('cli.py').waitFor();
+  await tab('Flow');
+  await page.locator('.flow-tree').getByText('show_server_banner', { exact: true }).first().waitFor();
+  await capture('flask-flow');
   assert.deepEqual(errors, []);
   console.log('Vue and Flask workflows passed');
 } finally {

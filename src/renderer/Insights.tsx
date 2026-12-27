@@ -1,3 +1,5 @@
+import { AskAuri } from './AskAuri';
+import { Removal } from './Removal';
 import { review } from '../shared/reports/brief';
 import { useMemo, useRef, useState } from 'react';
 import {
@@ -55,6 +57,7 @@ export function Inspector({
     <aside className="inspector">
       <header className="panel-title">
         <span>Inspector</span>
+        {view !== 'Impact' && <AskAuri variant="header" about={path} ask={() => go(path, 'Assist', 1)} />}
         <button title="Hide inspector" className="icon" onClick={close}>
           <X size={16} />
         </button>
@@ -149,16 +152,21 @@ export function Inspector({
             Symbols <em>{symbols.length}</em>
           </summary>
           {symbols.map((item, i) => (
-            <button
-              key={i}
-              title={item.name + ' · ' + item.kind}
-              className="file-link"
-              onClick={() => go(path, 'Source', item.line)}
-            >
-              <span className="symbol">{item.kind.slice(0, 3)}</span>
-              <span className="clip">{item.name}</span>
-              <small>L{item.line}</small>
-            </button>
+            <div key={i} className="auri-evidence">
+              <button
+                title={item.name + ' · ' + item.kind}
+                className="file-link"
+                onClick={() => go(path, 'Source', item.line)}
+              >
+                <span className="symbol">{item.kind.slice(0, 3)}</span>
+                <span className="clip">{item.name}</span>
+                <small>L{item.line}</small>
+              </button>
+              <AskAuri
+                about={item.name + ' in ' + path + ' at line ' + item.line}
+                ask={() => go(path, 'Assist', item.line)}
+              />
+            </div>
           ))}
           {!symbols.length && <div className="hint">No definitions detected</div>}
         </details>
@@ -197,6 +205,7 @@ function RouteList({ paths, go, onMap }: { paths: string[]; go: Go; onMap?: () =
 }
 
 export function Impact({
+  line,
   workspace,
   excludeTypes,
   setExcludeTypes,
@@ -207,6 +216,7 @@ export function Impact({
   onMap,
 }: {
   detail: Detail;
+  line: number;
   workspace: Workspace;
   excludeTypes: boolean;
   setExcludeTypes: (exclude: boolean) => void;
@@ -252,24 +262,31 @@ export function Impact({
   );
   return (
     <div className="scroll insights">
-      <div className="spread">
+      <div className="spread auri-impact-heading">
         <h2>Change impact</h2>
-        <button
-          className="small"
-          onClick={() =>
-            download(
-              'impact.json',
-              JSON.stringify(
-                { path, indexed: workspace.summary.updated, excludeTypes, ...data, findings },
-                null,
-                2,
-              ),
-            )
-          }
-          title="Export the full analysis as JSON"
-        >
-          Export JSON
-        </button>
+        <div className="auri-impact-actions">
+          <AskAuri
+            variant="action"
+            about={'the impact of changing ' + path}
+            ask={() => go(path, 'Assist', line)}
+          />
+          <button
+            className="small"
+            onClick={() =>
+              download(
+                'impact.json',
+                JSON.stringify(
+                  { path, indexed: workspace.summary.updated, excludeTypes, ...data, findings },
+                  null,
+                  2,
+                ),
+              )
+            }
+            title="Export the full analysis as JSON"
+          >
+            Export JSON
+          </button>
+        </div>
       </div>
       <p className="muted wrap">Files that may depend on {base(path)} through indexed imports.</p>
       {workspace.summary.languages.some((lang) => ['TypeScript', 'Vue', 'Svelte'].includes(lang.name)) && (
@@ -327,6 +344,9 @@ export function Impact({
           </button>
         </div>
       </details>
+      {['JavaScript', 'TypeScript', 'Python'].includes(detail.language) && (
+        <Removal path={path} line={line} go={go} />
+      )}
       {data.cycle.length ? (
         <>
           <h3 className="warning">
@@ -343,11 +363,14 @@ export function Impact({
           <h3 className={f.level === 'warning' ? 'warning' : ''}>{f.title}</h3>
           <p className="muted wrap">{f.description}</p>
           {f.locations.map((l, j) => (
-            <button key={j} onClick={() => go(l.path, 'Source', l.line)} className="file-link">
-              <FileCode2 size={15} />
-              <span className="clip">{l.path}</span>
-              <small>L{l.line}</small>
-            </button>
+            <div key={j} className="auri-evidence">
+              <button onClick={() => go(l.path, 'Source', l.line)} className="file-link">
+                <FileCode2 size={15} />
+                <span className="clip">{l.path}</span>
+                <small>L{l.line}</small>
+              </button>
+              <AskAuri about={l.path + ' at line ' + l.line} ask={() => go(l.path, 'Assist', l.line)} />
+            </div>
           ))}
         </div>
       ))}

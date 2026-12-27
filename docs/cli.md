@@ -15,6 +15,10 @@ Use a directory for the workspace and exact workspace-relative paths with forwar
 
 | Command | JSON result |
 | --- | --- |
+| `knowledge <file> [line]` | [Versioned symbol and relationship graph](knowledge.md), including a static flow. Use `--depth 1` through `--depth 4` and `--callers` for incoming links. |
+| `inspect <file>` | Local Auri checks, limited duplicate block matches, import cycles, reachability and test candidates. No model request. |
+| `review [base] [head] [file]` | Local Git merge-base comparison with changed paths and optional patch. Defaults to `HEAD~1` and `HEAD`. |
+| `timeline [head] [limit]` | First-parent Git history, 1–100 commits. Defaults to `HEAD` and 40. |
 | `summary` | Indexed files, framework evidence, language counts, symbol and resolved import counts, skipped entries, reuse, warnings, update time in epoch milliseconds |
 | `list [directory] [offset]` | One directory page, folders first. Offset starts at zero. |
 | `detail <file>` | File metadata, definitions, imports, direct dependents, truncation flag |

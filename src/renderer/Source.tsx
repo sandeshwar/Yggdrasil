@@ -17,7 +17,15 @@ import { languages } from '@codemirror/language-data';
 import { Compartment, EditorState } from '@codemirror/state';
 import { tags } from '@lezer/highlight';
 import { searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
-import { ChevronLeft, ChevronRight, Search, WholeWord, WrapText } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  Workflow,
+  MessageSquareText,
+  WholeWord,
+  WrapText,
+} from 'lucide-react';
 import type { Detail } from '../shared/platform';
 import { useScheme } from './Appearance';
 import { number, Pending, useQuery, type Go } from './ui';
@@ -146,6 +154,10 @@ function Code({
     const anchor = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, focus - start + 1))).from;
     view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) });
   }, [focus, lines]);
+  function atCursor(next: 'Flow' | 'Assist') {
+    const state = editor.current?.state;
+    go(detail.path, next, state ? start + state.doc.lineAt(state.selection.main.head).number - 1 : focus);
+  }
   return (
     <>
       <div className="source-actions">
@@ -157,6 +169,12 @@ function Code({
         ) : (
           <span>Ctrl / ⌘ + click an import or symbol</span>
         )}
+        <button title="Trace flow at cursor" className="icon" onClick={() => atCursor('Flow')}>
+          <Workflow size={16} />
+        </button>
+        <button title="Ask Auri at cursor" className="icon" onClick={() => atCursor('Assist')}>
+          <MessageSquareText size={16} />
+        </button>
         <button title="Wrap lines" aria-pressed={wrap} className="icon" onClick={() => toggle(!wrap)}>
           <WrapText size={16} />
         </button>

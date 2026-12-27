@@ -11,7 +11,8 @@ export const message = (e: unknown) =>
   String(e instanceof Error ? e.message : e).replace(/^Error invoking remote method .*?: Error: /, '');
 export const number = (n: number) => n.toLocaleString('en-US');
 export const size = (n: number) => (n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KB');
-export type View = 'Map' | 'Source' | 'Impact' | 'History' | 'Profile';
+export type View =
+  'Zoom' | 'Flow' | 'Review' | 'Assist' | 'Map' | 'Source' | 'Impact' | 'History' | 'Profile';
 export type Go = (path: string, view?: View, line?: number) => void;
 
 export function useQuery<Q extends Query>(q: Q | null, delay = 0) {

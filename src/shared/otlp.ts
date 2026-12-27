@@ -1,0 +1,219 @@
+// Local OTLP/JSON ExportTraceServiceRequest. Keep only the fields consumed by
+// the viewer. Attributes, events, traceState and status messages may be sensitive.
+export const MAX_TRACE_BYTES = 8 * 1024 * 1024;
+export interface RecordedSpan {
+  id: string;
+  parent?: string;
+  service: string;
+  name: string;
+  status: 'OK' | 'Error' | 'Unset';
+  start: bigint;
+  duration: bigint;
+  depth: number;
+  source?: { file: string; line: number };
+}
+export interface RecordedTrace {
+  id: string;
+  start: bigint;
+  duration: bigint;
+  missing: number;
+  errors: number;
+  spans: RecordedSpan[];
+}
+export class TraceError extends Error {}
+type Row = Record<string, unknown>;
+function record(value: unknown): Row {
+  if (value === null || typeof value !== 'object' || Array.isArray(value))
+    throw new TraceError('Invalid OTLP object.');
+  return value as Row;
+}
+function items(value: unknown): unknown[] {
+  if (!Array.isArray(value))
+    throw new TraceError('Expected OTLP JSON with resourceSpans, scopeSpans and spans.');
+  return value;
+}
+function id(value: unknown, size: number) {
+  if (
+    typeof value !== 'string' ||
+    value.length !== size ||
+    !/^[a-fA-F0-9]+$/.test(value) ||
+    /^0+$/.test(value)
+  )
+    throw new TraceError('Expected a nonzero 32-digit hex trace ID and 16-digit hex span IDs.');
+  return value.toLowerCase();
+}
+function time(value: unknown) {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return BigInt(value);
+  if (typeof value === 'string' && /^\d{1,20}$/.test(value)) {
+    const n = BigInt(value);
+    if (n <= 0xffffffffffffffffn) return n;
+  }
+  throw new TraceError(
+    'Expected unsigned Unix nanoseconds. Large timestamps must use decimal strings to preserve precision.',
+  );
+}
+function status(value: unknown): RecordedSpan['status'] {
+  const code = value === undefined ? undefined : record(value).code;
+  if (code === undefined || code === 0 || code === 'STATUS_CODE_UNSET') return 'Unset';
+  if (code === 1 || code === 'STATUS_CODE_OK') return 'OK';
+  if (code === 2 || code === 'STATUS_CODE_ERROR') return 'Error';
+  throw new TraceError('Invalid OTLP span status code.');
+}
+
+function attributes(value: unknown) {
+  const fields = new Map<string, unknown>();
+  const attrs = items(value ?? []);
+  if (attrs.length > 2048) throw new TraceError('Too many attributes on one resource or span.');
+  for (const attr of attrs) {
+    const { key, value } = record(attr);
+    if (
+      key === 'service.name' ||
+      key === 'code.file.path' ||
+      key === 'code.filepath' ||
+      key === 'code.line.number' ||
+      key === 'code.lineno'
+    ) {
+      const data = record(value);
+      fields.set(key, data.stringValue ?? data.intValue);
+    }
+  }
+  return fields;
+}
+function location(attrs: Map<string, unknown>) {
+  const file = attrs.get('code.file.path') ?? attrs.get('code.filepath');
+  const raw = attrs.get('code.line.number') ?? attrs.get('code.lineno');
+  if (
+    typeof file !== 'string' ||
+    !file ||
+    file.length > 4096 ||
+    /[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(file)
+  )
+    return;
+  const line = typeof raw === 'string' && /^\d{1,7}$/.test(raw) ? Number(raw) : raw;
+  if (typeof line === 'number' && Number.isSafeInteger(line) && line > 0 && line <= 2_000_000)
+    return { file, line };
+}
+function label(value: unknown, fallback: string) {
+  return (
+    (typeof value === 'string' &&
+      value
+        .slice(0, 320)
+        .replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, ' ')
+        .trim()) ||
+    fallback
+  );
+}
+
+// Trace IDs and span IDs have different scopes. Build parentage only within
+// the same trace, even when services reported out of order or used clock offsets.
+function order(traceId: string, byId: Map<string, RecordedSpan>): RecordedTrace {
+  const roots: RecordedSpan[] = [];
+  const children = new Map<string, RecordedSpan[]>();
+  let missing = 0,
+    errors = 0,
+    start = 0xffffffffffffffffn,
+    end = 0n;
+  const chronological = [...byId.values()].sort((a, b) =>
+    a.start < b.start ? -1 : a.start > b.start ? 1 : 0,
+  );
+  for (const span of chronological) {
+    if (span.status === 'Error') errors++;
+    if (span.start < start) start = span.start;
+    if (span.start + span.duration > end) end = span.start + span.duration;
+    if (span.parent && byId.has(span.parent)) {
+      const group = children.get(span.parent) ?? [];
+      group.push(span);
+      children.set(span.parent, group);
+    } else {
+      roots.push(span);
+      if (span.parent) missing++;
+    }
+  }
+  // Iterative preorder avoids recursion on deep, untrusted parent chains.
+  const spans: RecordedSpan[] = [];
+  const stack = roots.reverse();
+  while (stack.length) {
+    const current = stack.pop()!;
+    spans.push(current);
+    const group = children.get(current.id) ?? [];
+    for (let i = group.length - 1; i >= 0; i--) {
+      group[i].depth = current.depth + 1;
+      stack.push(group[i]);
+    }
+  }
+  if (spans.length !== byId.size) throw new TraceError('Trace has a parent cycle. Check the span IDs.');
+  return { id: traceId, spans, start, duration: end - start, missing, errors };
+}
+
+function* requests(text: string): Generator<unknown> {
+  try {
+    yield JSON.parse(text);
+    return;
+  } catch {
+    /* Collector file exporters can emit one request per line. */
+  }
+  let count = 0;
+  for (const [line] of text.matchAll(/[^\r\n]+/g)) {
+    if (!line.trim()) continue;
+    if (++count > 10_000) throw new TraceError('Limit the file to 10,000 OTLP requests.');
+    let request;
+    try {
+      request = JSON.parse(line);
+    } catch {
+      throw new TraceError('Invalid JSON. Select OTLP JSON or newline-delimited OTLP requests.');
+    }
+    yield request;
+  }
+}
+
+export function parseOTLP(text: string): RecordedTrace[] {
+  if (!text || text.length > MAX_TRACE_BYTES || new TextEncoder().encode(text).byteLength > MAX_TRACE_BYTES)
+    throw new TraceError('Choose a non-empty OTLP trace up to 8 MiB.');
+  const traces = new Map<string, Map<string, RecordedSpan>>();
+  const services = new Set<string>();
+  let total = 0,
+    groups = 0;
+  for (const request of requests(text)) {
+    for (const group of items(record(request).resourceSpans)) {
+      if (++groups > 20_000) throw new TraceError('Too many OTLP resource or scope groups.');
+      const resource = record(group);
+      const meta = attributes(record(resource.resource ?? {}).attributes);
+      const service = label(meta.get('service.name'), 'Unknown service');
+      services.add(service);
+      if (services.size > 256) throw new TraceError('Limit the file to 256 services.');
+      for (const scope of items(resource.scopeSpans ?? resource.instrumentationLibrarySpans)) {
+        if (++groups > 20_000) throw new TraceError('Too many OTLP resource or scope groups.');
+        for (const entry of items(record(scope).spans)) {
+          if (++total > 10_000) throw new TraceError('Limit the file to 10,000 spans.');
+          const row = record(entry);
+          const trace = id(row.traceId, 32),
+            span = id(row.spanId, 16);
+          const parent = row.parentSpanId;
+          const start = time(row.startTimeUnixNano),
+            end = time(row.endTimeUnixNano);
+          if (end < start) throw new TraceError('A span ends before it starts.');
+          const found = traces.get(trace) ?? new Map<string, RecordedSpan>();
+          if (found.has(span)) throw new TraceError('Duplicate span ID in one trace.');
+          found.set(span, {
+            id: span,
+            service,
+            start,
+            duration: end - start,
+            depth: 0,
+            parent:
+              parent === undefined || parent === '' || parent === '0000000000000000'
+                ? undefined
+                : id(parent, 16),
+            name: label(row.name, 'Unnamed span'),
+            status: status(row.status),
+            source: location(attributes(row.attributes)),
+          });
+          traces.set(trace, found);
+          if (traces.size > 500) throw new TraceError('Limit the file to 500 traces.');
+        }
+      }
+    }
+  }
+  if (!total) throw new TraceError('No OTLP spans in this file.');
+  return Array.from(traces, ([traceId, spans]) => order(traceId, spans));
+}

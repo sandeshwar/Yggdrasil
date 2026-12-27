@@ -16,12 +16,12 @@ npm run check
 node scripts/oss-smoke.mjs ../vue-core ../flask ../django
 ```
 
-Run from a graphical session that supports Electron's sandbox. Set `YGGDRASIL_EXECUTABLE` to a packaged executable to check that build. Set `YGGDRASIL_SCREENSHOTS` to a private directory for the Vue source and brief captures. The script prints the brief and timing information. The normal unit and integration suites work without these checkouts.
+Run from a graphical session that supports Electron's sandbox. Set `YGGDRASIL_EXECUTABLE` to a packaged executable to check that build. Set `YGGDRASIL_SCREENSHOTS` to a private directory for the source, change brief, Auri, timeline, review and flow captures. The script prints the brief and timing information. The normal unit and integration suites work without these checkouts.
 
 | Checkout | Pinned commit | Scope |
 | --- | --- | --- |
-| [Vue core 3.5.13](https://github.com/vuejs/core/tree/6eb29d345aa73746207f80c89ee8b37ff7b949c9) | `6eb29d34` | Desktop navigation, maps, stack traces, impact, exports and package history |
-| [Flask 3.1.0](https://github.com/pallets/flask/tree/ab8149664182b662453a563161aa89013c806dc9) | `ab814966` | Desktop navigation and Python import targets |
+| [Vue core 3.5.13](https://github.com/vuejs/core/tree/6eb29d345aa73746207f80c89ee8b37ff7b949c9) | `6eb29d34` | Desktop navigation, maps, stack traces, impact, exports, static calls, Auri checks, visual review and package history |
+| [Flask 3.1.0](https://github.com/pallets/flask/tree/ab8149664182b662453a563161aa89013c806dc9) | `ab814966` | Desktop navigation, Python import targets and static calls |
 | [Django 5.1.4](https://github.com/django/django/tree/2d4add11fd57b05f7ea48e8b3e89e743c9871aa3) | `2d4add11` | Analyzer and resolver across 2,788 tracked Python files |
 
 ## Findings
@@ -41,13 +41,19 @@ The baseline was Yggdrasil `1e62ddb`. The script checks current behavior. Baseli
 - Flask indexed 240 files. An independent comparison against Python's AST matched all 1,577 function and class name locations and 677 distinct import statement lines across 83 indexed Python files. Resolved occurrences increased from 315 to 318. The import at `tests/test_json.py:10` now opens `src/flask/json/__init__.py` directly.
 - Across Django, unresolved relative or `django.*` imports fell from 88 to one, the deliberate broken import at `tests/sphinx/testdata/package/import_error.py:1`. False self-links fell from four to zero. Distinct resolved file pairs increased from 8,055 to 8,374. These checks measure file links. They cannot verify Python attribute resolution or interpreter behavior.
 
+### Exploring calls with Auri
+
+- The packaged application followed Vue’s `ref` implementation to `createRef` from a resolved stack frame. Invoking **Ask Auri** in Flow pinned `packages/reactivity/src/ref.ts`. Its local checks showed 9 direct and 439 total dependents, matching the Impact view with type-only links included. The first-parent timeline and revision comparison both opened in the shallow Vue checkout.
+- The static call view for Flask’s `src/flask/cli.py:941` included `show_server_banner`. Neither project was executed or shared with a model.
+- The separate `scripts/exploration-smoke.mjs` exercise uses two synthetic commits and a loopback Chat Completions server. It tests preview, opt-in sharing, draft persistence, citation navigation, follow-up context, edit refusal, confirmation and undo. It cannot measure model accuracy or the quality of a suggested change.
+
 ### Reviewing a change
 
 The change brief lists files to review, direct and indirect counts, likely tests, the largest folder groups and index scope. It can be shared as plain text without source excerpts or the absolute checkout path. Folder names do not identify team ownership. A test name does not prove coverage. No tests from the opened project run automatically.
 
 ## Scale and upgrade checks
 
-A separate `node scripts/desktop-scale.mjs` run on Linux x64 with Electron 45.8.2 covered 100,000 generated TypeScript modules. Opening the workspace through its first map took 35.57 seconds. Switching to the top-level architecture took 331 ms. Drilling into one area took 255 ms and switching the resulting 80-node view to 3D took 530 ms. A symbol search through source navigation took 1.35 seconds. Refresh after editing one file took 3.65 seconds, reused 99,999 files and replaced the old search hit. These are single runs including UI automation. Real repositories have different file sizes, languages and graph density.
+A separate `node scripts/desktop-scale.mjs` run on Linux x64 with Electron 45.8.2 covered 100,000 generated TypeScript modules. The packaged app took 35.99 seconds to reach the first map. Switching to the top-level architecture took 423 ms. Drilling into one area took 375 ms and switching the resulting 80-node view to 3D took 598 ms. A symbol search through source navigation took 1.29 seconds. Opening Auri at the cursor through local checks took 592 ms. Following the static flow to a linked function and displaying the knowledge graph took another 907 ms. Both operations use bounded results for one selected location. Refresh after editing one file took 3.71 seconds, reused 99,999 files and replaced the old search hit. These are single runs including UI automation. Real repositories have different file sizes, languages and graph density.
 
 The index schema changed from version 2 to version 3 to retain Python member names and explicit type-only links. Opening a version 2 Flask cache reindexed all 240 files once and increased the resolved import count from 315 to 318. The next open reused all 240 files. The original checkout stayed clean.
 

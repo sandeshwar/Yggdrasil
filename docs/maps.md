@@ -52,3 +52,19 @@ Use the filter icon next to the scope selector to narrow the visible nodes by pa
 **Impact → Choose destination** searches for a directed route in the index, even beyond the loaded neighborhood. Choose **Show path on map** to hide unrelated links and inspect the chain in 2D or 3D. The map displays up to the first 80 files on the path. The complete returned chain is available in the Impact view. To work in reverse, select **Trace** beside an affected file. Back and forward actions retain the map scope.
 
 A truncated scan may miss paths. An import chain shows possible static dependencies. It cannot establish runtime execution order.
+
+## Semantic zoom
+
+Choose **Zoom** to walk the workspace from its root down to individual definitions. The treemap, city and matrix use the same immediate child groups as **Architecture**. Their counts cover indexed files and resolved imports. They exclude unindexed paths and inferred runtime calls.
+
+- **Treemap** uses an area weight of `1 + log₂(file count)` per item. Log scaling leaves room to select small items alongside large folders. Files have a weight of one.
+- **City** projects the same groups as buildings. Each building has a short base. Additional height follows `log₂(1 + incoming imports + outgoing imports)` relative to the busiest visible item. Drag to orbit, use Shift and arrows with a building focused or reset the camera with the circular arrow. Overlapping labels can be hidden.
+- **Matrix** counts imports from each row to each numbered column. The column numbers correspond to the row numbers. Hover a populated cell for both names. Darker fills indicate larger counts within this view. Internal imports are omitted. An empty cell may also represent missing or truncated data.
+
+The **Partial** flag has the same limits as the regular map. Group sizes include files in nested folders. Incoming and outgoing counts sum import occurrences between groups shown at this level. The number of links counts distinct directed pairs. The same file can contribute several import occurrences.
+
+Click a tile, building or row name to enter it. You can also choose an item in the bottom selector and use **Explore**, including items hidden behind other buildings. Scroll up over a tile or building to zoom in. Scroll down to back out. A single trackpad gesture changes one level. The matrix, source pane and long symbol lists keep their usual scrolling. Use the breadcrumb path or the up button to move to a parent.
+
+With the map focused, press an arrow key to reach a child. Further arrows cycle through the children. Enter or + opens the selection. Use − or Backspace to go up a level. The main Back and Forward buttons revisit semantic levels.
+
+The top-right file shortcut jumps from the hierarchy to the workbench's selected file. The file overview lists indexed definitions and shows a source preview when space permits. Choose a symbol to focus its code. **Follow calls** opens the flow explorer at that line. **Open source** switches to the regular source view. Partial details may omit definitions. Files without recognized symbols remain readable.

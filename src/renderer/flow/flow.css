@@ -1,0 +1,247 @@
+.flow {
+  width: 100%;
+  padding: 20px clamp(14px, 3vw, 44px) 40px;
+  --step: 22px;
+}
+.flow header,
+.flow-tabs,
+.flow-controls,
+.flow-root,
+.flow-tree li,
+.flow-relation,
+.flow-revisit {
+  display: flex;
+  align-items: center;
+}
+.flow header {
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.flow-tabs {
+  gap: 2px;
+}
+.flow-tabs button {
+  border: 1px solid transparent;
+  padding: 6px 10px;
+  font-weight: 560;
+}
+.flow-tabs [aria-pressed='true'] {
+  border-color: var(--line);
+  background: var(--panel);
+  color: var(--accent);
+}
+.flow-controls {
+  margin: 16px 0 12px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.flow-controls label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.flow-controls .flow-entry,
+.flow-controls input {
+  flex: 1 1 145px;
+}
+.flow-controls select,
+.flow-controls input {
+  min-width: 0;
+  color: var(--ink);
+  background: var(--panel);
+  padding: 6px 9px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  height: 34px;
+  font-size: 13px;
+}
+.flow-note {
+  margin: 5px 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--dim);
+}
+.flow-note.warning,
+.flow-revisit {
+  color: var(--warning);
+}
+.flow-root,
+.flow-graph {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding: 15px 0 10px;
+}
+.flow-root {
+  border-bottom: 1px solid var(--line);
+  gap: 8px;
+  font: 12px var(--mono);
+  color: var(--dim);
+}
+.flow-target {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+  align-items: stretch;
+  font: 500 13px/1.45 var(--mono);
+  color: var(--ink);
+  padding: 5px;
+}
+.flow-root .flow-target {
+  font-size: 16px;
+  color: var(--accent);
+}
+.flow-target small {
+  color: var(--dim);
+  font: 11px/1.5 var(--mono);
+}
+.flow-tree {
+  list-style: none;
+  padding: 0;
+}
+.flow-tree li {
+  gap: 6px;
+  --level: 0;
+  margin-left: calc(var(--step) * var(--level));
+  position: relative;
+  padding-block: 4px;
+}
+.flow-tree li[data-level='2'] {
+  --level: 1;
+}
+.flow-tree li[data-level='3'] {
+  --level: 2;
+}
+.flow-tree li[data-level='4'] {
+  --level: 3;
+}
+.flow-elbow {
+  align-self: stretch;
+  width: 12px;
+  margin-left: 6px;
+  position: relative;
+}
+.flow-elbow:before {
+  content: '';
+  position: absolute;
+  border-left: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  inset: -5px 0 50% 0;
+}
+.flow-toggle,
+.flow-leaf {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 26px;
+  color: var(--dim);
+}
+.flow-toggle {
+  color: var(--accent);
+}
+.flow-site {
+  color: var(--accent);
+  font: 11px var(--mono);
+  padding: 6px;
+  white-space: nowrap;
+}
+.flow-site span,
+.flow-revisit {
+  font:
+    12px 'Hanken Grotesk Variable',
+    system-ui,
+    sans-serif;
+}
+.flow-revisit {
+  gap: 4px;
+}
+.flow-site span {
+  color: var(--dim);
+}
+.flow-missing {
+  margin-top: 12px;
+}
+.flow-missing summary {
+  padding-inline: 0 6px;
+}
+.flow-relation {
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  padding: 4px 0;
+  color: var(--dim);
+}
+.flow-relation .flow-site {
+  flex-direction: column;
+  flex-basis: 68px;
+  gap: 2px;
+}
+.flow-graph > .small {
+  margin-top: 14px;
+}
+@container (max-width: 570px) {
+  .flow {
+    --step: 12px;
+    padding-inline: 12px;
+  }
+  .flow-tree li,
+  .flow-relation,
+  .flow-controls {
+    gap: 4px;
+  }
+  .flow-elbow {
+    width: 6px;
+    margin-left: 2px;
+  }
+  .flow-site {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .flow-target {
+    font-size: 12px;
+  }
+  .flow-controls .flow-entry {
+    flex-basis: 100%;
+  }
+  .flow-relation .flow-site {
+    flex-basis: 55px;
+  }
+  .flow-revisit {
+    font-size: 11px;
+  }
+}
+
+.flow-unresolved {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.flow-unresolved .file-link {
+  min-width: 0;
+}
+.flow-root .flow-ask {
+  font-family: 'Hanken Grotesk Variable', system-ui, sans-serif;
+}
+.flow .flow-ask.icon {
+  color: var(--dim);
+}
+.flow .flow-ask.icon:is(:hover, :focus-visible) {
+  color: var(--accent);
+}
+@container (max-width: 410px) {
+  .flow-tree li {
+    gap: 1px;
+  }
+  .flow-tree .flow-revisit {
+    font-size: 10px;
+  }
+  .flow-root {
+    flex-wrap: wrap;
+  }
+}
