@@ -76,3 +76,9 @@ These are trusted build-time extension points. Worker threads protect responsive
 The query protocol now exposes versioned neighborhood graphs, local inspections, merge-base comparisons and first-parent history. Both index adapters supply bounded source and detail reads to the graph engine. The desktop Git reader stays in the workspace worker. Trace recordings are parsed in a separate browser worker. Semantic maps and symbol removal scenarios reuse the existing index.
 
 [Auri](auri.md) has a separate optional preload bridge. The main process validates the request, binds a proposed edit to the active session and stages at most one exact change. Only the main process handles provider traffic and file replacement. The CLI has read-only analysis commands. The browser does not expose the model bridge.
+
+## Feature investigations and team handoff
+
+`investigate` runs against a small search, detail and source interface in both workers and the CLI. It issues bounded literal searches, ranks unique files, adds direct neighbors and scans a limited source sample for repeated blocks. The result contains locations and metadata. Source previews use a separate indexed query. Attached lines are read-only context and the desktop controller verifies them against the active workspace before a request. An attachment cannot authorize an edit.
+
+The Activity worker validates imported logs and passes only supported fields to the renderer. Auri outcomes are kept in a separate per-workspace memory buffer across refresh, with no model payloads. The notebook persists portable discussion events independently. Offline merges use identifiers and parent links to preserve concurrent replies. Neither names in logs nor discussion authors are authenticated identities.

@@ -1,3 +1,4 @@
+import { investigate } from '../../shared/investigate.js';
 import { inspect } from '../../shared/inspection.js';
 import { knowledge } from '../../shared/knowledge.js';
 import { symbolPathRank } from '../../shared/search.js';
@@ -226,6 +227,15 @@ export class MemoryIndex implements GraphSource {
     switch (q.type) {
       case 'list':
         return this.children.get(q.dir)?.slice(q.offset, q.offset + PAGE_SIZE) ?? [];
+      case 'investigate':
+        return investigate(
+          {
+            search: (mode, term, limit) => this.search(mode, term).slice(0, limit),
+            detail: (path) => this.execute({ type: 'detail', path }) as Detail,
+            readSource: (path) => this.file(path).body,
+          },
+          q.query,
+        );
       case 'inspect':
         return inspect(
           {

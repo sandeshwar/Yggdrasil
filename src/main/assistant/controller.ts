@@ -40,6 +40,17 @@ export class AssistantController {
     };
     try {
       await session.query({ type: 'detail', path: req.path });
+      for (const item of req.attachments ?? []) {
+        check();
+        const contents = (await session.query({
+          type: 'source',
+          path: item.path,
+          start: item.start,
+          count: item.text.split('\n').length,
+        })) as string[];
+        if (contents.join('\n') !== item.text)
+          throw new Error('Attached lines changed. Refresh and select them again.');
+      }
       let original = '';
       if (req.excerpt) {
         const count = req.excerpt.split('\n').length;

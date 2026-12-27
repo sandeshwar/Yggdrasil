@@ -1,8 +1,16 @@
+import { record } from './recording';
 import { useState, useEffect, useRef } from 'react';
 import { ArrowUpRight, ChevronRight, Undo2, Send, Square, FileCode2 } from 'lucide-react';
-import { systemPrompt, type Answer, type Connection } from '../../shared/assistant';
+import {
+  systemPrompt,
+  type Answer,
+  type Connection,
+  type Attachment,
+  type Reference,
+} from '../../shared/assistant';
 import type { Detail, Workspace } from '../../shared/platform';
-import { api, type Go, message, number, Pending, useQuery } from '../ui';
+import { Research } from './Research';
+import { api, download, type Go, message, number, Pending, useQuery } from '../ui';
 import './assistant.css';
 
 const tasks = {
@@ -19,6 +27,7 @@ const tasks = {
 };
 type Reply = { path: string; line: number; question: string; answer: Answer };
 type Props = {
+  selection: Reference;
   task?: keyof typeof tasks;
   workspace: Workspace;
   detail: Detail;
@@ -43,12 +52,16 @@ export default function Assistant({
   connection,
   configure,
   task,
+  selection,
   comparison,
 }: Props) {
   const bridge = api().assistant;
   const path = detail.path;
   const [history, setHistory] = useState(() => replies.get(workspace) ?? []);
   const [question, setQuestion] = useState(tasks[task ?? 'Explain']);
+  const [attachments, attach] = useState<Attachment[]>([]);
+  const [search, runSearch] = useState<{ term: string }>();
+  const composer = useRef<HTMLTextAreaElement>(null);
   const [count, setCount] = useState(80);
   const [start, setStart] = useState(Math.max(1, Math.min(line, detail.lines) - 20));
   const [shareCode, includeCode] = useState(false);
@@ -62,6 +75,7 @@ export default function Assistant({
   const [saving, setSaving] = useState(false);
   const [error, fail] = useState('');
   const [answer, show] = useState<Answer>();
+  const [generation, setGeneration] = useState(0);
   const [asked, setAsked] = useState('');
   const [undo, last] = useState<string>();
   const report = useQuery({ type: 'inspect', path });
@@ -170,18 +184,22 @@ export default function Assistant({
         prompt: question,
         evidence,
         excerpt,
+        ...(attachments.length ? { attachments } : {}),
       });
+      record(workspace, result.suggestion ? 'suggested' : 'answered', path, line);
       const updated = [
         { path, line, question, answer: { answer: result.answer, findings: result.findings } },
         ...history.slice(0, 11),
       ];
       replies.set(workspace, updated);
       setHistory(updated);
+      setGeneration((n) => n + 1);
       show(result);
       setAsked(question);
       includePrevious(false);
       requestAnimationFrame(() => output.current?.scrollIntoView({ block: 'nearest' }));
     } catch (e) {
+      record(workspace, 'interrupted', path, line);
       fail(message(e));
       show(undefined);
       includePrevious(false);
@@ -191,10 +209,12 @@ export default function Assistant({
   }
   async function save(revert: boolean) {
     if (!bridge || busy || saving) return;
+    const file = revert ? (undo ?? path) : path;
     setSaving(true);
     fail('');
     try {
       const applied = revert ? await bridge.undo(workspace.id) : await bridge.apply(answer!.suggestion!.id);
+      record(workspace, !applied ? 'declined' : revert ? 'restored' : 'applied', file);
       if (applied) {
         replies.delete(workspace);
         show(undefined);
@@ -203,6 +223,7 @@ export default function Assistant({
         refresh();
       }
     } catch (e) {
+      record(workspace, 'blocked', file);
       fail(message(e));
     } finally {
       setSaving(false);
@@ -210,6 +231,7 @@ export default function Assistant({
   }
   function changeEndpoint(next: Connection) {
     configure(next);
+    attach([]);
     includeCode(false);
     includePrevious(false);
     approveStack('');
@@ -273,6 +295,19 @@ export default function Assistant({
               <Undo2 size={14} /> Undo last edit
             </button>
           )}
+          <Research
+            selection={selection}
+            go={go}
+            model={!!bridge}
+            locked={locked}
+            search={search}
+            attachments={attachments}
+            update={attach}
+            draft={(value) => {
+              setQuestion(value);
+              composer.current?.focus();
+            }}
+          />
           {!bridge ? (
             <p>
               Model connections and reviewed edits are available in the desktop app. Local checks run in this
@@ -317,7 +352,7 @@ export default function Assistant({
                   </label>
                   <p>
                     Use a local server or trusted HTTPS endpoint. Settings are in memory until refresh or
-                    workspace change.
+                    workspace change. Review → Activity keeps request outcomes and relative paths in memory.
                   </p>
                   <button className="small" onClick={() => changeEndpoint(initial)}>
                     Clear settings
@@ -333,6 +368,7 @@ export default function Assistant({
                   ))}
                 </div>
                 <textarea
+                  ref={composer}
                   aria-label="Ask Auri"
                   rows={4}
                   maxLength={8000}
@@ -412,7 +448,14 @@ export default function Assistant({
                   <summary>
                     Preview request{' '}
                     <em>
-                      {number(evidence.length + excerpt.length + question.length + systemPrompt.length)} chars
+                      {number(
+                        evidence.length +
+                          excerpt.length +
+                          question.length +
+                          systemPrompt.length +
+                          attachments.reduce((n, a) => n + a.text.length, 0),
+                      )}{' '}
+                      chars
                     </em>
                   </summary>
                   <pre>
@@ -424,6 +467,7 @@ export default function Assistant({
                         path,
                         startLine: shareCode ? start : 1,
                         excerpt,
+                        ...(attachments.length ? { attachments } : {}),
                         evidence: JSON.parse(evidence),
                       },
                       null,
@@ -473,7 +517,7 @@ export default function Assistant({
                   onClick={() => {
                     setQuestion('');
                     includePrevious(true);
-                    output.current?.closest('.auri')?.querySelector('textarea')?.focus();
+                    composer.current?.focus();
                   }}
                 >
                   Follow up
@@ -508,6 +552,56 @@ export default function Assistant({
                   </div>
                 </div>
               ))}
+              {!!answer.verification?.length && (
+                <div className="auri-verify" key={generation}>
+                  <h3>Verification plan</h3>
+                  {answer.verification.map((step, i) => (
+                    <label key={i} className="wrap">
+                      <input type="checkbox" />
+                      {step}
+                    </label>
+                  ))}
+                  <p>Suggested checks. Mark them as you verify the change.</p>
+                </div>
+              )}
+              {!!answer.searches?.length && (
+                <div className="auri-searches">
+                  <h3>Search for more evidence</h3>
+                  <p>These suggestions run locally. You choose any additional lines to share.</p>
+                  {answer.searches.map((term) => (
+                    <button
+                      key={term}
+                      className="auri-link"
+                      disabled={locked}
+                      onClick={() => runSearch({ term })}
+                    >
+                      Search for {term}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button
+                className="small"
+                onClick={() =>
+                  download(
+                    'auri-findings.txt',
+                    [
+                      'Auri · ' + path + ' L' + line,
+                      'Model output. Verify before sharing.',
+                      '',
+                      answer.answer,
+                      ...answer.findings.map(
+                        (f) => '\n' + f.path + ':' + f.line + ' · ' + f.title + '\n' + f.detail,
+                      ),
+                      ...(answer.verification?.length
+                        ? ['', 'Suggested checks', ...answer.verification.map((item) => '- ' + item)]
+                        : []),
+                    ].join('\n'),
+                  )
+                }
+              >
+                Save findings
+              </button>
               {answer.note && <p className="warning wrap">{answer.note}</p>}
               {answer.suggestion && (
                 <div className="auri-change">

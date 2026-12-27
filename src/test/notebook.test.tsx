@@ -5,10 +5,13 @@ import {
   decode,
   encode,
   maxBytes,
+  mergeSteps,
+  readExport,
   move,
   workspaceKey,
   type Step,
 } from '../renderer/investigations/steps';
+import { post, threads } from '../renderer/investigations/threads';
 import { Notebook } from '../renderer/investigations/Notebook';
 import type { Platform, Workspace } from '../shared/platform';
 import type { Location } from '../renderer/navigation';
@@ -79,6 +82,82 @@ describe('investigation snapshots', () => {
       Object.assign(parsed.steps[0].location, patch);
       expect(() => decode(workspace.id, JSON.stringify(parsed))).toThrow();
     }
+  });
+  it('supports v1 snapshots while keeping portable files behind explicit opt-in', () => {
+    const one = JSON.stringify({ format: 'investigations-v1', workspace: workspace.id, steps: [step] });
+    expect(decode(workspace.id, one)[0].name).toBe(step.name);
+    const portable = encode(null, [step]);
+    expect(portable).not.toContain(workspace.id);
+    expect(() => decode(workspace.id, portable)).toThrow();
+    expect(readExport(workspace.id, portable, true).portable).toBe(true);
+    expect(() => readExport('other', one, true)).toThrow();
+    const shared = encode(null, [
+      {
+        ...step,
+        location: {
+          ...current,
+          view: 'Review',
+          activity: true,
+          timeline: true,
+          reviewRange: { base: 'private', head: 'private' },
+        },
+      },
+    ]);
+    expect(shared).not.toContain('private');
+    expect(readExport(workspace.id, shared, true).steps[0].location).toMatchObject({
+      activity: true,
+      timeline: false,
+    });
+  });
+  it('retains unseen replies during concurrent resolution and merges both orders idempotently', () => {
+    const first = post('Sam', 'comment', 'Is this covered?');
+    const thread = threads([first])[0];
+    const reply = { ...post('Jan', 'comment', 'One test still fails', thread), at: first.at - 5000 };
+    const resolve = post('Sam', 'resolve', '', thread);
+    const left = { ...step, discussion: [first, resolve] };
+    const right = { ...step, discussion: [first, reply] };
+    const merged = mergeSteps([left], [right]);
+    expect(merged.events).toBe(1);
+    expect(merged.steps).toEqual(mergeSteps([right], [left]).steps);
+    expect(mergeSteps(merged.steps, [left]).events).toBe(0);
+    const combined = threads(merged.steps[0].discussion)[0];
+    expect(combined.resolved).toBe(false);
+    const done = post('Sam', 'resolve', '', combined);
+    const out = mergeSteps(
+      [{ ...step, discussion: [...combined.events, done] }],
+      [{ ...right, note: 'changed' }],
+    );
+    expect(threads(out.steps[0].discussion)[0].resolved).toBe(true);
+    expect(out.differences).toBe(1);
+    expect(out.steps[0].note).toEqual(step.note);
+    expect(left.discussion).toHaveLength(2);
+  });
+  it('rejects malformed chains, duplicate IDs, unsafe text and conflicting immutable anchors', () => {
+    const first = post('Sam', 'comment', 'Thanks');
+    const other = post('Jan', 'comment', 'Question');
+    const reply = post('Jan', 'comment', 'Reply', threads([first])[0]);
+    const local = { ...step, discussion: [first] };
+    for (const discussion of [
+      [first, first],
+      [reply],
+      [reply, first],
+      [first, other, { ...reply, parents: [first.id, other.id] }],
+      [{ ...first, id: step.id }],
+      [{ ...first, at: 1e24 }],
+      [{ ...first, text: 'spoof\u202E' }],
+      [{ ...first, author: ' ' }],
+      [{ ...first, action: 'bogus' }],
+    ]) {
+      expect(() => encode(null, [{ ...step, discussion } as Step])).toThrow();
+    }
+    expect(() => mergeSteps([local], [{ ...local, discussion: [{ ...first, text: 'forged' }] }])).toThrow(
+      /Conflicting/,
+    );
+    expect(() => mergeSteps([local], [{ ...local, location: { ...current, line: 22 } }])).toThrow(
+      /Conflicting/,
+    );
+    const extra = { ...local, discussion: [{ ...first, secret: 'top-secret' }] };
+    expect(encode(null, [extra])).not.toContain('top-secret');
   });
   it('moves steps without changing the original list', () => {
     const second = { ...step, id: '3'.repeat(32) };
@@ -152,6 +231,58 @@ describe('guided tours', () => {
       fireEvent.click(screen.getAllByTitle('Remove step')[1]);
       fireEvent.click(screen.getByText('Remove'));
       expect(screen.queryByText('Overview')).toBeNull();
+    },
+  );
+  it('manages a discussion, then hands only the selected position to Auri', { timeout: 12000 }, async () => {
+    const options = props();
+    const { unmount } = render(<Notebook {...options} />);
+    add('Entry');
+    const click = (text: string) => fireEvent.click(screen.getByText(text));
+    const fill = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    click('Discuss');
+    fill('Comment', 'Initial question');
+    expect(screen.getByText('Start thread')).toBeDisabled();
+    fill('Your name', 'Jane');
+    click('Start thread');
+    click('Reply');
+    fill('Reply text', 'See file');
+    click('Post reply');
+    click('Resolve');
+    expect(screen.getByText('0 open · 1 resolved')).toBeVisible();
+    click('Reopen');
+    unmount();
+    render(<Notebook {...options} />);
+    click('1 open · 0 resolved');
+    expect(screen.getByText('Initial question')).toBeVisible();
+    expect(screen.getByText('See file')).toBeVisible();
+    click('Ask Auri');
+    await waitFor(() => expect(options.go).toHaveBeenCalledWith(current.path, 'Assist', 10));
+    expect(options.close).toHaveBeenCalledOnce();
+  });
+  it(
+    'requires confirmation for portable notebooks and imports all anchors or none',
+    { timeout: 12000 },
+    async () => {
+      const options = props();
+      render(<Notebook {...options} />);
+      const text = encode(null, [
+        step,
+        { ...step, id: 'a'.repeat(32), location: { ...current, view: 'Source', line: 80 } },
+      ]);
+      fireEvent.change(screen.getByLabelText('Import investigation file'), {
+        target: { files: [{ size: text.length, text: async () => text }] },
+      });
+      const confirm = await screen.findByText('Import copy');
+      expect(query).not.toHaveBeenCalled();
+      fireEvent.click(confirm);
+      expect(await screen.findByRole('status')).toHaveTextContent('Missing file or line');
+      expect(localStorage.length).toEqual(0);
+      query.mockResolvedValue({ lines: 200 });
+      fireEvent.click(confirm);
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Steps added · 2'));
+      expect(options.go).not.toHaveBeenCalled();
+      expect(options.restore).not.toHaveBeenCalled();
     },
   );
   it('keeps browser steps ephemeral and blocks stale paths', { timeout: 12000 }, async () => {

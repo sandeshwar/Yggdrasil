@@ -12,6 +12,7 @@ const usage = `Usage: node scripts/yggdrasil.mjs <workspace> <command> [argument
   detail <file>                        Symbols, imports and direct dependents
   source <file> [line]                 Source lines starting at line 1 by default
   search <files|symbols|text> <query>  Literal search (text needs 3 characters)
+  investigate <query>                  Ranked feature matches, linked tests and repeated blocks
   inspect <file>                       Local diagnostics and duplicate block candidates
   knowledge <file> [line]              Bounded symbol, import and static call graph
   timeline [head] [limit]              First-parent commit timeline (1–100)
@@ -92,6 +93,7 @@ async function main() {
   const [workspace, command, ...args] = positionals;
   const arity = new Map([
     ['timeline', [0, 2]],
+    ['investigate', [1, 1]],
     ['inspect', [1, 1]],
     ['knowledge', [1, 2]],
     ['review', [0, 3]],
@@ -130,6 +132,7 @@ async function main() {
   const { WorkspaceIndex } = await import(moduleURL.href);
   const { report } = await import('../dist-electron/main/shared/reports/index.js');
   const { impact, trace } = await import('../dist-electron/main/shared/traversal.js');
+  const { investigate } = await import('../dist-electron/main/shared/investigate.js');
   const { inspect } = await import('../dist-electron/main/shared/inspection.js');
   const { knowledge } = await import('../dist-electron/main/shared/knowledge.js');
   const { timeline } = await import('../dist-electron/main/main/analysis/timeline.js');
@@ -147,6 +150,7 @@ async function main() {
     }
     const result = {
       summary: () => summary,
+      investigate: () => investigate(index, first),
       inspect: () => inspect(index, first),
       knowledge: () => {
         const q = {

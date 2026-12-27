@@ -39,7 +39,7 @@ export type Network = ReturnType<typeof topology>;
 
 // Collapse strongly connected components before ranking the resulting DAG.
 // This keeps mutual imports at the same depth without losing either link.
-export function ranks({ nodes, outgoing }: Network) {
+export function components({ nodes, outgoing }: Network) {
   const indices: number[] = [],
     low: number[] = [],
     group: number[] = [],
@@ -66,6 +66,12 @@ export function ranks({ nodes, outgoing }: Network) {
   nodes.forEach((_, i) => {
     if (indices[i] === undefined) visit(i);
   });
+  return { group, count };
+}
+
+export function ranks(net: Network) {
+  const { outgoing } = net;
+  const { group, count } = components(net);
   const edges = Array.from({ length: count }, () => new Set<number>());
   outgoing.forEach((links, i) => {
     for (const j of links) if (group[i] !== group[j]) edges[group[i]].add(group[j]);

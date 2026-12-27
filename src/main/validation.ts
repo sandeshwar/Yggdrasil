@@ -41,6 +41,15 @@ export function validate(value: unknown): asserts value is Query {
         )
           return;
         break;
+      case 'investigate':
+        if (
+          typeof q.query === 'string' &&
+          q.query.trim() &&
+          q.query.length <= 256 &&
+          !/[\x00-\x1f]/.test(q.query)
+        )
+          return;
+        break;
       case 'inspect':
       case 'detail':
       case 'history':

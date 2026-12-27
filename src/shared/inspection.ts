@@ -18,7 +18,7 @@ export interface Inspection {
 // Bounded exact windows after trimming line edges. Keep line numbers and
 // compare the actual text so repeated boilerplate is easy to verify.
 const windowSize = 6;
-function windows(source: string) {
+export function codeWindows(source: string) {
   const result = new Map<string, number>();
   let repeated: { line: number; otherLine: number } | undefined;
   const lines = source.split(/\r\n?|\n/, 3001);
@@ -51,7 +51,7 @@ export function inspect(index: KnowledgeIndex & Neighbors, path: string): Inspec
     if (item.target && !item.typeOnly) seen.add(item.specifier);
   }
   const source = index.readSource(path);
-  const own = windows(source);
+  const own = codeWindows(source);
   const paths = related(detail);
   const duplicates: Inspection['duplicates'] = [];
   if (own.repeated) duplicates.push({ path, ...own.repeated, length: windowSize });
@@ -76,7 +76,7 @@ export function inspect(index: KnowledgeIndex & Neighbors, path: string): Inspec
     }
     filesChecked++;
     budget -= new TextEncoder().encode(body).byteLength;
-    const candidate = windows(body);
+    const candidate = codeWindows(body);
     if (candidate.partial) partial = true;
     for (const [text, line] of candidate.result) {
       const match = own.result.get(text);

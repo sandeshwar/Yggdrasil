@@ -114,6 +114,7 @@ export function AuriDock({
             detail={detail.data}
             line={target.line}
             comparison={target.comparison}
+            selection={selection}
             task={target.task}
             stackText={stackText}
             go={go}

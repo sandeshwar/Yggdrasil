@@ -1,3 +1,4 @@
+import { investigate } from '../shared/investigate.js';
 import { timeline } from './analysis/timeline.js';
 import { inspect } from '../shared/inspection.js';
 import { knowledge } from '../shared/knowledge.js';
@@ -30,6 +31,8 @@ function report(progress: Progress) {
 
 function execute(q: Query): Results[keyof Results] {
   switch (q.type) {
+    case 'investigate':
+      return investigate(index, q.query);
     case 'inspect':
       return inspect(index, q.path);
     case 'knowledge':

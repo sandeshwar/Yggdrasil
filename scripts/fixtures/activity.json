@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "title": "Counter change review",
+  "events": [
+    { "at": "2026-01-05T09:00:00Z", "actor": "Builder", "action": "read", "path": "src/App.tsx", "line": 10, "outcome": "ok", "summary": "Located the counter in the application." },
+    { "at": "2026-01-05T09:00:06Z", "actor": "Builder", "action": "read", "path": "src/hooks.ts", "line": 3, "outcome": "ok", "summary": "Checked the increment and decrement handlers." },
+    { "at": "2026-01-05T09:00:21Z", "actor": "Builder", "action": "edit", "path": "src/Counter.tsx", "line": 12, "outcome": "ok", "summary": "Separated the count label from the rendering logic." },
+    { "at": "2026-01-05T09:00:26Z", "actor": "Verifier", "action": "test", "path": "src/Counter.tsx", "line": 12, "outcome": "failed", "summary": "Rendering check failed. The format helper was missing." },
+    { "at": "2026-01-05T09:00:42Z", "actor": "Builder", "action": "create", "path": "src/format.ts", "line": 1, "outcome": "ok", "summary": "Added a count formatter." },
+    { "at": "2026-01-05T09:00:48Z", "actor": "Reviewer", "action": "edit", "path": "src/Counter.tsx", "line": 2, "outcome": "ok", "summary": "Corrected the import in the counter." },
+    { "at": "2026-01-05T09:00:57Z", "actor": "Verifier", "action": "test", "path": "src/Counter.tsx", "line": 12, "outcome": "ok", "summary": "The counter rendered the expected count label." },
+    { "at": "2026-01-05T09:01:08Z", "actor": "Reviewer", "action": "review", "path": "src/Counter.tsx", "line": 6, "outcome": "ok", "summary": "The component still manages two counters. Confirm this is intentional." }
+  ]
+}

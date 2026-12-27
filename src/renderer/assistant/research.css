@@ -1,0 +1,92 @@
+.auri-research {
+  margin-block: 10px 16px;
+}
+.auri-research form,
+.research-lead,
+.research-actions,
+.research-current {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.auri-research form {
+  margin: 4px 0 10px;
+}
+.research-current button {
+  max-width: 100%;
+  font-size: 13px;
+  color: var(--accent);
+  padding-block: 4px;
+}
+.auri-research .research-jump {
+  flex: 1;
+  min-width: 0;
+  align-items: flex-start;
+  text-align: left;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 2px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.auri-research .research-jump small {
+  font-family: inherit;
+  font-size: 12px;
+  margin: 0;
+}
+.research-lead {
+  border-top: 1px solid var(--line);
+}
+.research-results {
+  max-height: min(44vh, 480px);
+  margin-bottom: 10px;
+}
+.research-results h4 {
+  margin: 12px 0 5px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.research-actions {
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.research-preview,
+.research-attached {
+  padding: 10px;
+  background: var(--raised);
+  margin: 10px 0;
+  font-size: 13px;
+}
+.research-preview strong {
+  max-width: calc(100% - 42px);
+}
+.research-preview pre {
+  max-height: 200px;
+}
+.research-attached .spread {
+  margin-bottom: 6px;
+}
+.auri-research .research-attached p {
+  margin: 2px 0;
+}
+.auri-research + .auri-connect {
+  border-top: none;
+  margin-top: -16px;
+}
+.auri .auri-verify label {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+  margin-block: 7px;
+}
+.auri .auri-verify input {
+  flex-shrink: 0;
+}
+.auri .auri-searches button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+  color: var(--accent);
+}

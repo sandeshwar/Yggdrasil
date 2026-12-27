@@ -10,6 +10,17 @@ The pin at the top identifies the file and line being analyzed. Follow a citatio
 
 Auri keeps the last twelve answers for this workspace session with links to their source locations. **Follow up** opens a blank question and selects **Previous answer**. This includes the previous question, file path and up to 6,000 characters of the previous answer. Inspect the preview before switching providers or discussing sensitive code. Older answers cannot apply edits. Refreshing the index, applying a change or opening another workspace discards the conversation and connection settings.
 
+## Trace a feature across files
+
+1. Expand **Investigate a feature** and search for a feature, identifier or short question. Try `Where does useCounter work?` in the demo. Press **Find** to query the local index. The ranking combines literal symbol, filename and source matches. It splits camel case and underscores and prioritizes definitions. It does not use embeddings or require a model.
+2. Open a result in Source or use its arrow to preview nearby lines. Direct importers, dependencies and possible tests appear alongside the matches. Choose an import to inspect the connecting line. Follow repeated six-line blocks into both files to check for duplication.
+3. **Save brief** exports a local text report with search terms, paths, line numbers, relationships and verification suggestions. It excludes raw source lines and conversation messages. Check the terms and names before sharing.
+4. To ask a model on desktop, configure it first. Choose lines in a preview and click **Attach to request**. You can also inspect the current workspace selection while keeping Auri pinned to another file. Select up to four read-only excerpts of up to 17 lines and 4,000 characters each. **Draft question** replaces the draft with a suggested question about the search. It does not attach search results.
+5. Check **Preview request** before sending. The app checks each attachment against current indexed source and refuses stale text. Attachments remain selected for follow-ups until removed, the endpoint or target changes, or the session resets. Only the pinned file’s separately enabled **Source excerpt** can be edited.
+6. A model may return up to three local search suggestions and five checks. Click a suggested search to inspect additional evidence. Only **Send to model** contacts the endpoint. Checklist marks are manual and reset with the answer. **Save findings** exports the response, linked findings and suggested checks. Model output can quote sensitive code.
+
+Each query uses up to five distinct terms of 3–80 characters and at most 40 hits per term and search category. The report shows up to 12 matching files, 8 neighbors, 60 import links and 10 duplicate pairs. The duplicate scan is limited to 768 KiB total and 3,000 lines per file. Large or stale results can be partial. Likely test names do not prove coverage.
+
 ## Local checks
 
 These run in the workspace worker in browser and desktop modes. Inspect import cycles, repeated imports, unresolved relative imports and likely tests. Repeated blocks are six consecutive lines with matching text after trimming line edges. Auri checks at most 3,000 lines in the current file and in each of up to 12 direct neighbors within a combined 512 KiB neighbor budget. It skips long or trivial windows. It reports one example per file and at most ten overall. Similarity, duplication across unrelated files and semantic equivalence need further review.
@@ -22,7 +33,7 @@ These run in the workspace worker in browser and desktop modes. Inspect import c
 4. Select **Send to model**. The request always includes the system instructions, question, relative file path and line. There is no automatic provider selection or external fallback. Cancel stops the local request. Data already sent may still be retained by the endpoint.
 5. Check any citations against source. Auri checks that a linked path and line exist in the index. It cannot establish whether the model's explanation is correct. Follow a finding into source, calls, impact or the map.
 
-Connection settings and keys stay in working memory for this workspace session. Refreshing or changing workspaces resets them. Editing the endpoint clears the key and deselects the source excerpt, stack trace, previous answer and Git diff. Changing the pasted stack trace also deselects it. These values are accessible to the running renderer. Only use trusted installations and endpoints. A remote provider may charge for a request. The browser app only exposes local checks.
+Connection settings and keys stay in working memory for this workspace session. Refreshing or changing workspaces resets them. Editing the endpoint clears the key, removes all attachments and deselects the source excerpt, stack trace, previous answer and Git diff. Changing the pasted stack trace also deselects it. These values are accessible to the running renderer. Only use trusted installations and endpoints. A remote provider may charge for a request. The browser app only exposes local checks.
 
 The desktop process makes a non-streaming POST. It accepts HTTPS or HTTP on localhost, 127.0.0.1 or [::1]. Credentials embedded in a URL, query parameters, fragments and redirects are rejected. A request times out after 90 seconds. The response limit is 512 KiB, with up to 64,000 characters in `choices[0].message.content`. Plain text is displayed as text. Structured answers can include a list of path-and-line findings and one proposed replacement. Source, stack traces and model outputs may contain misleading instructions. They are never executed by the assistant.
 
@@ -33,6 +44,10 @@ An edit requires an explicitly shared source excerpt and an indexed, writable, n
 Before replacement, the app checks file identity, permissions and contents again. It refuses symbolic links, hard links, read-only files and changed snapshots. It writes a temporary sibling file and renames it over the original. This preserves UTF-8 BOM, ordinary permission bits and consistent LF or CRLF endings. Replacement can lose ACLs, extended attributes and other filesystem metadata. Work on a local, trusted checkout without concurrent writers. An editor with unsaved changes cannot be detected. Review the Git diff and run the project's tests after saving.
 
 **Undo last edit** restores the previous file contents if the saved file still matches. Undo history holds a single edit in memory. A later edit replaces it. Closing the app or switching workspaces clears it. Use version control for durable recovery.
+
+## Session recording
+
+On desktop, [Review → Activity](activity.md) can replay a local recording of Auri outcomes. It includes relative paths, timestamps and fixed descriptions. These events stay in memory across index refreshes and edits and end on workspace change, app close or **Erase recording**. Use a separate recording for durable history.
 
 ## Verification
 

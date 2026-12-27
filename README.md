@@ -4,6 +4,8 @@ Yggdrasil is a local code explorer for investigating unfamiliar repositories and
 
 The desktop app keeps a persistent SQLite index. The browser keeps a smaller workspace in memory. Both expose the same file maps, impact analysis and source navigation. The CLI provides JSON for scripts and coding agents.
 
+See the [feature tracker](docs/roadmap.md) for current capabilities, limits and planned work.
+
 ## Start here
 
 Use Node 24.12 or newer with SQLite FTS5, npm, Git and a desktop supported by Electron 45. Node 24 is the tested release line.
@@ -23,6 +25,12 @@ For [browser mode](docs/browser.md), use `npm run dev:renderer` after `npm ci`. 
 Open **Auri** in the workspace header or press **⌘ J** on macOS or **Ctrl J** on Windows and Linux. Start from a symbol, call site, matching stack frame, impacted file or review patch. Keep the panel beside the code as you follow evidence, or expand it to review a fix.
 
 Try it without an account. In the demo, open `src/format.ts` and choose **Ask Auri**. Inspect linked tests, incoming dependencies and repeated code. Desktop users can connect a local or hosted model to diagnose a failure, review a change or propose an edit. [Connect a model and review how edits work](docs/auri.md).
+
+### Trace a feature across files
+
+Open **Auri → Investigate a feature** in the demo and search for `useCounter`. Inspect the matching definition and its callers. **Save brief** downloads the paths, line numbers, import links and checks to perform. On desktop you can select exact read-only excerpts from multiple files for a model request.
+
+Use **Map → Lenses** to find coupled files, cycles or test links in the visible graph. In desktop **Review → Activity**, try [the sample agent session](scripts/fixtures/activity.json) and choose **Next failure**. Open a saved investigation to discuss a step and hand off a [portable copy](docs/investigations.md).
 
 ## Appearance
 

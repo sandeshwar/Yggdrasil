@@ -23,6 +23,8 @@ const server = createServer(async (req, res) => {
   received.push({ payload: JSON.parse(data), auth: req.headers.authorization });
   const content = JSON.stringify({
     answer: 'Check the price multiplier.',
+    searches: ['cart'],
+    verification: ['Check cart totals.'],
     findings: [{ title: 'Example', detail: 'Verify unit price.', path: 'price.ts', line: 2 }],
     edit: { before, after, reason: 'Use the new unit price.' },
   });
@@ -77,6 +79,19 @@ try {
   const tab = (name) => page.locator('.tabs').getByText(name, { exact: true }).click();
   const button = (name) => page.getByRole('button', { name, exact: true });
   await page.locator('.ym-card').first().waitFor();
+  await button('Map lenses').click();
+  await button('Coupling').click();
+  await page.locator('.ym-lens-result').first().waitFor();
+  await capture('coupling');
+  await page.getByTitle('Close lenses').click();
+  await button('3D').click();
+  await page.locator('.ym-scene[data-lens="coupling"] .ym-orb').first().waitFor();
+  await button('Map lenses').click();
+  await button('Test links').click();
+  await capture('links-3d');
+  await button('Language').click();
+  await page.getByTitle('Close lenses').click();
+  await button('2D').click();
   await tab('Flow');
   await page.locator('.flow-tree').getByText('titleCase', { exact: true }).waitFor();
   await capture('flow');
@@ -104,6 +119,16 @@ try {
   await page.getByLabel('Step name').fill('Trace the demo');
   await button('Add step').click();
   await page.getByText('Trace the demo', { exact: true }).first().waitFor();
+  await button('Discuss').click();
+  await page.getByLabel('Your name').fill('Reviewer');
+  await page.getByLabel('Comment', { exact: true }).fill('Verify the call path.');
+  await button('Start thread').click();
+  await button('Reply').click();
+  await page.getByLabel('Reply text').fill('Confirmed the source line.');
+  await button('Post reply').click();
+  await button('Resolve').click();
+  await button('Reopen').waitFor();
+  await capture('discussion');
   await page.keyboard.press('Escape');
   await button('Knowledge graph').click();
   await page.locator('.flow-graph').waitFor();
@@ -121,6 +146,17 @@ try {
   await button('Clear trace').click();
   await page.locator('.recorded-row').first().waitFor({ state: 'detached' });
   await button('Knowledge graph').click();
+  await tab('Review');
+  await button('Activity').click();
+  await page.getByLabel('Open activity log').setInputFiles('scripts/fixtures/activity.json');
+  await page.getByText('Counter change review', { exact: true }).waitFor();
+  await button('Next failure').click();
+  await page.getByText(/Rendering check failed/).waitFor();
+  await capture('activity');
+  await page.locator('.activity').getByText('Ask Auri', { exact: true }).click();
+  await page.locator('.auri-pin').filter({ hasText: 'src/Counter.tsx' }).waitFor();
+  await page.getByTitle('Hide Auri').click();
+  await button('Clear log').click();
   await tab('Zoom');
   await button('City').click();
   await page.locator('[aria-label^="Code city"]').waitFor();
@@ -163,11 +199,19 @@ try {
   await page.locator('input[type=password]').fill('fixture-only');
   await page.getByLabel('Git diff').check();
   await page.getByLabel('Source excerpt').check();
+  await page.locator('.auri-connect summary').click();
+  await page.locator('.auri-research summary').click();
+  await page.getByLabel('Feature or question').fill('How does cart work?');
+  await page.locator('.auri-research').getByText('Find', { exact: true }).click();
+  await button('Preview cart.ts').click();
+  await page.locator('.research-preview pre').filter({ hasText: 'price(4)' }).waitFor();
+  await capture('research');
+  await button('Attach to request').click();
+  await page.locator('.auri-research summary').click();
   await page.locator('.auri-preview summary').click();
   await page.locator('.auri-preview pre').filter({ hasText: 'changedLines' }).waitFor();
   await page.locator('.auri-preview summary').click();
   assert.equal(received.length, 0);
-  await page.locator('.auri-connect summary').click();
   await capture('auri');
   await page.getByTitle('Expand Auri').click();
   await page.locator('.auri-dock.expanded').waitFor();
@@ -182,6 +226,14 @@ try {
   const sent = JSON.parse(payload.messages[1].content);
   assert.equal(sent.excerpt, working);
   assert.equal(sent.path, 'price.ts');
+  assert.deepEqual(sent.attachments, [
+    { path: 'cart.ts', start: 1, text: await readFile(path.join(root, 'cart.ts'), 'utf8') },
+  ]);
+  await page.getByLabel('Check cart totals.').check();
+  await button('Search for cart').click();
+  await button('Preview cart.ts').waitFor();
+  assert.equal(received.length, 1);
+  await page.locator('.auri-research summary').click();
   assert(
     JSON.parse(sent.evidence).changedLines.some((row) => row.type === 'add' && row.text.includes(before)),
   );
@@ -226,6 +278,20 @@ try {
   await page.locator('.removal summary').click();
   await page.locator('.removal').getByText('1 matched call site').waitFor();
   await capture('removal');
+  await tab('Review');
+  await button('Activity').click();
+  await button('Open recording').click();
+  await page.getByText('Auri session', { exact: true }).waitFor();
+  assert.equal(await page.locator('.activity-list button').count(), 4);
+  await button('Next event').click();
+  await page.getByText('Declined a file change', { exact: true }).waitFor();
+  await button('Next event').click();
+  await page.getByText('Applied a reviewed edit', { exact: true }).waitFor();
+  await button('Next event').click();
+  await page.getByText('Restored the previous file contents', { exact: true }).waitFor();
+  await capture('recording');
+  await button('Erase recording').click();
+  await button('Open recording').waitFor({ state: 'detached' });
   assert.equal(received.length, 1);
   assert.deepEqual(errors, []);
   console.log(

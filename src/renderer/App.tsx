@@ -1,3 +1,4 @@
+import { transferRecording } from './assistant/recording';
 import { useState, useEffect, useRef } from 'react';
 import { FolderOpen, Folder, BookOpen } from 'lucide-react';
 import type { Project, Progress, Workspace } from '../shared/platform';
@@ -98,6 +99,7 @@ export function App({ desktop }: { desktop: boolean }) {
           /* File deleted. Start at the next available file. */
         }
       }
+      if (desktop && id === 'refresh' && workspace) transferRecording(workspace, next);
       remember(keep);
       setWorkspace(next);
       revise((n) => n + 1);

@@ -109,3 +109,130 @@
   font-size: 12px;
   color: var(--dim);
 }
+.nb-tools,
+.nb-actions {
+  flex-wrap: wrap;
+}
+.nb-collaboration,
+.nb-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.nb-collaboration {
+  margin: 4px 0 0 30px;
+}
+.nb-collaboration button,
+.nb-row button,
+.nb-discussion .nb-actions button:not(.small) {
+  color: var(--dim);
+  padding-block: 4px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.nb-collaboration button[aria-expanded='true'] {
+  color: var(--accent);
+}
+.nb-discussion,
+.nb-preview {
+  margin: 10px 0 6px 30px;
+  border-left: 2px solid var(--rule);
+  padding-left: 14px;
+}
+.nb-discussion label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 550;
+}
+.nb-discussion input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  background: var(--canvas);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+}
+.nb-discussion small,
+.nb-event time {
+  font-size: 12px;
+  color: var(--dim);
+  display: block;
+  margin-top: 5px;
+}
+.nb-thread {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.nb-row strong {
+  color: var(--accent);
+  font: 500 11px var(--mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin-right: auto;
+}
+.nb-row strong.nb-done {
+  color: var(--success);
+}
+.nb-event {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+.nb-event b {
+  color: var(--ink);
+}
+.nb-event time {
+  display: inline-block;
+  margin: 0 0 0 8px;
+}
+.nb li .nb-event p {
+  margin: 3px 0 8px;
+  line-height: 1.55;
+  unicode-bidi: plaintext;
+}
+.nb-discussion form {
+  margin-top: 10px;
+  gap: 6px;
+}
+.nb li .nb-discussion .nb-actions,
+.nb-preview .nb-actions {
+  margin-top: 0;
+  justify-content: flex-end;
+}
+.nb-preview {
+  margin: 16px 0;
+  padding-left: 12px;
+  border-color: var(--accent);
+}
+.nb-preview p {
+  margin: 6px 0;
+}
+.nb-check {
+  max-height: 100px;
+  font: 12px/1.7 var(--mono);
+  margin-block: 10px;
+  color: var(--dim);
+}
+.nb-check div,
+.nb .warning {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 460px) {
+  .nb {
+    padding-inline: 12px;
+  }
+  .nb-discussion {
+    margin-left: 0;
+    padding-left: 10px;
+  }
+  .nb-collaboration {
+    margin-left: 0;
+  }
+  .nb li .nb-actions small {
+    width: 100%;
+  }
+}

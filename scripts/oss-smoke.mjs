@@ -182,6 +182,12 @@ try {
   await page.locator('.auri-metric').filter({ hasText: '9 direct · 439 total dependents' }).waitFor();
   await page.locator('.auri-checks').click();
   await capture('vue-auri');
+  await page.locator('.auri-research summary').click();
+  await page.getByLabel('Feature or question').fill('Where does createRef work?');
+  await page.getByLabel('Feature or question').press('Enter');
+  await button('Preview ' + ref).click();
+  await page.locator('.research-preview pre').filter({ hasText: 'function createRef' }).waitFor();
+  await capture('vue-research');
   await page.getByTitle('Hide Auri').click();
   await tab('Review');
   await button('Timeline').click();

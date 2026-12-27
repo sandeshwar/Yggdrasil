@@ -188,6 +188,14 @@ try {
     assert.match(await page.locator('.auri-pin').innerText(), /L2/);
     await painted();
   });
+  await measure('featureSearch', async () => {
+    await page.locator('.auri-research summary').click();
+    await page.getByLabel('Feature or question').fill(exact);
+    await page.getByLabel('Feature or question').press('Enter');
+    await page.getByRole('button', { name: 'Preview ' + filename(target), exact: true }).waitFor();
+    await page.locator('.auri-research summary').click();
+    await painted();
+  });
   await measure('knowledgeGraph', async () => {
     await page.locator('.auri').getByText('Trace static flow', { exact: true }).click();
     await page

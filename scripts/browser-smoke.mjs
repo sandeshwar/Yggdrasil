@@ -148,6 +148,12 @@ try {
   await button('Auri').click();
   await page.getByText('Repeated blocks', { exact: true }).waitFor();
   assert.equal(await page.locator('.auri input[type=password]').count(), 0);
+  await page.locator('.auri-research summary').click();
+  await page.getByLabel('Feature or question').fill('useCounter');
+  await page.getByLabel('Feature or question').press('Enter');
+  await button('Preview src/hooks.ts').click();
+  await page.locator('.research-preview pre').filter({ hasText: 'useCounter' }).waitFor();
+  assert.equal(await button('Attach to request').count(), 0);
   assert.equal(await page.locator('.tabs').getByText('Review', { exact: true }).count(), 0);
   assert.equal(await page.evaluate(() => document.body.scrollWidth > window.innerWidth), false);
   await checkSurfaces();

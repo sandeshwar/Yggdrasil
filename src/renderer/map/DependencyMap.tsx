@@ -47,6 +47,8 @@ import { drawEdges, neighbors, radius, labelOffsets } from './edges';
 import { graphSvg, downloadGraph } from './export';
 import { isFolder } from './folders';
 import { FindNode } from './FindNode';
+import { measureMap, type Lens } from './lenses';
+import { LensControl } from './LensControl';
 import './map.css';
 
 type Mode = '2d' | '3d';
@@ -107,9 +109,20 @@ type Drag = {
   pointer: number;
   moved: boolean;
 };
-type SceneProps = Props & { style: Layout; onLayout: () => void };
+type SceneProps = Props & { lens: Lens; setLens: (lens: Lens) => void; style: Layout; onLayout: () => void };
 
-function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpen }: SceneProps) {
+function Scene({
+  graph,
+  selected,
+  lens,
+  setLens,
+  mode,
+  onMode,
+  style,
+  onLayout,
+  onSelect,
+  onOpen,
+}: SceneProps) {
   const scheme = useScheme();
   const colors = themes[scheme];
   const spatial = mode === '3d';
@@ -124,6 +137,7 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
   const [size, setSize] = useState({ x: 1, y: 1 });
   const [custom, setCustom] = useState<Camera | null>(null);
   const net = useMemo(() => topology(graph), [graph]);
+  const overlay = useMemo(() => measureMap(net, lens, scheme), [net, lens, scheme]);
   const initial = useMemo(() => layout(net, style, spatial, size), [net, spatial, style, size]);
   const [manual, setPositions] = useState<Vec3[] | null>(null);
   const positions = manual ?? initial;
@@ -174,6 +188,11 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
     const node = projected[i];
     const target = zoomAt(camera, Math.max(1 / camera.zoom, 1), node);
     setCustom({ ...target, x: target.x + center.x - node.x, y: target.y + center.y - node.y });
+  }
+  function chooseNode(i: number) {
+    centerNode(i);
+    onSelect(net.nodes[i].path);
+    scene.current?.querySelector<HTMLButtonElement>(`[data-node="${i}"]`)?.focus({ preventScroll: true });
   }
   function navigate(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.altKey || event.metaKey || event.ctrlKey) return;
@@ -283,6 +302,7 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
       <div
         className={`ym-scene${spatial ? ' ym-spatial' : ''}${camera.zoom < 0.76 ? ' ym-compact' : ''}${moving ? ' ym-moving' : ''}`}
         ref={scene}
+        data-lens={lens}
         style={grid}
         tabIndex={net.nodes.length ? -1 : 0}
         role="group"
@@ -299,7 +319,8 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
           const p = projected[i];
           const { name, subtitle, context } = net.descriptions[i];
           const folder = isFolder(net.nodes[i]);
-          const color = folder ? colors.folder : languageColor(language, scheme);
+          const metric = overlay?.measures[i];
+          const color = metric?.color ?? (folder ? colors.folder : languageColor(language, scheme));
           const isSelected = path === selected;
           const isHovered = (keyboard ?? hover) === i;
           const muted = focus >= 0 && !active.has(i);
@@ -317,9 +338,10 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
               key={path}
               data-node={i}
               aria-label={path}
+              aria-description={metric ? metric.description + ' in this view' : undefined}
               aria-pressed={isSelected}
               tabIndex={i === (keyboard ?? selection ?? 0) ? 0 : -1}
-              title={`${path} · ${folder ? subtitle : language}\n${net.outgoing[i].size} imports · ${net.incoming[i].size} dependents in view\nDouble-click to focus`}
+              title={`${path} · ${folder ? subtitle : language}\n${net.outgoing[i].size} imports · ${net.incoming[i].size} dependents in view\n${metric ? metric.description + '\n' : ''}Double-click to focus`}
               className={`${spatial ? 'ym-orb' : 'ym-card'}${muted ? ' ym-muted' : ''}`}
               style={style}
               onPointerEnter={() => {
@@ -353,7 +375,11 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
                       <polygon key={axis} className={'axis-' + axis} points={points} />
                     ))}
                   </svg>
-                  {folder && r >= 9 && <Folder size={r} color="var(--inverse)" />}
+                  {metric
+                    ? r >= (metric.badge.length > 2 ? 14 : 10) && (
+                        <span className="ym-score">{metric.badge}</span>
+                      )
+                    : folder && r >= 9 && <Folder size={r} color="var(--inverse)" />}
                   {offset && (
                     <span className="ym-tag" style={{ marginLeft: offset.x, marginTop: offset.y }}>
                       {name}
@@ -363,7 +389,14 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
                 </>
               ) : (
                 <>
-                  <FileIcon language={language} count={context && folder ? net.nodes[i].count : undefined} />
+                  {metric ? (
+                    <span className="ym-icon ym-score">{metric.badge}</span>
+                  ) : (
+                    <FileIcon
+                      language={language}
+                      count={context && folder ? net.nodes[i].count : undefined}
+                    />
+                  )}
                   <span className={context ? 'ym-path ym-distinct' : 'ym-path'}>
                     <strong>{name}</strong>
                     {(context || subtitle !== '.') && <small>{context || subtitle}</small>}
@@ -415,24 +448,34 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
             }}
             onChoose={(i) => {
               setFinding(false);
-              centerNode(i);
-              onSelect(net.nodes[i].path);
-              scene.current
-                ?.querySelector<HTMLButtonElement>(`[data-node="${i}"]`)
-                ?.focus({ preventScroll: true });
+              chooseNode(i);
             }}
           />
         )}
       </div>
+      <LensControl
+        lens={lens}
+        overlay={overlay}
+        network={net}
+        truncated={graph.truncated}
+        change={setLens}
+        choose={chooseNode}
+      />
       <div className="ym-legend">
         <span className="ym-import">Imports</span>
         <span className="ym-caller">Imported by</span>
       </div>
       {(keyboard ?? hover) !== null && !moving ? (
         <div className="ym-hover">
+          {overlay && overlay.measures[focus].description + ' · '}
           {net.nodes[focus].path} ·{' '}
           {isFolder(net.nodes[focus]) ? net.descriptions[focus].subtitle + ' · ' : ''}
           {net.outgoing[focus].size} imports · {net.incoming[focus].size} dependents in view
+        </div>
+      ) : overlay ? (
+        <div className="ym-tip ym-lens-caption">
+          {graph.truncated ? 'Partial · ' : ''}
+          {overlay.summary} in view
         </div>
       ) : (
         <div className="ym-tip">
@@ -466,7 +509,9 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
           title="Export full map as SVG"
           aria-label="Export map as SVG"
           disabled={!net.nodes.length}
-          onClick={() => downloadGraph(graphSvg(net, projected, camera.zoom, spatial, focus, camera, scheme))}
+          onClick={() =>
+            downloadGraph(graphSvg(net, projected, camera.zoom, spatial, focus, camera, scheme, lens))
+          }
         >
           <Download />
         </button>
@@ -492,6 +537,7 @@ function Scene({ graph, selected, mode, onMode, style, onLayout, onSelect, onOpe
 }
 
 export default function DependencyMap(props: Props) {
+  const [lens, setLens] = useState<Lens>('language');
   const [styles, setStyles] = useState<Record<Mode, Layout>>({ '2d': 'layers', '3d': 'cluster' });
   const mode = props.mode;
   const style = styles[mode];
@@ -500,6 +546,8 @@ export default function DependencyMap(props: Props) {
     <Scene
       {...props}
       key={mode + style + key}
+      lens={lens}
+      setLens={setLens}
       style={style}
       onLayout={() => setStyles((s) => ({ ...s, [mode]: style === 'layers' ? 'cluster' : 'layers' }))}
     />

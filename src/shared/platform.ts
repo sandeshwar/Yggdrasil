@@ -1,3 +1,4 @@
+import type { Investigation, InvestigationQuery } from './investigate.js';
 import type { TimelineQuery, TimelineResult } from './timeline.js';
 import type { Inspection } from './inspection.js';
 import type { KnowledgeQuery, KnowledgeResult } from './knowledge.js';
@@ -70,6 +71,7 @@ export interface Impact {
   truncated: boolean;
 }
 export type Query =
+  | InvestigationQuery
   | KnowledgeQuery
   | TimelineQuery
   | ReviewQuery
@@ -85,6 +87,7 @@ export type Query =
   | { type: 'impact'; path: string; excludeTypes?: boolean }
   | { type: 'trace'; path: string; target: string; excludeTypes?: boolean };
 export interface Results {
+  investigate: Investigation;
   inspect: Inspection;
   knowledge: KnowledgeResult;
   review: ReviewResult;

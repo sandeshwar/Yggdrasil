@@ -50,3 +50,11 @@ npm run test:cli
 ```
 
 The integration tests run separate CLI processes, verify persistent reuse, edit an imported file, check graph, impact and route results, and confirm that an attempted source escape or in-repository cache is rejected.
+
+## Feature investigations
+
+```sh
+node scripts/yggdrasil.mjs demo-project investigate "Where does useCounter work?" --no-cache
+```
+
+Returns ranked matches, nearby dependencies and tests, import evidence, repeated blocks and a partial flag. The worker applies the same [search and sample limits](auri.md#trace-a-feature-across-files) as the Auri panel. The command runs locally and never starts a model.

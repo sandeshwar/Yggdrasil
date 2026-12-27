@@ -1,3 +1,4 @@
+import { useRecording, clearRecording } from './assistant/recording';
 import { AuriDock, useAuri, type AuriFocus } from './assistant/Dock';
 import { useState, useEffect, useMemo, useReducer, Suspense, lazy } from 'react';
 import {
@@ -30,6 +31,7 @@ import { initial, navigate, type Location } from './navigation';
 import { MapFilter } from './MapFilter';
 import { filterMap, unfiltered } from './map/filters';
 const Flow = lazy(() => import('./flow/Flow').then((m) => ({ default: m.Flow })));
+const Activity = lazy(() => import('./activity/Activity').then((m) => ({ default: m.Activity })));
 const Timeline = lazy(() => import('./review/Timeline').then((m) => ({ default: m.Timeline })));
 const Notebook = lazy(() => import('./investigations/Notebook').then((m) => ({ default: m.Notebook })));
 const Review = lazy(() => import('./review/Review').then((m) => ({ default: m.Review })));
@@ -64,6 +66,7 @@ export function Workbench({
   const { path, view, line, root, depth, dir, grouped = false, folder, route } = current;
   const [mode, setMode] = useState<'2d' | '3d'>(start?.mode ?? '2d');
   const wide = view === 'Zoom' || view === 'Review';
+  const recorded = useRecording(workspace);
   const auri = useAuri({ path, line }, start?.auri);
   const [profileLoaded, loadProfile] = useState(view === 'Profile');
   useEffect(() => {
@@ -396,19 +399,32 @@ export function Workbench({
                       <div className="review-hub">
                         <div className="review-switch">
                           <button
-                            aria-pressed={!current.timeline}
-                            onClick={() => dispatch({ to: { timeline: false } })}
+                            aria-pressed={!current.timeline && !current.activity}
+                            onClick={() => dispatch({ to: { timeline: false, activity: false } })}
                           >
                             Changes
                           </button>
                           <button
                             aria-pressed={!!current.timeline}
-                            onClick={() => dispatch({ to: { timeline: true } })}
+                            onClick={() => dispatch({ to: { timeline: true, activity: false } })}
                           >
                             Timeline
                           </button>
+                          <button
+                            aria-pressed={!!current.activity}
+                            onClick={() => dispatch({ to: { activity: true, timeline: false } })}
+                          >
+                            Activity
+                          </button>
                         </div>
-                        {current.timeline ? (
+                        {current.activity ? (
+                          <Activity
+                            workspace={workspace}
+                            go={go}
+                            recorded={recorded}
+                            onClearRecording={() => clearRecording(workspace)}
+                          />
+                        ) : current.timeline ? (
                           <Timeline
                             workspace={workspace}
                             go={go}
@@ -607,6 +623,7 @@ export function Workbench({
                   comparison: undefined,
                   reviewRange: undefined,
                   timeline: undefined,
+                  activity: undefined,
                   zoom: undefined,
                   route: undefined,
                   filter: undefined,

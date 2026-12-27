@@ -7,13 +7,26 @@ import {
   Download,
   Pencil,
   Play,
+  Share2,
   Trash2,
   Upload,
 } from 'lucide-react';
 import type { Workspace } from '../../shared/platform';
 import type { Location } from '../navigation';
 import { api, base, download, Modal, type Go } from '../ui';
-import { capture, decode, encode, maxBytes, move, workspaceKey, type Step } from './steps';
+import { Discussion } from './Discussion';
+import { newId } from './threads';
+import {
+  capture,
+  decode,
+  encode,
+  maxBytes,
+  move,
+  workspaceKey,
+  type Step,
+  mergeSteps,
+  readExport,
+} from './steps';
 import './notebook.css';
 
 type Props = {
@@ -44,9 +57,6 @@ function load(workspace: Workspace, desktop: boolean) {
     };
   }
 }
-const newId = () =>
-  Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
-
 export function Notebook({ workspace, current, mode, go, restore, close, desktop }: Props) {
   const [initial] = useState(() => load(workspace, desktop));
   const [steps, setSteps] = useState(initial.steps);
@@ -58,6 +68,8 @@ export function Notebook({ workspace, current, mode, go, restore, close, desktop
   const [name, rename] = useState('');
   const [note, write] = useState('');
   const [busy, wait] = useState(false);
+  const [author, setAuthor] = useState('');
+  const [copy, preview] = useState<Step[]>();
   const input = useRef<HTMLInputElement>(null);
   const title = useRef<HTMLInputElement>(null);
   const active = useRef(true);
@@ -118,36 +130,65 @@ export function Notebook({ workspace, current, mode, go, restore, close, desktop
       report('This position cannot be saved. Open a file and try again.');
     }
   }
-  async function visit(step: Step, source = false) {
+  async function visit(step: Step, target?: 'Source' | 'Assist') {
     wait(true);
     report('');
     const location = step.location;
     try {
       const detail = await api().query({ type: 'detail', path: location.path });
       if (!active.current) return;
+      const line = location.zoom?.line ?? location.line;
       if (
-        !source &&
-        (['Source', 'Flow'].includes(location.view) || location.zoom?.line) &&
-        (location.zoom?.line ?? location.line) > Math.max(detail.lines, 1)
+        target !== 'Source' &&
+        (target === 'Assist' || ['Source', 'Flow'].includes(location.view) || location.zoom?.line) &&
+        line > Math.max(detail.lines, 1)
       ) {
         report('This line is outside the current file. Open its first line to review changes.');
         return;
       }
-      if (!source) {
+      if (!target) {
         if (location.view === 'Map' && location.root && location.root !== location.path)
           await api().query({ type: 'detail', path: location.root });
         const dir = location.zoom?.dir ?? location.dir;
         if (dir && !(await api().query({ type: 'list', dir, offset: 0 })).length) throw new Error();
       }
       if (!active.current) return;
-      visited.set(workspace, step.id);
-      if (source || (!desktop && ['Review', 'History'].includes(location.view)))
-        go(location.path, 'Source', location.line > detail.lines ? 1 : location.line);
+      if (target !== 'Assist') visited.set(workspace, step.id);
+      if (target || (!desktop && ['Review', 'History'].includes(location.view)))
+        go(location.path, target ?? 'Source', line > detail.lines ? 1 : line);
       else restore(location, step.mode);
       close();
     } catch {
       if (active.current)
         report('This step is no longer available in the current index. Refresh or choose a different step.');
+    } finally {
+      if (active.current) wait(false);
+    }
+  }
+  async function merge(incoming: Step[], portable = false) {
+    wait(true);
+    try {
+      const merged = mergeSteps(steps, incoming);
+      if (portable) {
+        for (const { location } of incoming) {
+          const detail = await api()
+            .query({ type: 'detail', path: location.path })
+            .catch(() => null);
+          if (!active.current) return;
+          if (!detail || (location.zoom?.line ?? location.line) > Math.max(1, detail.lines))
+            throw new Error(
+              'Missing file or line in this workspace: ' + location.path + '. No changes imported.',
+            );
+        }
+      }
+      const notice =
+        merged.added || merged.events
+          ? 'Steps added · ' + merged.added + '  /  Discussion entries added · ' + merged.events
+          : 'No new steps or discussion entries.';
+      if (commit(merged.steps, notice + (merged.differences ? ' Kept your local titles and notes.' : '')))
+        preview(undefined);
+    } catch (error) {
+      if (active.current) report(error instanceof Error ? error.message : 'Unable to merge these steps.');
     } finally {
       if (active.current) wait(false);
     }
@@ -158,12 +199,10 @@ export function Notebook({ workspace, current, mode, go, restore, close, desktop
       if (file.size > maxBytes) throw new Error('Select a JSON file under 256 KiB.');
       const text = await file.text();
       if (!active.current) return;
-      const imported = decode(workspaceKey(workspace, desktop), text);
-      const extra = imported.filter((step) => !steps.some((s) => s.id === step.id));
-      commit(
-        [...steps, ...extra],
-        extra.length ? 'Added ' + extra.length + ' steps.' : 'No new steps to import.',
-      );
+      const imported = readExport(workspaceKey(workspace, desktop), text, true);
+      report('');
+      if (imported.portable) preview(imported.steps);
+      else await merge(imported.steps);
     } catch (error) {
       if (active.current) report(error instanceof Error ? error.message : 'Cannot read this file.');
     } finally {
@@ -239,6 +278,7 @@ export function Notebook({ workspace, current, mode, go, restore, close, desktop
             ref={input}
             type="file"
             accept=".json,application/json"
+            aria-label="Import investigation file"
             hidden
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -249,7 +289,7 @@ export function Notebook({ workspace, current, mode, go, restore, close, desktop
           <button
             className="icon"
             title="Import steps"
-            disabled={busy}
+            disabled={busy || !!copy}
             onClick={() => input.current?.click()}
           >
             <Upload size={16} />
@@ -268,7 +308,46 @@ export function Notebook({ workspace, current, mode, go, restore, close, desktop
           >
             <Download size={16} />
           </button>
+          <button
+            className="small"
+            title="Download for another checkout"
+            disabled={busy || !steps.length}
+            onClick={() => {
+              try {
+                download('investigations-share.json', encode(null, steps));
+              } catch {
+                report('Unable to export these steps.');
+              }
+            }}
+          >
+            <Share2 size={14} />
+            Share copy
+          </button>
         </div>
+        {copy && (
+          <div className="nb-preview">
+            <b>Shared investigation · {copy.length} steps</b>
+            <p>
+              This copy can come from another checkout. Confirm these paths belong to this project. Names and
+              dates are unverified.
+            </p>
+            <div className="nb-check scroll">
+              {copy.map(({ id, location }) => (
+                <div key={id}>
+                  {location.path} · L{location.zoom?.line ?? location.line}
+                </div>
+              ))}
+            </div>
+            <div className="nb-actions">
+              <button className="small" disabled={busy} onClick={() => preview(undefined)}>
+                Cancel
+              </button>
+              <button className="primary" disabled={busy} onClick={() => merge(copy, true)}>
+                Import copy
+              </button>
+            </div>
+          </div>
+        )}
         <ol>
           {steps.map((step, index) => (
             <li key={step.id} aria-current={index === cursor ? 'step' : undefined}>
@@ -320,17 +399,34 @@ export function Notebook({ workspace, current, mode, go, restore, close, desktop
                 className="nb-file"
                 title="Open linked file"
                 disabled={busy}
-                onClick={() => visit(step, true)}
+                onClick={() => visit(step, 'Source')}
               >
                 <span className="clip">
-                  {step.location.view} · {step.location.path} · L{step.location.line}
+                  {step.location.view} · {step.location.path} · L
+                  {step.location.zoom?.line ?? step.location.line}
                 </span>
                 <ArrowUpRight size={13} />
               </button>
               {step.note && <p>{step.note}</p>}
+              <Discussion
+                step={step}
+                busy={busy}
+                author={author}
+                setAuthor={setAuthor}
+                ask={() => visit(step, 'Assist')}
+                add={(event) =>
+                  commit(
+                    steps.map((s) =>
+                      s.id === step.id ? { ...s, discussion: [...(s.discussion ?? []), event] } : s,
+                    ),
+                  )
+                }
+              />
               {removing === step.id && (
                 <div className="nb-actions">
-                  <small>Remove this step?</small>
+                  <small>
+                    {step.discussion?.length ? 'Remove step and discussion?' : 'Remove this step?'}
+                  </small>
                   <button className="small" onClick={() => remove('')}>
                     Cancel
                   </button>
@@ -350,7 +446,7 @@ export function Notebook({ workspace, current, mode, go, restore, close, desktop
         </ol>
         <p className="nb-foot">
           {steps.length
-            ? 'Reopen Investigations to continue the tour. Exports include paths and notes.'
+            ? 'Reopen to continue the tour. Exports include paths, notes, names and comments. Share copy downloads a file for another checkout.'
             : 'Save a view, then add more steps to build a guided tour.'}
         </p>
       </div>

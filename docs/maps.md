@@ -15,6 +15,18 @@ Every arrow points from a file that imports something to the file it imports. Th
 
 Folder views combine multiple links in the same direction between the same two groups. Thicker edges represent higher weights. Internal links disappear at that level. For example, `web/src/index.ts → web/src/view.ts` becomes internal when grouped under `web/src`. Navigate into that folder or focus either file to inspect the link.
 
+## Map lenses
+
+Open **Lenses** next to the magnifier. Choose a measure to recolor the current map without losing a manual layout, zoom or selection. In both 2D and 3D, select a result to center the node and inspect it. Press Escape to dismiss the panel. Open it again and choose **Language** to return to the usual file and folder colors.
+
+| Lens | Reading the numbers | What to check |
+| --- | --- | --- |
+| Coupling | The badge counts distinct neighbors connected in either direction. Mutual imports count once. Repeated imports and group weights do not increase this count. | Start at the top of the list to inspect highly connected files. Check the outgoing and incoming links before deciding what to change. |
+| Cycles | The same ID (such as C1) marks nodes that can reach each other through directed imports. Larger groups appear first. A self link forms its own group when the node has no other mutually reachable neighbor. | A group can contain several cycles. A folder-level cycle can involve unrelated files, so check the links at file level. |
+| Test links | **T** marks a likely test based on the naming rules used in Impact. A number gives the fewest import hops from any visible test candidate. A dash means no path was found here. | Open `src/format.ts` in the demo to inspect a test link. This lens skips folders and cannot prove which code tests exercise. |
+
+Lenses reflect the currently displayed nodes and links, including any filters and map limits. A zero count or missing path can change when you expand the scope. The active lens carries across layout and 2D/3D switches. Small 3D blocks may hide the number. Hover or focus a block to read its value, or use the results list. SVG export includes the active measure and node descriptions.
+
 ## Working with the canvas
 
 | Action | Pointer | Keyboard with a node focused |

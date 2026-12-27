@@ -79,6 +79,10 @@ test('knowledge graph and diagnostics use indexed source and reject malformed CL
     path.join(root, 'api.ts'),
     "import {transaction} from './db';\nexport function save() { return transaction() }",
   );
+  const feature = run('investigate', 'Where does transaction run?');
+  assert.equal(feature.matches[0].path, 'db.ts');
+  assert.ok(feature.imports.some((edge) => edge.from === 'api.ts' && edge.to === 'db.ts'));
+  assert.notEqual(exec(['investigate', '   ']).status, 0);
   const graph = run('knowledge', 'api.ts', '2');
   assert.equal(graph.mode, 'calls');
   assert.equal(graph.edges[graph.steps[0].edge].label, 'transaction');
