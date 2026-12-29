@@ -6,7 +6,7 @@ import type { ScriptBindings } from '../../shared/knowledge/bind.js';
 
 // Cache only compiler facts. Imports and plugin definitions are always merged
 // from the current index and a caller's root/line selection never goes on disk.
-const format = 'semantic-v5';
+const format = 'semantic-v6';
 const limit = 1024 * 1024;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 

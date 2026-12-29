@@ -2,6 +2,16 @@ import type { ZoomLevel } from './map/SemanticMap';
 import type { Filter } from './map/filters';
 import type { Graph, Workspace } from '../shared/platform';
 import type { View } from './ui';
+import type { CssSeverity } from '../shared/cssParity/types';
+
+export type ParityFilters = {
+  anchor?: { fingerprint: string; preview: boolean };
+  dir: string;
+  severity: CssSeverity | '';
+  rule: string;
+  search: string;
+  page: number;
+};
 
 export type Location = {
   // A partial delta may omit either path. Check lazily when this entry is active.
@@ -10,6 +20,8 @@ export type Location = {
   evolution?: boolean;
   simulation?: boolean;
   boundaries?: boolean;
+  cssParity?: boolean;
+  parityFilters?: ParityFilters;
   github?: boolean;
   activity?: boolean;
   live?: boolean;

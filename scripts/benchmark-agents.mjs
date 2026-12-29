@@ -19,10 +19,10 @@ const run = z
     tests: z.array(id),
     citations: z.int().nonnegative(),
     verified: z.int().nonnegative(),
-    tokens: z.int().nonnegative(),
+    tokens: z.int().nonnegative().nullable(),
     calls: z.int().nonnegative(),
     elapsedMs: z.number().positive(),
-    cost: z.number().nonnegative(),
+    cost: z.number().nonnegative().nullable(),
   })
   .refine((x) => x.verified <= x.citations);
 const task = z
@@ -59,9 +59,10 @@ function metrics(tasks, arm) {
     testHit5: hits('tests', 'expectedTests'),
     citationAccuracy: ratio(sum('verified'), sum('citations')),
     meanMs: mean(sample.map((s) => s.elapsedMs)),
-    meanTokens: mean(sample.map((s) => s.tokens)),
+    // Missing metering must never be reported as zero usage or a cost saving.
+    meanTokens: sample.some((s) => s.tokens === null) ? null : mean(sample.map((s) => s.tokens)),
     meanCalls: mean(sample.map((s) => s.calls)),
-    costPerSuccess: ratio(sum('cost'), successes),
+    costPerSuccess: sample.some((s) => s.cost === null) ? null : ratio(sum('cost'), successes),
   };
 }
 // Deterministic paired bootstrap, resampling tasks within a repository.
@@ -73,12 +74,13 @@ function differences(tasks, baseline) {
     return {
       success: Number(a.outcome === 'pass') - Number(b.outcome === 'pass'),
       ms: a.elapsedMs - b.elapsedMs,
-      tokens: a.tokens - b.tokens,
+      tokens: a.tokens === null || b.tokens === null ? null : a.tokens - b.tokens,
     };
   });
   return Object.fromEntries(
     ['success', 'ms', 'tokens'].map((k) => {
       const paired = diffs.map((x) => x[k]);
+      if (paired.includes(null)) return [k, { estimate: null, interval95: null }];
       const estimate = mean(paired);
       if (tasks.length < 2) return [k, { estimate, interval95: null }];
       const trials = Array.from({ length: 1000 }, () =>

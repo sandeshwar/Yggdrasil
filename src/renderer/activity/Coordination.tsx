@@ -1,14 +1,17 @@
-import { useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { KeyRound } from 'lucide-react';
 import {
+  actorLabel,
   decisionLimit,
+  normalizeActor,
   type FeedAction,
   type PlanAccess,
   type PlanSnapshot,
   type SharedDecision,
 } from '../../shared/live';
 import type { MemoryEntry } from '../../shared/recall';
-import { api } from '../ui';
+import { api, IndexRevision } from '../ui';
+import { onMemoryChange } from '../assistant/memory';
 
 export function IssueToken({
   workspace,
@@ -22,6 +25,7 @@ export function IssueToken({
   run: (action: FeedAction) => void;
 }) {
   const [actor, name] = useState('');
+  const recipient = normalizeActor(actor.trim());
   const [plans, permission] = useState<PlanAccess | ''>('');
   const [memories, list] = useState<MemoryEntry[]>();
   const [pending, loading] = useState(false);
@@ -29,18 +33,41 @@ export function IssueToken({
   const [selected, select] = useState<SharedDecision[]>([]);
   const [id, choose] = useState('');
   const [summary, edit] = useState('');
+  const revision = useContext(IndexRevision);
+  const reviewing = useRef<symbol>();
+  const [invalidated, warn] = useState(false);
+  useLayoutEffect(() => {
+    function invalidate() {
+      if (!reviewing.current) return;
+      warn(true);
+      reviewing.current = undefined;
+      list(undefined);
+      select([]);
+      choose('');
+      edit('');
+      loading(false);
+      fail(false);
+    }
+    invalidate();
+    return onMemoryChange((id) => {
+      if (id === workspace) invalidate();
+    });
+  }, [workspace, revision]);
   const entry = memories?.find((m) => m.id === id);
   const locations = selected.reduce((n, d) => n + d.refs.length, 0);
   async function review() {
+    const request = (reviewing.current = Symbol());
+    warn(false);
     loading(true);
     fail(false);
     try {
       const entries = await api().query({ type: 'recall', workspace, action: 'list' });
+      if (reviewing.current !== request) return;
       list(entries.filter((e) => e.refs.length && e.refs.every((r) => r.state === 'current')));
     } catch {
-      fail(true);
+      if (reviewing.current === request) fail(true);
     } finally {
-      loading(false);
+      if (reviewing.current === request) loading(false);
     }
   }
   const canAdd =
@@ -93,6 +120,9 @@ export function IssueToken({
           Unable to load repository memory. Check profile access and retry.
         </p>
       )}
+      {invalidated && (
+        <p role="status">Repository memory or the index changed. Review decisions again before sharing.</p>
+      )}
       {memories && (
         <div className="live-review">
           <div className="activity-head">
@@ -101,6 +131,7 @@ export function IssueToken({
               className="small"
               disabled={busy}
               onClick={() => {
+                if (!selected.length) reviewing.current = undefined;
                 list(undefined);
                 choose('');
                 edit('');
@@ -192,6 +223,7 @@ export function IssueToken({
             <div className="live-review" key={d.id}>
               <div className="activity-head">
                 <b>{d.summary}</b>
+                <small>Decision {d.id.slice(0, 8)}</small>
                 <button
                   className="small"
                   disabled={busy}
@@ -207,18 +239,18 @@ export function IssueToken({
       )}
       <button
         className="small"
-        disabled={busy || !actor.trim() || !!entry || pending}
+        disabled={busy || !recipient || !!entry || pending}
         onClick={() =>
           run({
             kind: 'issue',
-            actor: actor.trim(),
+            actor: recipient,
             ...(plans && { plans }),
             ...(selected.length && { decisions: selected }),
           })
         }
       >
         <KeyRound size={14} />{' '}
-        {selected.length ? 'Issue token and share with ' + (actor.trim() || 'agent') : 'Issue token'}
+        {selected.length ? 'Issue token and share with ' + (recipient || 'agent') : 'Issue token'}
       </button>
     </div>
   );
@@ -244,7 +276,7 @@ export function AdvisoryPlans({ state }: { state: PlanSnapshot }) {
       <small>Agents report their own intent. Coordinate before editing. Plans do not lock files.</small>
       {state.overlaps.map(({ path, actors }) => (
         <div key={path} className="warning" role="alert">
-          <b>Write overlap</b> · <code>{path}</code> · {actors.join(', ')}
+          <b>Write overlap</b> · <code>{path}</code> · {actors.map(actorLabel).join(', ')}
         </div>
       ))}
       {state.dependencies.map(({ from, to }) => (
@@ -258,7 +290,7 @@ export function AdvisoryPlans({ state }: { state: PlanSnapshot }) {
       {state.plans.map((plan) => (
         <details key={plan.id}>
           <summary>
-            <b>{plan.actor}</b> · {plan.intent} · {plan.paths.length}{' '}
+            <b>{actorLabel(plan.actor)}</b> · {plan.intent} · {plan.paths.length}{' '}
             {plan.paths.length === 1 ? 'path' : 'paths'} · Expires{' '}
             {new Date(plan.expires).toLocaleTimeString()}
             {state.baseRevision !== plan.baseRevision && ' · Older index revision'}

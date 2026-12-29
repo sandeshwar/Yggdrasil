@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { connect } from './mcp-client.mjs';
 import { score } from './benchmark-agents.mjs';
 
@@ -71,6 +72,7 @@ test('SDK discovery, strict tool schemas, local metadata only and private worker
     ['search', { mode: 'text', query: 'PRIVATE_EXCERPT' }],
     ['tests', { path: to, focus: 'module-sync' }],
     ['context', { task: 'value', includeSource: true }],
+    ['css_parity', {}],
     ['impact', { path: '.env' }],
     ['changes', { scope: 'staged' }],
   ]) {
@@ -99,6 +101,80 @@ test('SDK discovery, strict tool schemas, local metadata only and private worker
   assert.equal(after.snapshot, snapshot);
   assert.ok(after.data.metrics.responseBytes > 0);
   assert.equal(stderr().includes('PRIVATE_EXCERPT'), false);
+});
+
+test('CSS parity finds lower severity matches beyond the unfiltered location cap', async (t) => {
+  const { write, start } = project(t);
+  write('errors.css', '.bad { color: var(--missing) }\n'.repeat(510));
+  write('spacing.css', '.gap { padding: 13px }');
+  const { call, ready } = await start('--source');
+  await ready();
+  const page = await call('ygg_css_parity', { severity: 'warning', ruleId: 'hardcoded-spacing' });
+  assert.equal(page.data.summary.totalFindings, 511);
+  assert.equal(page.data.candidates, 1);
+  assert.equal(page.data.items[0].file, 'spacing.css');
+  assert.equal(page.truncated, false);
+});
+
+test('CSS parity keeps pins, filters, byte limits and only returns safe finding fields', async (t) => {
+  const { root, write, start } = project(t);
+  mkdirSync(join(root, 'styles'));
+  const file = 'styles/' + 'card'.repeat(24) + '.css';
+  write(
+    file,
+    Array.from({ length: 55 }, (_, i) => '.PRIVATE_SELECTOR' + i + ' { color: #123456; }').join('\n'),
+  );
+  write('outside.css', '.other { color: #234567; }');
+  const { call, raw, ready } = await start('--source');
+  const { snapshot } = await ready();
+  const tool = 'ygg_css_parity';
+  const rootReport = await call(tool);
+  assert.equal(rootReport.data.summary.stylesheetsScanned, 2);
+  assert.equal(rootReport.data.returned, 20);
+  assert.deepEqual(await call(tool, { dir: '' }), rootReport);
+  const args = { dir: 'styles', expectedSnapshot: snapshot, ruleId: 'hardcoded-color', severity: 'error' };
+  const page = await call(tool, { ...args, limit: 1 });
+  assert.equal(page.snapshot, snapshot);
+  assert.equal(page.data.summary.stylesheetsScanned, 1);
+  assert.equal(page.data.candidates, 55);
+  assert.equal(page.data.returned, 1);
+  assert.ok(page.truncated && page.reasons.includes('selection_limit'));
+  const [item] = page.data.items;
+  assert.ok(item.agentGuidance);
+  assert.deepEqual(item, {
+    file,
+    line: 1,
+    ruleId: args.ruleId,
+    severity: args.severity,
+    agentGuidance: item.agentGuidance,
+  });
+  for (const secret of [root, 'PRIVATE_SELECTOR', '#123456', 'instructionsForAgent', 'context', 'patch'])
+    assert.ok(!JSON.stringify(page).includes(secret));
+  const capped = await call(tool, { ...args, limit: 50 });
+  assert.ok(capped.truncated && capped.reasons.includes('byte_limit'));
+  assert.ok(Buffer.byteLength(JSON.stringify(capped)) <= 12288);
+  assert.equal(capped.data.returned, capped.data.items.length);
+  for (const filter of [{ severity: 'info' }, { ruleId: 'undefined-var' }]) {
+    const empty = await call(tool, { ...args, ...filter });
+    assert.deepEqual(empty.data.summary, page.data.summary);
+    assert.deepEqual(empty.data.items, []);
+  }
+  assert.equal((await raw(tool, { expectedSnapshot: 'stale' })).structuredContent.code, 'STALE_SNAPSHOT');
+  for (const invalid of [
+    { dir: '/styles' },
+    { dir: 'styles/..' },
+    { dir: 'a//b' },
+    { dir: 'a\\b' },
+    { dir: '.' },
+    { dir: 'node_modules' },
+    { limit: 51 },
+    { limit: 0 },
+    { severity: 'critical' },
+    { ruleId: '' },
+    { ruleId: 'unknown-css-rule' },
+    { fix: true },
+  ])
+    await assert.rejects(raw(tool, invalid), (e) => e.code === -32602);
 });
 
 test('CLI and server return the same test evidence and context under equal permissions', async (t) => {
@@ -311,6 +387,19 @@ test('effectiveness trials require distinct paired arms and keep failures in the
   assert.equal(report.arms.normal.costPerSuccess, null);
   assert.equal(report.arms.mcp.citationAccuracy, 0.5);
   assert.deepEqual(report.mcpMinusNormal.success.interval95, [1, 1]);
+  const unmetered = structuredClone(row);
+  unmetered.task = 'partial metering';
+  unmetered.runs[1].tokens = null;
+  unmetered.runs[2].cost = null;
+  const [mixed] = score([row, unmetered]);
+  assert.equal(mixed.arms.mcp.costPerSuccess, null);
+  assert.equal(mixed.arms.cli.costPerSuccess, 0.01);
+  assert.equal(mixed.arms.cli.meanTokens, null);
+  assert.deepEqual(mixed.mcpMinusCli.tokens, { estimate: null, interval95: null });
+  assert.equal(mixed.mcpMinusNormal.tokens.estimate, 0);
+  assert.equal(mixed.mcpMinusCli.ms.estimate, 0);
+  delete unmetered.runs[1].tokens;
+  assert.throws(() => score([unmetered]));
   const separate = score([
     row,
     { ...row, model: 'alternate' },
@@ -327,4 +416,173 @@ test('effectiveness trials require distinct paired arms and keep failures in the
   assert.equal(separate[2].arms.mcp.testHit5, null);
   assert.throws(() => score([row, row]));
   assert.throws(() => score([{ ...row, runs: [row.runs[1], row.runs[1], row.runs[2]] }]));
+});
+
+test('discovery advertises input conditions and launch permissions to schema clients', async (t) => {
+  const { start } = project(t);
+  const validator = new AjvJsonSchemaValidator();
+  for (const source of [true, false]) {
+    const { client } = await start('--git', ...(source ? ['--source'] : []));
+    const { tools } = await client.listTools();
+    const schemas = new Map(tools.map((tool) => [tool.name, validator.getValidator(tool.inputSchema)]));
+    assert.equal(schemas.has('ygg_css_parity'), source);
+    const pins = { expectedComparison: 'Git', expectedSnapshot: 'token' };
+    for (const [name, args, valid] of [
+      ['search', { mode: 'files', query: 'x' }, true],
+      ['search', { mode: 'text', query: 'ab' }, false],
+      ['search', { mode: 'text', query: 'abc' }, source],
+      ['context', { task: 'abc', line: 2 }, false],
+      ['context', { task: 'abc', focus: 'xyz' }, false],
+      ['context', { task: 'abc', focus: 'xyz', includeSource: true }, source],
+      ['tests', { path: 'a.ts', focus: 'abc' }, source],
+      ['changes', { scope: 'unstaged', architecture: false }, false],
+      ['changes', { scope: 'staged', base: 'HEAD' }, false],
+      ['changes', { scope: 'committed', base: 'HEAD', architecture: true }, true],
+      ['changes', { scope: 'committed', base: '' }, false],
+      ['changes', { scope: 'committed', offset: 50 }, false],
+      ['changes', { scope: 'staged', offset: 50, ...pins }, true],
+      ['changes', { scope: 'staged', offset: 50, ...pins, path: 'a.ts' }, false],
+    ])
+      assert.equal(schemas.get('ygg_' + name)(args).valid, valid, JSON.stringify(args));
+  }
+});
+
+test('CLI and MCP keep identical near-cap evidence when the snapshot envelope costs one row', async (t) => {
+  const { root, write, start } = project(t);
+  const path = 'main.ts';
+  write(path, 'export function main(){}');
+  for (let i = 0; i < 10; i++)
+    for (const suffix of ['.ts', '.test.ts'])
+      write('caller_for_feature' + i + suffix, "import {main} from './main';\nmain();\n");
+  const { call } = await start();
+  const result = await call('ygg_context', { path, task: 'main', maxBytes: 2048 });
+  const { data, partial, truncated, reasons } = result;
+  const cli = JSON.parse(
+    execFileSync(process.execPath, [
+      'scripts/yggdrasil.mjs',
+      root,
+      'context',
+      'main',
+      path,
+      '--max-bytes',
+      '2048',
+      '--no-cache',
+    ]),
+  );
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 2048);
+  assert.ok(reasons.includes('byte_limit'));
+  assert.deepEqual(cli, { data, partial, truncated, reasons });
+});
+
+test('pinned Git pages cover every eligible path across item and byte cuts, then reject a restage', async (t) => {
+  const { git, write, start } = project(t);
+  git('init', '-q');
+  git('add', 'a.ts');
+  git('commit', '-qm', 'base');
+  const files = Array.from({ length: 65 }, (_, i) => 'long'.repeat(38) + String(i).padStart(2, '0') + '.ts');
+  for (const file of files) write(file, 'export const value=1;');
+  git('add', ...files);
+  const { call, raw } = await start('--git');
+  const scope = 'staged';
+  const first = await call('ygg_changes', { scope });
+  assert.ok(first.data.returned < 50 && first.reasons.includes('byte_limit'));
+  const pins = { scope, expectedSnapshot: first.snapshot, expectedComparison: first.data.comparison };
+  const names = [];
+  for (let page = first; ;) {
+    names.push(...page.data.items.map((i) => i.path));
+    assert.equal(page.data.total, files.length);
+    if (page.data.nextOffset === undefined) break;
+    assert.equal(page.data.nextOffset, names.length);
+    assert.ok(names.length < files.length);
+    page = await call('ygg_changes', { ...pins, offset: page.data.nextOffset });
+  }
+  assert.deepEqual(names, files);
+  const offset = first.data.nextOffset;
+  await assert.rejects(
+    call('ygg_changes', { scope, offset, expectedComparison: pins.expectedComparison }),
+    (e) => e.code === -32602,
+  );
+  await assert.rejects(call('ygg_changes', { ...pins, offset, path: files[0] }), (e) => e.code === -32602);
+  git('add', 'b.ts');
+  assert.equal((await raw('ygg_changes', { ...pins, offset })).structuredContent.code, 'STALE_SNAPSHOT');
+});
+
+test('staging omitted files or a merge conflict invalidates comparison pins independently of content edits', async (t) => {
+  const { root, git, write, start } = project(t);
+  git('init', '-q');
+  git('add', 'a.ts', 'b.ts');
+  git('commit', '-qm', 'base');
+  write('a.ts', 'export const changed=1;');
+  write('generated.js.map', '{}');
+  git('add', 'a.ts');
+  const { call, raw } = await start('--git');
+  const scope = 'staged';
+  const original = await call('ygg_changes', { scope });
+  const verifyStale = async (previous) => {
+    const result = await raw('ygg_changes', { scope, expectedComparison: previous.data.comparison });
+    assert.equal(result.structuredContent.code, 'STALE_SNAPSHOT');
+  };
+  git('add', 'generated.js.map');
+  await verifyStale(original);
+  const skipped = await call('ygg_changes', { scope });
+  assert.equal(skipped.data.skipped, 1);
+  assert.ok(!JSON.stringify(skipped).includes('generated.js.map'));
+  const before = git('rev-parse', 'HEAD:b.ts').toString().trim();
+  const after = git('rev-parse', ':a.ts').toString().trim();
+  execFileSync('git', ['update-index', '--index-info'], {
+    cwd: root,
+    input:
+      '0 ' +
+      '0'.repeat(before.length) +
+      '\tb.ts\n100644 ' +
+      before +
+      ' 1\tb.ts\n100644 ' +
+      after +
+      ' 2\tb.ts\n100644 ' +
+      before +
+      ' 3\tb.ts\n',
+  });
+  await verifyStale(skipped);
+  assert.equal((await call('ygg_changes', { scope })).data.conflicts, 1);
+});
+
+test('historical review trims nested impact and keeps a usable file summary', async (t) => {
+  const { root, git, write, start } = project(t);
+  git('init', '-q');
+  const dir = 'submodule-'.repeat(12);
+  mkdirSync(join(root, dir));
+  const path = dir + '/base.ts';
+  write(path, 'export const value=1;');
+  for (let i = 0; i < 20; i++)
+    write(dir + '/caller' + i + '.test.ts', "import {value} from './base'; value+1;");
+  git('add', dir);
+  git('commit', '-qm', 'start');
+  write(path, 'export const value=2;');
+  git('commit', '-qam', 'edit');
+  const { call } = await start('--git');
+  const response = await call('ygg_changes', { scope: 'committed', path, architecture: true });
+  assert.ok(Buffer.byteLength(JSON.stringify(response)) <= 12288);
+  assert.equal(response.data.items[0].path, path);
+  assert.equal(response.data.historical.after.affected, 20);
+  assert.ok(response.data.historical.impact.length > 0 && response.data.historical.impact.length < 20);
+  assert.ok(response.truncated && response.reasons.includes('byte_limit'));
+});
+
+test('changed definition and contract citations agree with indexed lines across Unicode separators', async (t) => {
+  const { git, write, start } = project(t);
+  git('init', '-q');
+  write('a.ts', '// header\u2028export function calc(){}');
+  git('add', 'a.ts');
+  const { call } = await start('--git');
+  const response = await call('ygg_changes', { scope: 'staged', path: 'a.ts' });
+  const file = response.data.items[0];
+  assert.equal(file.matchesWorkspace, true);
+  assert.equal(file.evidence.find((r) => r.name.includes('calc')).line, 1);
+  assert.equal(file.contracts.find((r) => r.name === 'calc').line, 1);
+  await call('ygg_context', {
+    path: 'a.ts',
+    line: file.contracts[0].line,
+    task: 'calc',
+    expectedSnapshot: response.snapshot,
+  });
 });

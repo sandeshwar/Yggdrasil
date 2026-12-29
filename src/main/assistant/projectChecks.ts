@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PAGE_SIZE, type Entry } from '../../shared/platform.js';
 import {
@@ -259,7 +259,7 @@ export async function projectChecks(
     !/^[a-z0-9][a-z0-9._/-]{0,170}(?::[A-Za-z0-9_.-]{1,70})?$/.test(image)
   )
     throw new Error('Choose a local Docker image and a supported test command.');
-  if (process.platform !== 'linux' && process.platform !== 'darwin')
+  if (!['linux', 'darwin'].includes(platform()))
     throw new Error('Project checks require a local Unix Docker socket on Linux or macOS.');
   const binary = ['/usr/local/bin/docker', '/usr/bin/docker', '/opt/homebrew/bin/docker'].find((p) =>
     existsSync(p),

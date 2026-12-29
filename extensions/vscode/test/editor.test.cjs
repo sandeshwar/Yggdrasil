@@ -534,6 +534,70 @@ test('reacquiring after a save requires a new scan even when the watcher token h
   assert.equal(f.picks.length, 2);
 });
 
+test('a failed explicit recovery replaces the session and obtains a fresh pin on the next command', async (t) => {
+  const f = await fixture(t);
+  await f.run('inspect');
+  f.respond = (tool) => {
+    if (f.launches === 1) {
+      const state = tool === 'ygg_refresh' ? 'indexing' : 'unavailable';
+      return response({ ready: false, state }, 'status');
+    }
+    const next =
+      tool === 'ygg_status'
+        ? response({ ready: true }, 'status')
+        : response({ path: 'a.ts', items: tool === 'ygg_context' ? f.context : f.tests });
+    return { ...next, snapshot: 'new-session' };
+  };
+  await f.run('inspect');
+  assert.match(f.warnings[0], /Refresh the Index/);
+  assert.equal(f.disposed, 0);
+  await f.run('refresh');
+  assert.equal(f.disposed, 1);
+  assert.match(f.warnings[1], /new index session/);
+  await f.run('inspect');
+  assert.equal(f.launches, 2);
+  assert.equal(f.picks.length, 2);
+  assert.deepEqual(
+    f.calls.filter(({ tool }) => tool === 'ygg_context').map(({ args }) => args.expectedSnapshot),
+    ['token', 'new-session'],
+  );
+});
+
+test('refresh waits out automatic indexing and covers only files saved before the new scan', async (t) => {
+  const f = await fixture(t);
+  await f.run('inspect');
+  await wait(20);
+  f.write('a.ts', f.origin.text);
+  const start = f.calls.length;
+  let updating = true;
+  f.respond = (tool) => {
+    if (tool === 'ygg_status' && updating) {
+      updating = false;
+      return response({ ready: false, state: 'indexing' }, 'status');
+    }
+  };
+  await f.run('refresh');
+  assert.deepEqual(
+    f.calls.slice(start).map(({ tool }) => tool),
+    ['ygg_status', 'ygg_status', 'ygg_refresh'],
+  );
+  await f.run('inspect');
+  assert.equal(f.picks.length, 2);
+  assert.deepEqual(f.warnings, []);
+  f.respond = (tool) => {
+    if (tool === 'ygg_refresh')
+      return wait(20).then(() => {
+        f.write('a.ts', f.origin.text);
+        return response({ ready: true }, 'status');
+      });
+  };
+  await f.run('refresh');
+  await f.run('inspect');
+  assert.equal(f.picks.length, 2);
+  assert.match(f.warnings[0], /Evidence changed/);
+  assert.equal(f.launches, 1);
+});
+
 test('cancelling the startup wait never dispatches data tools', async (t) => {
   const f = await fixture(t);
   f.respond = () => response({ ready: false, state: 'indexing' }, 'status');
@@ -611,4 +675,42 @@ test('late membership results do not become language evidence', async (t) => {
   assert.doesNotMatch(view, /b.ts:2/);
   assert.match(view, /0 verified.*1 omitted.*limited/);
   assert.match(view, /a.test.ts:2/);
+});
+
+test('Git picker navigates pinned pages both ways and verifies selection before jumping', async (t) => {
+  const f = await fixture(t);
+  f.user.allowGit = true;
+  f.choice = 'staged';
+  const choices = ['Next page', 'Previous page', 'Next page', 'b.ts:1'];
+  f.pick = (items) => {
+    const choice = choices.shift();
+    return items.find((i) => i.label === choice);
+  };
+  f.respond = (tool, args) => {
+    if (tool !== 'ygg_changes') return;
+    const offset = args.offset ?? 0;
+    return response(
+      {
+        scope: 'staged',
+        comparison: 'git1',
+        offset,
+        total: 2,
+        nextOffset: offset ? undefined : 1,
+        items: [{ path: offset ? 'b.ts' : 'a.ts', indexed: true, status: 'M' }],
+      },
+      'git',
+    );
+  };
+  await f.run('changes');
+  assert.deepEqual(f.warnings, []);
+  assert.equal(f.shown.length, 1);
+  assert.equal(f.shown[0].doc.uri.fsPath, path.join(f.root, 'b.ts'));
+  const calls = f.calls.filter((c) => c.tool === 'ygg_changes');
+  assert.deepEqual(
+    calls.map((c) => c.args.offset ?? 0),
+    [0, 1, 0, 1, 0, 0],
+  );
+  assert.ok(
+    calls.slice(1).every((c) => c.args.expectedComparison === 'git1' && c.args.expectedSnapshot === 'token'),
+  );
 });

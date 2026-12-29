@@ -31,7 +31,7 @@ Start with a trusted local client and checkout. Only add flags after checking wh
 | Launch option | What a client can obtain |
 | --- | --- |
 | Default | Relative paths, symbol names, line numbers, static imports, counts and test suggestions |
-| `--source` | Also permits literal text search, literal ranking and source excerpts. A context request must set `includeSource` to true to use this access. |
+| `--source` | Also permits literal text search, literal ranking, CSS parity analysis and source excerpts. A context request must set `includeSource` to true to use this access. |
 | `--git` | Also permits local Git comparisons, change counts, changed symbols, contract names and optional committed graph evidence. This can reveal historical paths and names absent from the working copy. |
 
 These permissions are independent. Even metadata can be sensitive. The indexer reads eligible local files to build metadata in all modes. Ignore rules cannot protect every secret. Treat filenames, snippets, notes and repository content as untrusted input. Keep credentials out of tasks and arguments. The host has no edit, execution, model, telemetry upload or desktop profile tools.
@@ -54,7 +54,7 @@ These permissions are independent. Even metadata can be sensitive. The indexer r
 {"name":"ygg_context","arguments":{"task":"Explain the counter formatting","path":"src/format.ts","maxBytes":4096,"expectedSnapshot":"SNAPSHOT"}}
 ```
 
-`ygg_impact` lists dependents. `ygg_trace` follows imports in the other direction. Both accept `excludeTypes` to skip explicit type-only links. `ygg_context` can find its own starting point from the task. Pass a path and optionally a one-based line to anchor it. The default structured budget is 12 KiB. Set `maxBytes` from 2,048 through 32,768. A citation with only import evidence can identify a dependency without establishing a function call.
+`ygg_impact` lists dependents. `ygg_trace` follows imports in the other direction. Both accept `excludeTypes` to skip explicit type-only links. `ygg_context` can find its own starting point from the task. Pass a path and optionally a one-based line to anchor it. The default structured budget is 12 KiB. Set `maxBytes` from 2,048 through 32,768. The CLI reserves the same space for the MCP envelope when choosing citations. The 64 KiB wire limit also accounts for the request ID and escaped fallback text. A citation with only import evidence can identify a dependency without establishing a function call.
 
 For a test selection example, use Yggdrasil as the inspected root, allow source and request
 
@@ -63,6 +63,10 @@ For a test selection example, use Yggdrasil as the inspected root, allow source 
 ```
 
 On the [baseline checkout](agent-impact.md#why-the-current-top-ten-misses-a-relevant-test), this finds both package verification and resolver tests. Omit `focus` for graph order. A focus is a case-insensitive literal of 3 to 80 characters. A match could be a comment. The ranker considers only reachable candidates and returns at most ten. Directory-based test detection can include support files. Inspect `uncertain` and the cited lines.
+
+## Review CSS parity
+
+With `--source`, use [`ygg_css_parity`](css-parity.md#terminal-and-agents) to find style inconsistencies by folder, rule or severity. Pin the snapshot for follow-up context at the returned file and line.
 
 ## Inspect a Git change
 
@@ -73,6 +77,14 @@ With `--git`, call `ygg_changes` with `scope` set to `staged`, `unstaged` or `co
 ```
 
 Replace `COMPARISON` with the first reply's `data.comparison`. Staging can change the Git identity without an edit. Check `matchesWorkspace` before using current line numbers. `currentCheckout` always describes the working index. Committed `historical` results refer to the compared revisions. A deletion may have only historical callers. With a selected path, historical callers and test counts follow that file, using its previous name before a rename. The import totals still cover the whole comparison. When Git is unavailable, an unpinned request for an indexed path can return static impact with `data.fallback` set to `impact` and a `git_unavailable` reason. Requests tied to a Git comparison never use this fallback.
+
+List requests return up to 50 paths per page. If the first reply has `data.nextOffset`, send that exact value as `offset` with both pins. Keep the same scope, revisions and architecture option. Omit `path` while paging. For example, if the first page ended at offset 37, request the next page with
+
+```json
+{"name":"ygg_changes","arguments":{"scope":"staged","offset":37,"expectedSnapshot":"SNAPSHOT","expectedComparison":"COMPARISON"}}
+```
+
+A byte limit can shorten a page. Stop when `nextOffset` is absent. The underlying Git scan covers at most 1,000 eligible changes. Check `git_limit`, skipped paths and conflicts before treating the list as complete. File details may omit optional historical rows to preserve the file summary within the byte budget.
 
 ## Read incomplete results safely
 

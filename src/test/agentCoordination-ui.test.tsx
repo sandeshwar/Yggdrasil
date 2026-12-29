@@ -1,5 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { IndexRevision } from '../renderer/ui';
+import { Investigation } from '../renderer/assistant/Investigation';
+import { initialConnection } from '../shared/model';
+import type { Workspace } from '../shared/platform';
 import { Live } from '../renderer/activity/Live';
 import type { FeedRequest, FeedSnapshot } from '../shared/live';
 
@@ -53,7 +57,13 @@ function mount() {
   const request = vi.fn(async (req: FeedRequest): Promise<FeedSnapshot> => {
     if (req.kind === 'issue') {
       state.agents = [
-        { actor: req.actor, count: 0, enabled: true, plans: req.plans, decisions: req.decisions },
+        {
+          actor: req.actor,
+          count: 0,
+          enabled: true,
+          plans: req.plans,
+          decisions: req.decisions?.map(({ id, summary, refs }) => ({ id, summary, citation: refs[0] })),
+        },
       ];
       return { ...state, credential: { actor: req.actor, token: 'hidden' } };
     }
@@ -65,9 +75,14 @@ function mount() {
     change = listener;
     return () => {};
   };
-  vi.stubGlobal('yggdrasil', { feed: { request, onChange }, query });
-  render(<Live id="checkout" replay={vi.fn()} go={vi.fn()} />);
-  return { query, request, state, notify: () => change('checkout') };
+  vi.stubGlobal('yggdrasil', { feed: { request, onChange }, query, assistant: { cancel: vi.fn() } });
+  const show = (generation: number) => (
+    <IndexRevision.Provider value={generation}>
+      <Live id="checkout" replay={vi.fn()} go={vi.fn()} />
+    </IndexRevision.Provider>
+  );
+  const { rerender } = render(show(1));
+  return { query, request, state, notify: () => change('checkout'), reindex: () => rerender(show(2)) };
 }
 
 it('leaves access off and renders advisory warnings separately from replayable events', async () => {
@@ -149,4 +164,84 @@ it('refreshes a feed that expires while a token grant is being checked', async (
   expect(screen.getByText('Start local feed')).toBeEnabled();
   expect(screen.queryByText('Write overlap')).toBeNull();
   expect(request).toHaveBeenCalledTimes(3);
+});
+
+async function preview() {
+  fireEvent.click(await screen.findByText('Review repository memory'));
+  fireEvent.change(await screen.findByLabelText('Saved memory'), { target: { value: 'selected' } });
+  fireEvent.click(screen.getByText('Preview private note'));
+  expect(screen.getByText(/PRIVATE/)).toBeVisible();
+}
+
+it('removes an open private preview when the user deletes the note in Auri', async () => {
+  const { query } = mount();
+  await preview();
+  query
+    .mockResolvedValueOnce([
+      {
+        id: 'selected',
+        title: 'Preserve public API',
+        note: 'Check version first. PRIVATE',
+        refs: [{ path: 'cart.ts', line: 4, state: 'current' }],
+      },
+    ])
+    .mockResolvedValueOnce([]);
+  render(
+    <Investigation
+      workspace={{ id: 'checkout', summary: { updated: 1 } } as Workspace}
+      pin={{ path: 'cart.ts', line: 4 }}
+      go={vi.fn()}
+      back={vi.fn()}
+      settings={null}
+      connection={initialConnection}
+    />,
+  );
+  fireEvent.click(await screen.findByText('Preserve public API', { selector: 'summary' }));
+  fireEvent.click(screen.getByText('Delete memory'));
+  fireEvent.click(screen.getByText('Confirm delete'));
+  await screen.findByText('Repository memory updated.');
+  expect(screen.queryByText(/PRIVATE/)).toBeNull();
+  expect(screen.queryByText('Add decision')).toBeNull();
+  expect(screen.getByText('Review repository memory')).toBeEnabled();
+});
+
+it.each([true, false])(
+  'invalidates the review after reindex, including added decisions (%s)',
+  async (added) => {
+    const { reindex, query } = mount();
+    await preview();
+    if (added) {
+      fireEvent.click(screen.getByText('Add decision'));
+      fireEvent.click(screen.getByText('Close picker'));
+    }
+    reindex();
+    expect(screen.queryByText(/PRIVATE/)).toBeNull();
+    expect(screen.queryByText('Add decision')).toBeNull();
+    expect(screen.queryByText('Remove')).toBeNull();
+    expect(screen.getByText(/Review decisions again/)).toBeVisible();
+    query.mockResolvedValueOnce([]);
+    fireEvent.click(screen.getByText('Review repository memory'));
+    await screen.findByText(/No saved decisions/);
+  },
+);
+
+it('ignores an old memory reply after the user starts a fresh review', async () => {
+  const { query, reindex } = mount();
+  const old = query.getMockImplementation()!;
+  let finish!: () => void;
+  const request = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  query
+    .mockImplementationOnce(async () => {
+      await request;
+      return old();
+    })
+    .mockResolvedValueOnce([]);
+  fireEvent.click(await screen.findByText('Review repository memory'));
+  reindex();
+  fireEvent.click(screen.getByText('Review repository memory'));
+  await screen.findByText(/No saved decisions/);
+  await act(async () => finish());
+  expect(screen.queryByLabelText('Saved memory')).toBeNull();
 });

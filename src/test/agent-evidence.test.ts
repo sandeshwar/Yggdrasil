@@ -131,9 +131,70 @@ describe('test evidence', () => {
       ]);
     });
   });
+
+  it('fills the requested limit from valid ranked test locations', () => {
+    desktopProject(
+      {
+        'lib.ts': '',
+        'a.test.ts': "\nimport './lib'",
+        'b.test.ts': "import './lib'",
+        'a.ts': "import './lib'",
+        'b.ts': "import './lib'",
+      },
+      (index) => {
+        vi.spyOn(index, 'lineCount').mockReturnValue(1);
+        const result = readEvidence(index, { type: 'tests', path: 'lib.ts', limit: 1 }, false, check);
+        expect(result).toMatchObject({
+          partial: true,
+          reasons: ['invalid_location'],
+          data: { candidates: 2, returned: 1, items: [{ path: 'b.test.ts', line: 1 }] },
+        });
+        const context = readEvidence(index, { type: 'context', task: 'lib', path: 'lib.ts' }, false, check);
+        expect(paths(context).slice(0, 3)).toEqual(['lib.ts', 'a.ts', 'b.test.ts']);
+      },
+    );
+  });
+
+  it('matches Greek sigma in context and keeps offsets in the original text when ranking tests', async () => {
+    // Lowercasing the prefix would expand every dotted I to two code units.
+    const project = {
+      'lib.ts': '',
+      'a.test.ts': "import './lib'",
+      'z.test.ts': "import './lib'\n// " + 'İ'.repeat(120) + ' ΚΟΣΜΟΣ',
+    };
+    const browser = await browserProject(project);
+    desktopProject(project, (index) => {
+      for (const host of [index, browser]) {
+        for (const query of ['ΚΟΣ', 'κοσ', 'κος']) {
+          const found = readEvidence(host, { type: 'search', mode: 'text', query }, true, check);
+          expect(found).toMatchObject({
+            partial: false,
+            data: { items: [{ path: 'z.test.ts', line: 2, text: 'İ'.repeat(79) + ' ΚΟΣΜΟΣ' }] },
+          });
+          const ranked = readEvidence(
+            host,
+            { type: 'tests', path: 'lib.ts', focus: query, limit: 1 },
+            true,
+            check,
+          );
+          expect(ranked.data.items).toMatchObject([
+            { path: 'z.test.ts', line: 2, evidence: ['literal', 'import_path'] },
+          ]);
+        }
+      }
+    });
+  });
 });
 
 describe('search, impact and trace', () => {
+  it('keeps regular expression syntax literal during Unicode verification', () => {
+    const query = 'a.*[b]';
+    desktopProject({ 'sample.txt': 'ab\n' + query }, (index) => {
+      const result = readEvidence(index, { type: 'search', mode: 'text', query }, true, check);
+      expect(result.data.items).toEqual([{ path: 'sample.txt', line: 2, kind: 'text', text: query }]);
+    });
+  });
+
   it('only returns projected metadata and never exposes warnings or incomplete search diagnostics', () => {
     const project = { 'src/lib.ts': '// private TOKEN\nexport function greet(){}', '.env': 'TOKEN' };
     desktopProject(project, (index, root) => {
@@ -181,7 +242,8 @@ describe('search, impact and trace', () => {
   });
 
   it('omits invalid symbol locations when analyzer lines exceed indexed lines', () => {
-    desktopProject({ 'single.ts': '// comment\u2028export function chargeFee() {}' }, (index) => {
+    desktopProject({ 'single.ts': '\nexport function chargeFee() {}' }, (index) => {
+      vi.spyOn(index, 'lineCount').mockReturnValue(1);
       const result = readEvidence(
         index,
         { type: 'search', mode: 'symbols', query: 'chargeFee' },
@@ -189,6 +251,34 @@ describe('search, impact and trace', () => {
         check,
       );
       expect(result).toMatchObject({ partial: true, reasons: ['invalid_location'], data: { items: [] } });
+    });
+  });
+
+  it('keeps expressions and comments in computed method keys out of metadata', () => {
+    const source = [
+      'class Ledger {',
+      '  [/* quokka */ Symbol.iterator]() { return this; }',
+      '  [key("wombat")]() {}',
+      '  chargeFee() {}',
+      '}',
+    ].join('\n');
+    desktopProject({ 'lib.ts': source }, (index) => {
+      for (const query of ['quokka', 'wombat']) {
+        expect(
+          readEvidence(index, { type: 'search', mode: 'symbols', query }, false, check).data.candidates,
+        ).toBe(0);
+        expect(readEvidence(index, { type: 'context', task: query }, false, check).data.items).toEqual([]);
+        expect(paths(readEvidence(index, { type: 'search', mode: 'text', query }, true, check))).toEqual([
+          'lib.ts',
+        ]);
+      }
+      const method = readEvidence(
+        index,
+        { type: 'search', mode: 'symbols', query: 'chargeFee' },
+        false,
+        check,
+      );
+      expect(method.data.items).toEqual([{ path: 'lib.ts', line: 4, name: 'chargeFee', kind: 'method' }]);
     });
   });
 

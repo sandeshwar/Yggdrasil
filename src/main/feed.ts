@@ -2,7 +2,7 @@ import type { Server, IncomingMessage, ServerResponse } from 'node:http';
 import { LoopbackListener, RateWindow } from './loopback.js';
 import { randomBytes } from 'node:crypto';
 import { parseActivity, type LogEvent } from '../shared/activity.js';
-import type { FeedRequest, FeedSnapshot } from '../shared/live.js';
+import { normalizeActor, type FeedRequest, type FeedSnapshot } from '../shared/live.js';
 import { Coordinator, type Access, type FeedSession } from './coordination.js';
 type Agent = {
   actor: string;
@@ -207,22 +207,21 @@ export class AgentFeed {
         break;
       }
       case 'issue': {
-        const actor = req.actor;
         if (!this.listener.host) throw new Error('Start a live feed first.');
         if (
-          typeof actor !== 'string' ||
-          !/^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,47}$/.test(actor) ||
-          actor !== actor.trim() ||
-          /^(auri|reviewer)$/i.test(actor)
+          typeof req.actor !== 'string' ||
+          !/^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,47}$/.test(req.actor) ||
+          req.actor !== req.actor.trim() ||
+          /^(auri|reviewer)$/i.test(req.actor)
         )
           throw new Error(
             'Use a unique agent name up to 48 letters, digits, spaces, periods, underscores or hyphens.',
           );
-        if (
-          this.agents.size >= 32 ||
-          [...this.agents.keys()].some((label) => label.toLowerCase() === actor.toLowerCase())
-        )
-          throw new Error('Choose a new agent name. Up to 32 names per recording.');
+        const actor = normalizeActor(req.actor);
+        const available = () =>
+          this.agents.size < 32 &&
+          ![...this.agents.keys()].some((label) => label.toLowerCase() === actor.toLowerCase());
+        if (!available()) throw new Error('Choose a new agent name. Up to 32 names per recording.');
         let access: Access | undefined;
         if (req.plans !== undefined || req.decisions !== undefined) {
           const owner = this.coordinator,
@@ -230,12 +229,7 @@ export class AgentFeed {
           if (!owner) throw new Error('Start a local workspace feed first.');
           const valid = () => {
             this.listener.checkExpiry();
-            return (
-              owner === this.coordinator &&
-              policy === this.policy &&
-              this.agents.size < 32 &&
-              ![...this.agents.keys()].some((label) => label.toLowerCase() === actor.toLowerCase())
-            );
+            return owner === this.coordinator && policy === this.policy && available();
           };
           access = await owner.approve(req.plans, req.decisions, valid);
           if (!valid()) throw new Error('Feed changed. Review permissions and retry.');
@@ -282,7 +276,11 @@ export class AgentFeed {
         ...(access &&
           req.kind !== 'status' && {
             plans: access.plans,
-            decisions: access.approvals.map(({ decision: { id, summary } }) => ({ id, summary })),
+            decisions: access.approvals.map(({ decision: { id, summary, refs } }) => ({
+              id,
+              summary,
+              citation: { ...refs[0] },
+            })),
           }),
       })),
       ...(this.coordinator && req.kind !== 'status' && { coordination: this.coordinator.snapshot() }),

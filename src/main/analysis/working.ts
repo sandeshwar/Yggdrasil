@@ -14,6 +14,7 @@ const filesLimit = 1000;
 const byteLimit = 64 * 1024 * 1024;
 
 type Scan = {
+  inventory: string;
   entries: Entry[];
   skipped: number;
   conflicts: number;
@@ -53,13 +54,15 @@ function staged(git: ReadGit, q: WorkingQuery): Scan {
   );
   const changes = parseDiff(raw);
   const eligible = changes.filter((change) => change.allowed);
+  const unmerged = git(['ls-files', '--unmerged', '-z', '--', scope(q)], unavailable);
   const conflicts = new Set(
-    git(['ls-files', '--unmerged', '-z', '--', scope(q)], unavailable)
+    unmerged
       .split('\0')
       .filter(Boolean)
       .map((line) => line.slice(line.indexOf('\t') + 1)),
   );
   return {
+    inventory: createHash('sha256').update(raw).update(unmerged).digest('hex'),
     entries: eligible.slice(0, filesLimit),
     skipped: changes.length - eligible.length,
     conflicts: conflicts.size,
@@ -166,10 +169,11 @@ function stagedPaths(git: ReadGit, q: WorkingQuery, hashLength: number) {
 }
 
 function unstaged(git: ReadGit, root: string, index: WorkspaceIndex, q: WorkingQuery): Scan {
-  const rows = git(
+  const inventory = git(
     ['ls-files', '--stage', '--others', '--exclude-standard', '-v', '-z', '--', scope(q)],
     'Cannot read the staging area. Choose a smaller folder.',
-  ).split('\0');
+  );
+  const rows = inventory.split('\0');
   const entries: Entry[] = [];
   const conflicts = new Set<string>();
   const budget = { bytes: 0 };
@@ -249,7 +253,14 @@ function unstaged(git: ReadGit, root: string, index: WorkspaceIndex, q: WorkingQ
       }
     }
   }
-  return { entries, skipped, truncated, conflicts: conflicts.size, selectedText };
+  return {
+    inventory: createHash('sha256').update(inventory).digest('hex'),
+    entries,
+    skipped,
+    truncated,
+    conflicts: conflicts.size,
+    selectedText,
+  };
 }
 
 function identity({ file, previous, current }: Entry) {
@@ -272,7 +283,7 @@ export function working(root: string, index: WorkspaceIndex, q: WorkingQuery): W
   const git = reader(root);
   if (git(['rev-parse', '--is-inside-work-tree'], unavailable).trim() !== 'true')
     throw new Error(unavailable);
-  const { entries, skipped, truncated, conflicts, selectedText } =
+  const { inventory, entries, skipped, truncated, conflicts, selectedText } =
     q.scope === 'staged' ? staged(git, q) : unstaged(git, root, index, q);
   for (const entry of entries) markIndexed(index, entry.file);
   if (q.path) {
@@ -288,8 +299,10 @@ export function working(root: string, index: WorkspaceIndex, q: WorkingQuery): W
       throw new Error(stale);
     return { ...prior.report, patch: patch(git, index, actual, selectedText) };
   }
+  // A conflict or a change outside the visible prefix can leave every
+  // displayed row unchanged. Pin the full Git inventory without exposing it.
   const snapshot = createHash('sha256')
-    .update(JSON.stringify([q.scope, q.dir, entries.map(identity)]))
+    .update(JSON.stringify([q.scope, q.dir, inventory, skipped, conflicts, truncated, entries.map(identity)]))
     .digest('hex');
   const report: WorkingResult = {
     scope: q.scope,

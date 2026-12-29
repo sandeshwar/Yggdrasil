@@ -95,6 +95,7 @@ Open citations in the [VS Code extension](docs/agent-ide.md). On desktop, [share
 | Where is a feature implemented? | **Ctrl K** or **⌘ K** → [Semantic search](docs/intelligence.md). Try `format the counter` and open a result in Source. |
 | How does a value reach this function? | Open [Flow → Call tree](docs/knowledge.md) to follow callers, then [Data flow](docs/dataflow.md) to trace arguments and return values. |
 | Which modules are tightly coupled? | Use [Map → Lenses](docs/maps.md) to find cycles and inspect dependencies. Export the map as SVG. |
+| Where are CSS tokens missing or used inconsistently? | Open [Architecture → CSS parity](docs/css-parity.md) to check variables, themes, selectors and hardcoded styles. Review suggested replacements at the source line. |
 | What changed in a pull request? | On desktop, compare [Git changes](docs/changes.md), [architecture across commits](docs/review.md), or [GitHub pull requests and checks](docs/github.md). |
 | Which service handled a failing request? | Compare [inferred service links](docs/systems.md) with [recorded OpenTelemetry traces](docs/requests.md) or [live OTLP spans](docs/runtime.md). |
 | Where did a failure start? | Match [stack frames and CI annotations](docs/incident.md) to source. On desktop, [attach a debugger](docs/debugger.md) to Node.js, Python, Go, Java, or Rust. |

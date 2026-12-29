@@ -3,6 +3,9 @@ import type { Reference } from './assistant.js';
 
 export type SharedDecision = { id: string; summary: string; refs: Reference[] };
 export const decisionLimit = 8;
+export const normalizeActor = (actor: string) => actor.replace(/ {2,}/g, ' ');
+// Imported recordings can predate name normalization. Keep the raw value for filtering.
+export const actorLabel = (actor: string) => actor.replace(/ {2,}/g, (spaces) => '␠'.repeat(spaces.length));
 export type PlanAccess = 'view' | 'submit';
 export type AgentPlan = {
   actor: string;
@@ -34,7 +37,7 @@ export type FeedSnapshot = {
     count: number;
     last?: number;
     plans?: PlanAccess;
-    decisions?: Pick<SharedDecision, 'id' | 'summary'>[];
+    decisions?: (Pick<SharedDecision, 'id' | 'summary'> & { citation: Reference })[];
   }[];
   coordination?: PlanSnapshot;
   total: number;

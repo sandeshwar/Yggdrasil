@@ -22,6 +22,7 @@ Use a directory for the workspace and exact workspace-relative paths with forwar
 | `knowledge <file> [line]` | [Versioned symbol and relationship graph](knowledge.md), including a static flow. Use `--depth 1` through `--depth 4`, `--callers` for incoming links and `--semantic` for [JS and TS compiler evidence](knowledge.md#compiler-evidence). |
 | `tests <file>` | Rank reachable test candidates in import order. Use `--limit 1` through `--limit 10` (default 10). With `--source --focus TERM`, prefer literal matches. |
 | `context <task> [file]` | Gather cited task evidence. Use `--source` for excerpts, optionally `--focus TERM` for a literal and `--max-bytes N` for a 2,048 to 32,768 byte budget (default 12,288). |
+| `css-parity [directory]` | Audit indexed styles and components for [CSS parity](css-parity.md). Returns JSON with findings, warnings and suggested replacements. Always uses an in-memory index. |
 | `inspect <file>` | Local Auri checks, limited duplicate block matches, import cycles, reachability and test candidates. No model request. |
 | `review [base] [head] [file]` | Local Git merge-base comparison with changed paths and optional patch. Defaults to `HEAD~1` and `HEAD`. |
 | `review-architecture [base] [head] [directory]` | [Committed import changes and affected callers](review.md#compare-committed-architecture) from the merge base, optionally scoped to a folder. Check `partial` before interpreting counts. |

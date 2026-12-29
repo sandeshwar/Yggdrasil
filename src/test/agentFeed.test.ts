@@ -29,6 +29,14 @@ beforeEach(async () => {
 });
 afterEach(() => feed.close());
 describe('local agent stream', () => {
+  it('registers a canonical name and rejects whitespace aliases before issuing another token', async () => {
+    const first = await action({ kind: 'issue', actor: 'QA  Bot' });
+    expect(first.credential?.actor).toBe('QA Bot');
+    await expect(key('QA Bot')).rejects.toThrow(/new agent name/);
+    await expect(key('qa   bot')).rejects.toThrow(/new agent name/);
+    expect(await send(first.credential!.token)).toBe(204);
+    expect((await snapshot()).events[0].actor).toBe('QA Bot');
+  });
   it.each(['status', 'issue', 'start'] as const)(
     'observes wall-clock expiry on %s before the timer runs',
     async (first) => {

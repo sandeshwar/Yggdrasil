@@ -182,6 +182,15 @@ try {
   await page.getByRole('region', { name: 'System map' }).waitFor();
   assert.equal(await button('Link repository to systems').count(), 0);
   await checkSurfaces();
+  await button('CSS parity').click();
+  const css = page.getByRole('region', { name: 'CSS parity' });
+  await css.locator('article').filter({ hasText: 'hardcoded-color' }).first().waitFor();
+  await css
+    .getByRole('button', { name: /styles\/components\.css:/ })
+    .first()
+    .waitFor();
+  assert.equal(await css.evaluate((el) => el.scrollWidth > el.clientWidth + 1), false);
+  await checkSurfaces();
   await button('Refactoring simulator').click();
   await page.locator('.sim-metrics').waitFor();
   await page.getByRole('combobox', { name: 'Operation' }).selectOption('move');
@@ -253,6 +262,10 @@ try {
   await writeFile(path.join(fixture, 'main.py'), 'from lib.orders import orders\norders()\n');
   await writeFile(path.join(fixture, 'app.ts'), 'export function test(){}\n');
   await writeFile(path.join(fixture, 'mail.ts'), 'export function unsubscribeEmails(){}\n');
+  await writeFile(
+    path.join(fixture, 'issues.css'),
+    '.row { color: var(--missing); }\n'.repeat(510) + '.last { color: var(--fallback, inherit); }',
+  );
   await writeFile(path.join(fixture, '.env'), 'SECRET=should_be_excluded\n');
   await writeFile(path.join(fixture, '.gitignore'), 'private.txt\n');
   await writeFile(path.join(fixture, 'private.txt'), 'should_be_excluded\n');
@@ -275,6 +288,25 @@ try {
   await page.getByPlaceholder('Describe what the code does…').fill('stop receiving newsletters');
   await page.locator('.hits').getByText('unsubscribeEmails', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
+  // A lower severity can be completely absent from the first 500 locations.
+  await clickTab('Architecture');
+  await button('CSS parity').click();
+  await css.getByText('Page 1 of 20', { exact: true }).waitFor();
+  await css.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await button('Next page').click();
+  await css.getByText('Page 2 of 20', { exact: true }).waitFor();
+  const toolbar = await css.locator('.cp-tools').boundingBox();
+  const row = await css.locator('article').first().boundingBox();
+  assert.ok(row.y >= toolbar.y + toolbar.height - 1 && row.y < 750);
+  await css.getByRole('button', { name: /info 1/i }).click();
+  await css.getByText(/CSS variable "--fallback"/).waitFor();
+  assert.equal(await css.locator('article').count(), 1);
+  for (const width of [360, 720, 1280]) {
+    await page.setViewportSize({ width, height: 780 });
+    assert.equal(await css.evaluate((el) => el.scrollWidth > el.clientWidth + 1), false);
+  }
   assert.deepEqual(errors, []);
   console.log(
     'Browser check passed for themes, demo, 3D, export, CPU profile, keyboard, dialog focus, reduced motion, responsive navigation, folder, exclusions and Python impact.',

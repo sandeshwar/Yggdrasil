@@ -10,6 +10,7 @@ import type { DebugBridge } from './debugger.js';
 import type { FeedBridge } from './live.js';
 import type { PlanQuery, PlanResult } from './simulation.js';
 import type { BoundaryQuery, BoundaryReport } from './boundaries.js';
+import type { CssParityQuery, CssParityReport } from './cssParity/types.js';
 import type { SystemsQuery, SystemsResult } from './systems.js';
 import type { RecallQuery, MemoryEntry } from './recall.js';
 import type { SemanticQuery, SemanticResults } from './meaning.js';
@@ -119,6 +120,7 @@ export type Query =
   | PlanQuery
   | BoundaryQuery
   | SystemsQuery
+  | CssParityQuery
   | SemanticQuery
   | RecallQuery
   | InvestigationQuery
@@ -147,6 +149,7 @@ export interface Results {
   traceSource: SourceCheck;
   overview: Overview;
   systems: SystemsResult;
+  cssParity: CssParityReport;
   simulation: PlanResult;
   boundaries: BoundaryReport;
   semantic: SemanticResults;

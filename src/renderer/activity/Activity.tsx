@@ -1,4 +1,5 @@
-import { workspaceSession } from '../session';
+import { actorLabel } from '../../shared/live';
+import { replays, type ReplaySession } from './replay';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, FileUp, MessageSquareText, Pause, Play } from 'lucide-react';
 import {
@@ -18,13 +19,13 @@ import type { Workspace } from '../../shared/platform';
 import { api, download, number, type Go } from '../ui';
 import './activity.css';
 
-type Session = { native?: boolean; log: ActivityLog; index: number; filters: typeof allEvents };
-const sessions = new WeakMap<Workspace, Session>();
+const sources = {
+  recording: 'Recording snapshot',
+  mixed: 'Live feed and local recording',
+  feed: 'Live feed snapshot',
+  import: 'Imported events',
+};
 type Result = { log: ActivityLog } | { error: string };
-
-export function stageReplay(workspace: Workspace, log: ActivityLog) {
-  sessions.set(workspaceSession(workspace), { log, index: 0, filters: allEvents });
-}
 
 export function Activity({
   workspace,
@@ -37,15 +38,15 @@ export function Activity({
   recorded?: ActivityLog;
   onClearRecording?: () => void;
 }) {
-  const [session, setSession] = useState(() => sessions.get(workspaceSession(workspace)));
+  const [session, setSession] = useState(() => replays.get(workspace));
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
   const [playing, play] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const job = useRef<{ worker: Worker; timer: number }>();
-  function save(next?: Session) {
-    if (next) sessions.set(workspaceSession(workspace), next);
-    else sessions.delete(workspaceSession(workspace));
+  function save(next?: ReplaySession) {
+    if (next) replays.set(workspace, next);
+    else replays.delete(workspace);
     setSession(next);
   }
   function stop() {
@@ -68,7 +69,7 @@ export function Activity({
         if ('error' in result) fail(result.error);
         else {
           play(false);
-          save({ log: result.log, index: 0, filters: allEvents });
+          save({ source: 'import', log: result.log, index: 0, filters: allEvents });
         }
       }
       job.current = {
@@ -90,7 +91,7 @@ export function Activity({
       const log = parseActivity(encodeActivity(recorded));
       play(false);
       fail('');
-      save({ native: true, log, index: 0, filters: allEvents });
+      save({ source: 'recording', log, index: 0, filters: allEvents });
     } catch (e) {
       fail(e instanceof LogError ? e.message : 'Unable to read recording.');
     }
@@ -167,14 +168,14 @@ export function Activity({
             {recorded.events.length === 1 ? 'event' : 'events'}
           </span>
           <button className="small" disabled={busy} onClick={openRecording}>
-            {session?.native ? 'Reload recording' : 'Open recording'}
+            {session?.source === 'recording' ? 'Reload recording' : 'Open recording'}
           </button>
           {onClearRecording && (
             <button
               className="small"
               disabled={busy}
               onClick={() => {
-                if (session?.native) clear();
+                if (session?.source === 'recording' || session?.source === 'mixed') clear();
                 onClearRecording();
               }}
             >
@@ -237,7 +238,7 @@ export function Activity({
 
 const elapsed = (event: LogEvent, origin: number) => '+' + (event.time - origin) / 1000 + 's';
 function Replay({
-  native,
+  source,
   log,
   index,
   filters,
@@ -245,7 +246,12 @@ function Replay({
   playing,
   go,
   save,
-}: Session & { play: (value: boolean) => void; playing: boolean; go: Go; save: (next: Session) => void }) {
+}: ReplaySession & {
+  play: (value: boolean) => void;
+  playing: boolean;
+  go: Go;
+  save: (next: ReplaySession) => void;
+}) {
   const actors = useMemo(() => Array.from(new Set(log.events.map((e) => e.actor))).sort(), [log]);
   const events = useMemo(() => filteredEvents(log, filters), [log, filters]);
   const stats = useMemo(() => summarize(events), [events]);
@@ -255,11 +261,11 @@ function Replay({
   const nextFailure = events.findIndex((event, i) => i > index && event.outcome === 'failed');
   function move(next: number) {
     play(false);
-    save({ native, log, index: next, filters });
+    save({ source, log, index: next, filters });
   }
   function filter(changes: Partial<typeof filters>) {
     play(false);
-    save({ native, log, index: 0, filters: { ...filters, ...changes } });
+    save({ source, log, index: 0, filters: { ...filters, ...changes } });
   }
   useEffect(() => {
     if (!playing) return;
@@ -267,16 +273,15 @@ function Replay({
       play(false);
       return;
     }
-    const timer = window.setTimeout(() => save({ native, log, index: index + 1, filters }), 1500);
+    const timer = window.setTimeout(() => save({ source, log, index: index + 1, filters }), 1500);
     return () => clearTimeout(timer);
-  }, [playing, index, last, filters, log, native]);
+  }, [playing, index, last, filters, log, source]);
   const offset = Math.max(0, Math.min(index - 4, events.length - 12));
   return (
     <>
       <p className="activity-note">
-        {native ? 'Recording snapshot' : 'Imported events'} ·{' '}
-        {new Date(origin).toISOString().replace('T', ' ').replace('Z', ' UTC')} · Times relative to first
-        event
+        {sources[source]} · {new Date(origin).toISOString().replace('T', ' ').replace('Z', ' UTC')} · Times
+        relative to first event
       </p>
       <div className="activity-filters">
         <label>
@@ -284,7 +289,9 @@ function Replay({
           <select value={filters.actor} onChange={(e) => filter({ actor: e.target.value })}>
             <option value="">All actors</option>
             {actors.map((a) => (
-              <option key={a}>{a}</option>
+              <option key={a} value={a}>
+                {actorLabel(a)}
+              </option>
             ))}
           </select>
         </label>
@@ -379,7 +386,7 @@ function Replay({
               <p>Choose a file to narrow the results. Multiple edits do not necessarily conflict.</p>
               {stats.overlaps.slice(0, 50).map(([file, names]) => (
                 <button key={file} className="wrap" onClick={() => filter({ path: file })}>
-                  {file} · {[...names].join(', ')}
+                  {file} · {[...names].map(actorLabel).join(', ')}
                 </button>
               ))}
               {stats.overlaps.length > 50 && <p>Showing the first 50. Narrow by path to inspect more.</p>}
@@ -443,7 +450,7 @@ function Replay({
                 <span data-result={current.outcome}>{current.outcome}</span>
               </div>
               <h3 className="wrap">
-                {current.actor} · {current.action}
+                {actorLabel(current.actor)} · {current.action}
               </h3>
               <p className="wrap">{current.summary}</p>
               {current.path && (
@@ -472,7 +479,7 @@ function Replay({
                     {elapsed(event, origin)}
                   </span>
                   <span className="clip">
-                    {event.actor} · {event.action}
+                    {actorLabel(event.actor)} · {event.action}
                     <small className="clip">{event.path ?? event.summary}</small>
                   </span>
                   <span>{event.outcome}</span>
@@ -524,11 +531,11 @@ function Lanes({
       {rows.map(([name, cells]) => (
         <button
           key={name}
-          aria-label={'Filter by actor ' + name}
-          title={'Filter by actor ' + name}
+          aria-label={'Filter by actor ' + actorLabel(name)}
+          title={'Filter by actor ' + actorLabel(name)}
           onClick={() => choose(name)}
         >
-          <span className="clip">{name}</span>
+          <span className="clip">{actorLabel(name)}</span>
           <span className="activity-lane" aria-hidden="true">
             {cells.map((value, i) => (
               <i key={i} data-level={value} data-active={i === column} />

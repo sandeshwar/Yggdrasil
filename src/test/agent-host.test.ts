@@ -4,7 +4,7 @@ import type { IndexStatus, Workspace } from '../shared/platform';
 import { validate } from '../main/validation';
 import { ReadQueue } from '../main/agents/queue';
 import { AgentService, type AgentSession } from '../main/agents/service';
-import { discover, parseTool, type Reply } from '../main/agents/tools';
+import { discover, parseTool, parseWorkerRead, type Reply } from '../main/agents/tools';
 import { fit, frames } from '../main/agents/stdio';
 
 const metadata = { source: false, git: false };
@@ -21,7 +21,7 @@ const workspace: Workspace = {
 function host() {
   let revision = 1;
   let health: IndexStatus = { id: 'test', enabled: true, watching: 1, limited: false };
-  let update: (s: IndexStatus) => void = () => {};
+  let update: (s: IndexStatus, unchanged?: Workspace['summary']) => void = () => {};
   const read = vi.fn(async () => ({
     data: { items: [] },
     partial: false,
@@ -50,10 +50,10 @@ function host() {
     read,
     session,
     status,
-    notify(part: Partial<IndexStatus>) {
-      if (part.workspace) revision++;
-      health = { ...health, ...part };
-      update(health);
+    notify(part: Partial<IndexStatus>, unchanged?: Workspace['summary']) {
+      if (part.workspace || part.error) revision++;
+      health = { ...health, workspace: undefined, ...part };
+      update(health, unchanged);
     },
   };
 }
@@ -64,8 +64,10 @@ describe('agent boundaries', () => {
     for (const name of ['ygg_constructor', 'ygg_toString', 'ygg_recall', 'ygg_agentRead', 'ygg_review']) {
       expect(() => parseTool(name, {}, all)).toThrow('INVALID_ARGUMENT');
     }
-    expect(discover(all)).toHaveLength(8);
+    expect(discover(all)).toHaveLength(9);
     expect(discover(metadata)).toHaveLength(7);
+    expect(() => parseWorkerRead({ type: 'css_parity' }, metadata)).toThrow('OUT_OF_SCOPE');
+    expect(() => parseWorkerRead({ type: 'css_parity', dir: '..' }, all)).toThrow('INVALID_ARGUMENT');
     expect(() => parseTool('ygg_search', { mode: 'text', query: 'xyz' }, metadata)).toThrow('OUT_OF_SCOPE');
     expect(() => parseTool('ygg_tests', { path: 'a.ts', focus: '🌲🌲' }, all)).toThrow('INVALID_ARGUMENT');
     expect(() => parseTool('ygg_tests', { path: 'a.ts', focus: '🌲🌲🌲' }, all)).not.toThrow();
@@ -96,6 +98,59 @@ describe('agent boundaries', () => {
     expect((await status()).snapshot).not.toBe(old);
     service.close();
   });
+  it('updates scan time for unchanged sweeps and restores a failed pin only after a successful scan', async () => {
+    const { service, status, notify } = host();
+    await vi.waitFor(async () => expect((await status()).data.ready).toBe(true));
+    const initial = await status();
+    vi.useFakeTimers();
+    vi.setSystemTime(Number(initial.data.scannedAt) + 60000);
+    notify({ updating: true });
+    notify({ updating: false }, workspace.summary);
+    expect(await status()).toMatchObject({
+      snapshot: initial.snapshot,
+      data: { ready: true, scannedAt: Date.now() },
+    });
+    notify({ error: 'refresh failed' });
+    notify({ error: undefined, watching: 1 });
+    expect((await status()).data.state).toBe('unavailable');
+    await expect(service.execute(request, undefined, signal)).rejects.toThrow('UNAVAILABLE');
+    vi.advanceTimersByTime(60000);
+    notify({ updating: true });
+    notify({ updating: false }, workspace.summary);
+    const recovered = await status();
+    expect(recovered.data).toMatchObject({ ready: true, scannedAt: Date.now() });
+    expect(recovered.snapshot).toBeTruthy();
+    expect(recovered.snapshot).not.toBe(initial.snapshot);
+    await expect(service.execute(request, initial.snapshot, signal)).rejects.toThrow('STALE_SNAPSHOT');
+    await expect(service.execute(request, recovered.snapshot, signal)).resolves.toMatchObject({
+      snapshot: recovered.snapshot,
+    });
+    service.close();
+  });
+  it('rejects both active and queued reads before a superseding refresh releases the worker', async () => {
+    const { service, session, status, check, read } = host();
+    await vi.waitFor(async () => expect((await status()).data.ready).toBe(true));
+    const { snapshot } = await status();
+    let finish!: (value: Workspace) => void;
+    const scan = new Promise<Workspace>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(session.load).mockReturnValueOnce(scan);
+    const active = service.execute(request, snapshot, signal);
+    const queued = service.execute(request, snapshot, signal);
+    const refreshing = service.execute({ type: 'refresh' }, undefined, signal);
+    await Promise.all([
+      expect(active).rejects.toThrow('NOT_READY'),
+      expect(queued).rejects.toThrow('NOT_READY'),
+      expect(refreshing).resolves.toMatchObject({ data: { state: 'indexing' } }),
+    ]);
+    expect(check).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(1);
+    finish(workspace);
+    await vi.waitFor(async () => expect((await status()).data.ready).toBe(true));
+    expect((await status()).snapshot).not.toBe(snapshot);
+    service.close();
+  });
   it('preserves idle pins, blocks reads while scanning, and coalesces explicit refreshes', async () => {
     const { service, status, notify, session } = host();
     await vi.waitFor(async () => expect((await status()).data.ready).toBe(true));
@@ -108,6 +163,7 @@ describe('agent boundaries', () => {
     expect((await service.execute(request, prior, signal)).partial).toBe(true);
     const source = { type: 'search' as const, mode: 'text' as const, query: 'xyz' };
     await expect(service.execute(source, prior, signal)).rejects.toThrow('STALE_SNAPSHOT');
+    await expect(service.execute({ type: 'css_parity' }, prior, signal)).rejects.toThrow('STALE_SNAPSHOT');
     await Promise.all([1, 2, 3].map(() => service.execute({ type: 'refresh' }, undefined, signal)));
     await vi.waitFor(async () => expect((await status()).data.ready).toBe(true));
     expect(session.load).toHaveBeenCalledTimes(2);
@@ -170,6 +226,35 @@ describe('agent boundaries', () => {
     expect(later).not.toHaveBeenCalled();
     queue.close();
     await expect(queue.submit(later, signal)).rejects.toThrow('UNAVAILABLE');
+  });
+  it('expires overdue results before timer delivery and counts each settlement once', async () => {
+    vi.useFakeTimers();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    const queue = new ReadQueue(10);
+    try {
+      const late = queue.submit(async () => 1, signal);
+      clock.mockReturnValue(10);
+      await expect(late).rejects.toThrow('BUSY');
+      let release!: () => void;
+      const timedOut = queue.submit(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+        signal,
+      );
+      const expired = expect(timedOut).rejects.toThrow('BUSY');
+      await vi.advanceTimersByTimeAsync(11);
+      await expired;
+      expect(queue.stats.active).toBe(true);
+      clock.mockReturnValue(25);
+      release();
+      await expect(queue.submit(async () => 3, signal)).resolves.toBe(3);
+      expect(queue.stats).toMatchObject({ expired: 2, cancelled: 0 });
+    } finally {
+      clock.mockRestore();
+      queue.close();
+    }
   });
   it('bounds coalesced and fragmented frames individually', async () => {
     const line = 'x'.repeat(16000) + '\n';

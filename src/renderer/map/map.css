@@ -153,16 +153,16 @@
   height: 100%;
   overflow: visible;
   fill: var(--tint);
-  stroke: color-mix(in srgb, var(--tint) 75%, black);
+  stroke: color-mix(in srgb, var(--tint) 75%, var(--map-shade));
   stroke-width: 0.04;
   stroke-linejoin: round;
   pointer-events: none;
 }
 .ym-block .axis-0 {
-  fill: color-mix(in srgb, var(--tint) 76%, black);
+  fill: color-mix(in srgb, var(--tint) 76%, var(--map-shade));
 }
 .ym-block .axis-1 {
-  fill: color-mix(in srgb, var(--tint) 42%, white);
+  fill: color-mix(in srgb, var(--tint) 42%, var(--map-highlight));
 }
 .ym-orb > .lucide-folder {
   z-index: 1;

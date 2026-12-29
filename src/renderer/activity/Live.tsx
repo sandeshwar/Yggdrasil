@@ -1,15 +1,28 @@
 import { useLiveStatus } from '../useLiveStatus';
-import { useEffect, useState, useRef } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useRef,
+  useSyncExternalStore,
+  useContext,
+} from 'react';
+import { LiveFeed } from './liveFeed';
+import type { LiveReplay } from './replay';
 import { AdvisoryPlans, IssueToken } from './Coordination';
 import { Radio, ShieldOff, ArrowUpRight } from 'lucide-react';
-import { api, number, message, type Go } from '../ui';
+import { api, number, IndexRevision, type Go } from '../ui';
 import { summarize, type ActivityLog, type LogEvent } from '../../shared/activity';
-import type { FeedAction, FeedSnapshot } from '../../shared/live';
+import { actorLabel } from '../../shared/live';
 import './activity.css';
 import './live.css';
 
-export function FeedIndicator({ id, open }: { id: string; open: () => void }) {
+export function FeedIndicator({ id, open, feed }: { id: string; open: () => void; feed?: LiveFeed }) {
   const { status } = useLiveStatus(id, api().feed);
+  useEffect(() => {
+    if (status?.data && !status.data.endpoint) feed?.stopped();
+  }, [status, feed]);
   if (status?.failed || !status?.data?.endpoint) return null;
   return (
     <button onClick={open} title="Manage live agent feed">
@@ -20,87 +33,75 @@ export function FeedIndicator({ id, open }: { id: string; open: () => void }) {
 
 export function Live({
   id,
+  feed,
+  focusStop,
   recorded,
   replay,
   go,
 }: {
   id: string;
+  feed?: LiveFeed;
+  focusStop?: () => void;
   recorded?: ActivityLog;
-  replay: (log: ActivityLog) => void;
+  replay: (log: LiveReplay) => void;
   go: Go;
 }) {
-  const bridge = api().feed!;
-  const [state, set] = useState<FeedSnapshot>();
-  const [credential, issue] = useState<FeedSnapshot['credential']>();
-  const [busy, wait] = useState(false);
-  const [error, fail] = useState('');
-  const [readError, failRead] = useState('');
+  const session = useMemo(() => feed ?? new LiveFeed(id), [id, feed]);
+  const {
+    snapshot: state,
+    credential,
+    pending,
+    error,
+    readError,
+    cleared,
+  } = useSyncExternalStore(session.subscribe, session.read);
+  const { run } = session;
+  const busy = !!pending;
+  const [locationError, fail] = useState('');
   const [who, filter] = useState('');
   const [failed, errorsOnly] = useState(false);
-  const [frozen, pause] = useState<LogEvent[]>();
+  const [frozen, pause] = useState<LiveReplay>();
   const [include, merge] = useState(true);
   const [confirm, ask] = useState(false);
   const [show, reveal] = useState(false);
-  const seq = useRef(0);
-  const working = useRef(false);
-  const refreshPending = useRef(false);
   const [selected, choose] = useState('');
-  async function run(action: FeedAction) {
-    if (working.current) {
-      // Expiry and revocation can arrive while the desktop checks a grant.
-      if (action.kind === 'snapshot') refreshPending.current = true;
-      return;
-    }
-    const modifying = action.kind !== 'snapshot';
-    if (modifying) {
-      wait(true);
-      working.current = true;
+  const stop = useRef<HTMLButtonElement>(null);
+  const jump = useRef(0);
+  const revision = useContext(IndexRevision);
+  useLayoutEffect(
+    () => () => {
+      jump.current++;
+    },
+    [id, revision],
+  );
+  useLayoutEffect(() => {
+    if (cleared) {
+      jump.current++;
+      pause(undefined);
+      filter('');
+      choose('');
+      ask(false);
       fail('');
-      failRead('');
     }
-    const token = ++seq.current;
-    try {
-      const { credential: access, ...data } = await bridge.request({ ...action, workspace: id });
-      if (seq.current !== token) return;
-      failRead('');
-      set(data);
-      if (access) {
-        issue(access);
-        reveal(false);
-      } else if (!data.endpoint || action.kind === 'revoke') issue(undefined);
-      if (action.kind === 'clear') {
-        pause(undefined);
-        filter('');
-        choose('');
-        ask(false);
-      }
-    } catch (e) {
-      if (seq.current === token) (modifying ? fail : failRead)(message(e));
-    } finally {
-      if (modifying) {
-        working.current = false;
-        wait(false);
-        if (refreshPending.current && seq.current === token) {
-          refreshPending.current = false;
-          void run({ kind: 'snapshot' });
-        }
-      }
+  }, [cleared]);
+  useLayoutEffect(() => {
+    if (!credential) reveal(false);
+  }, [credential]);
+  useLayoutEffect(() => {
+    if (focusStop && state && !busy) {
+      stop.current?.focus();
+      focusStop();
     }
-  }
-  useEffect(() => {
-    run({ kind: 'snapshot' });
-    const off = bridge.onChange((key) => {
-      if (key === id) run({ kind: 'snapshot' });
-    });
-    return () => {
-      seq.current++;
-      off();
-    };
-  }, [id]);
+  }, [focusStop, state, busy]);
   const live = !!state?.endpoint;
-  const events =
-    frozen ??
-    [...(state?.events ?? []), ...(include ? (recorded?.events ?? []) : [])].sort((a, b) => a.time - b.time);
+  const local = include ? (recorded?.events ?? []) : [];
+  const external = state?.events ?? [];
+  const recording: LiveReplay = frozen ?? {
+    title: 'Agent snapshot',
+    source: local.length ? (external.length ? 'mixed' : 'recording') : 'feed',
+    events: [...external, ...local].sort((a, b) => a.time - b.time),
+  };
+  const { events } = recording;
   const stats = summarize(events);
   // Keep the selected agent visible even after its last event leaves the ring.
   const actors = new Set(events.map((e) => e.actor));
@@ -115,12 +116,16 @@ export function Live({
     .reverse();
   async function open(e: LogEvent, assist = false) {
     if (!e.path) return;
+    const request = ++jump.current;
+    fail('');
     try {
       const detail = await api().query({ type: 'detail', path: e.path });
-      if (detail.lines < (e.line ?? 1)) throw new Error();
+      if (request !== jump.current) return;
+      if (detail.path !== e.path || detail.lines < (e.line ?? 1)) throw new Error();
       go(e.path, assist ? 'Assist' : 'Source', e.line ?? 1);
     } catch {
-      fail('This location is unavailable in the current index. Check the checkout and refresh.');
+      if (request === jump.current)
+        fail('This location is unavailable in the current index. Check the checkout and refresh.');
     }
   }
   return (
@@ -129,16 +134,12 @@ export function Live({
         <h2>
           <Radio size={18} /> Live agents
         </h2>
-        <button
-          className="small"
-          disabled={!events.length}
-          onClick={() => replay({ title: 'Agent snapshot', events })}
-        >
+        <button className="small" disabled={!events.length} onClick={() => replay(recording)}>
           Replay snapshot
         </button>
         {state &&
           (live ? (
-            <button className="small" disabled={busy} onClick={() => run({ kind: 'stop' })}>
+            <button ref={stop} className="small" disabled={busy} onClick={() => run({ kind: 'stop' })}>
               Stop feed
             </button>
           ) : (
@@ -151,6 +152,8 @@ export function Live({
         Receive reported actions on this computer. A token identifies its holder. Verify edits in source
         control. The listener stops after four hours, on refresh or when you close this workspace.
       </p>
+      {pending === 'clear' && <p role="status">Stopping and erasing feed…</p>}
+      {cleared && <p role="status">Feed stopped and erased.</p>}
       {live && (
         <section className="live-connect">
           <div className="activity-head">
@@ -170,8 +173,8 @@ export function Live({
           {credential && (
             <div className="live-key">
               <p>
-                Token for <b>{credential.actor}</b> · Copy now. It cannot be displayed again after dismissal.
-                Keep it out of logs and shell history.
+                Token for <b>{actorLabel(credential.actor)}</b> · Copy now. It cannot be displayed again after
+                dismissal. Keep it out of logs and shell history.
               </p>
               <div className="activity-head">
                 <input
@@ -185,7 +188,7 @@ export function Live({
                 <button className="small" onClick={() => reveal(!show)}>
                   {show ? 'Hide' : 'Reveal'}
                 </button>
-                <button className="small" onClick={() => issue(undefined)}>
+                <button className="small" onClick={session.dismiss}>
                   Dismiss token
                 </button>
               </div>
@@ -219,9 +222,9 @@ export function Live({
           </details>
         </section>
       )}
-      {(error || readError) && (
+      {(error || readError || locationError) && (
         <p className="warning" role="alert">
-          {error || readError}
+          {error || readError || locationError}
         </p>
       )}
       {state?.agents.length ? (
@@ -229,7 +232,7 @@ export function Live({
           {state.agents.map((a) => (
             <div key={a.actor}>
               <div className="activity-head">
-                <b>{a.actor}</b>
+                <b>{actorLabel(a.actor)}</b>
                 <span>
                   {a.enabled
                     ? a.last
@@ -244,25 +247,37 @@ export function Live({
                     className="small"
                     disabled={busy}
                     onClick={() => run({ kind: 'revoke', actor: a.actor })}
-                    aria-label={'Revoke ' + a.actor}
+                    aria-label={'Revoke ' + actorLabel(a.actor)}
                   >
                     <ShieldOff size={13} /> Revoke
                   </button>
                 )}
               </div>
-              {a.decisions?.map((d) => (
-                <div className="live-grant" key={d.id}>
-                  <span>Approved · {d.summary}</span>
-                  <button
-                    className="small"
-                    disabled={busy}
-                    onClick={() => run({ kind: 'unshare', actor: a.actor, id: d.id })}
-                    aria-label={'Stop sharing ' + d.summary + ' with ' + a.actor}
-                  >
-                    Stop sharing
-                  </button>
-                </div>
-              ))}
+              {a.decisions?.map((d) => {
+                const duplicate = a.decisions?.some(
+                  (other) => other.id !== d.id && other.summary === d.summary,
+                );
+                const location = d.citation.path + ' · L' + d.citation.line;
+                const distinction = duplicate ? ' · ' + location + ' · ' + d.id.slice(0, 8) : '';
+                return (
+                  <div className="live-grant" key={d.id}>
+                    <span>
+                      Approved · {d.summary}{' '}
+                      <code>
+                        {location} · {d.id.slice(0, 8)}
+                      </code>
+                    </span>
+                    <button
+                      className="small"
+                      disabled={busy}
+                      onClick={() => run({ kind: 'unshare', actor: a.actor, id: d.id })}
+                      aria-label={'Stop sharing ' + d.summary + ' with ' + actorLabel(a.actor) + distinction}
+                    >
+                      Stop sharing
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           ))}
         </div>
@@ -283,7 +298,7 @@ export function Live({
         </span>
         <button
           className="small"
-          onClick={() => pause(frozen ? undefined : events)}
+          onClick={() => pause(frozen ? undefined : recording)}
           disabled={!events.length}
         >
           {frozen ? 'Resume display' : 'Pause display'}
@@ -319,7 +334,7 @@ export function Live({
                 errorsOnly(false);
               }}
             >
-              {path} · {[...names].join(', ')}
+              {path} · {[...names].map(actorLabel).join(', ')}
             </button>
           ))}
           <small>Check for conflicts. These edits may have occurred at different times.</small>
@@ -331,7 +346,9 @@ export function Live({
           <select value={who} onChange={(e) => filter(e.target.value)}>
             <option value="">All agents</option>
             {[...actors].map((a) => (
-              <option key={a}>{a}</option>
+              <option key={a} value={a}>
+                {actorLabel(a)}
+              </option>
             ))}
           </select>
         </label>
@@ -346,11 +363,11 @@ export function Live({
         {!!state?.agents.length &&
           (confirm ? (
             <>
-              <button className="small" onClick={() => run({ kind: 'clear' })}>
+              <button className="small" disabled={pending === 'clear'} onClick={() => run({ kind: 'clear' })}>
                 Stop and erase feed
               </button>
               <small>Clear replay snapshots separately in Activity.</small>
-              <button className="small" onClick={() => ask(false)}>
+              <button className="small" disabled={pending === 'clear'} onClick={() => ask(false)}>
                 Cancel
               </button>
             </>
@@ -369,7 +386,7 @@ export function Live({
       {shown.slice(0, 100).map((e, i) => (
         <div key={i} className="live-row">
           <time>{new Date(e.time).toLocaleTimeString()}</time>
-          <b>{e.actor}</b>
+          <b>{actorLabel(e.actor)}</b>
           <span className={e.outcome === 'failed' ? 'warning' : ''}>
             {e.action} · {e.outcome}
           </span>

@@ -73,6 +73,30 @@ test('only explicit type links can be excluded from impact and paths', (t) => {
   assert.notEqual(exec(['summary', '--exclude-types']).status, 0);
 });
 
+test('CSS parity returns the full report, scopes directories and leaves files and cache untouched', (t) => {
+  const { root, run, cache } = fixture(t);
+  fs.mkdirSync(path.join(root, 'styles'));
+  const file = 'styles/card.css';
+  const css = ':root { --brand: #123456; }\n.card { color: #123456; }\n';
+  fs.writeFileSync(path.join(root, file), css);
+  fs.writeFileSync(path.join(root, 'outside.css'), '.other { color: #234567; }');
+  const report = run('css-parity');
+  assert.equal(report.tool, 'css-parity');
+  assert.equal(report.schemaVersion, '1.2');
+  assert.equal(report.summary.stylesheetsScanned, 2);
+  assert.deepEqual(run('css-parity', '', '--no-cache'), report);
+  const scoped = run('css-parity', 'styles', '--no-cache');
+  assert.equal(scoped.summary.stylesheetsScanned, 1);
+  assert.ok(scoped.tokenInventory.colors.some((token) => token.name === '--brand'));
+  const color = scoped.findings.find((item) => item.ruleId === 'hardcoded-color');
+  assert.equal(color.file, file);
+  assert.equal(color.line, 2);
+  assert.equal(color.actual, '#123456');
+  assert.ok(scoped.findings.every((item) => item.file === file));
+  assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), css);
+  assert.equal(fs.existsSync(cache), false);
+});
+
 test('agent options fail before indexing or creating the CLI cache', (t) => {
   const { exec, cache } = fixture(t);
   for (const args of [
@@ -81,6 +105,13 @@ test('agent options fail before indexing or creating the CLI cache', (t) => {
     ['tests', 'api.ts', '--depth', '2'],
     ['tests', 'api.ts', '--source', '--focus', 'ab'],
     ['tests', '../api.ts'],
+    ['css-parity', '../styles'],
+    ['css-parity', '/styles'],
+    ['css-parity', 'node_modules'],
+    ['css-parity', 'styles\\nested'],
+    ['css-parity', 'styles', 'extra'],
+    ['css-parity', '--limit', '1'],
+    ['css-parity', '--depth', '2'],
   ]) {
     const result = exec(args);
     assert.equal(result.status, 1);

@@ -1,3 +1,4 @@
+import { updateMemory } from './memory';
 import { Protection } from '../Protection';
 import { useEffect, useState, useRef } from 'react';
 import { Archive, RotateCcw, NotebookPen, Trash2 } from 'lucide-react';
@@ -76,7 +77,7 @@ export function Casebook({ workspace, generation, checkpoint, busy, onBusy, onMe
     announce('');
     onBusy(true);
     try {
-      const list = await api().query(q);
+      const list = await updateMemory(q);
       if (token !== ticket.current) return;
       if (q.scope === 'cases') {
         show({ generation, rows: list });

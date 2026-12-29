@@ -6,7 +6,7 @@ import type { WorkspaceIndex } from '../core/index.js';
 import type { ChangeRequest } from './tools.js';
 import { readEvidence, type EvidenceResult } from '../../shared/evidence/read.js';
 import { looksLikeTest } from '../../shared/reports/index.js';
-import { Scope } from '../../shared/evidence/scope.js';
+import { defaultBytes, Scope } from '../../shared/evidence/scope.js';
 
 // Pin Git independently. A staging change can leave every indexed file unchanged.
 export function changes(
@@ -46,18 +46,22 @@ export function changes(
   if ('conflicts' in list && list.conflicts) scope.incomplete('conflicts');
   if (list.truncated) scope.limit('git_limit');
   const files = q.path ? list.files.filter((f) => f.path === q.path) : list.files;
-  if (q.path && !files.length) throw new Error('OUT_OF_SCOPE');
+  const offset = q.offset ?? 0;
+  if ((q.path || offset) && offset >= files.length) throw new Error('OUT_OF_SCOPE');
+  const optional: unknown[][] = [];
   const data: Record<string, unknown> = {
     scope: q.scope,
     comparison,
     skipped: list.skipped,
     total: list.files.length,
+    // Reserve the largest continuation value before applying the byte cap.
+    ...(!q.path && { offset, nextOffset: list.files.length }),
     ...('head' in list
       ? { base: list.base, head: list.head, mergeBase: list.mergeBase }
       : { conflicts: list.conflicts }),
   };
-  if (files.length > 50) scope.limit('selection_limit', false);
-  const items = files.slice(0, 50).map((file) => {
+  if (offset || files.length > 50) scope.limit('selection_limit', false);
+  const items = files.slice(offset, offset + 50).map((file) => {
     const { path, oldPath, status, binary, untracked, modeChanged, indexed, countPending } = file;
     const info = {
       path,
@@ -96,11 +100,15 @@ export function changes(
       dependents: current.affected.length,
       tests: tests?.slice(0, 10).map((t) => t.path),
     };
+    if (currentCheckout?.tests) optional.push(currentCheckout.tests);
     if (!patch) return { ...info, currentCheckout };
     if (patch.evidenceUnavailable) scope.incomplete('evidence_unavailable');
     if (patch.evidenceTruncated || patch.contractsLimited || patch.truncated) scope.limit('patch_limit');
     const evidence = patch.evidence.slice(0, 12),
-      contracts = (patch.contracts ?? []).slice(0, 8);
+      contracts = (patch.contracts ?? [])
+        .slice(0, 8)
+        .map(({ kind, change, name, line }) => ({ kind, change, name, line }));
+    optional.push(evidence, contracts);
     if (patch.evidence.length > 12 || (patch.contracts?.length ?? 0) > 8)
       scope.limit('selection_limit', false);
     return {
@@ -110,7 +118,7 @@ export function changes(
       countPending: false,
       matchesWorkspace: patch.matchesWorkspace,
       evidence,
-      contracts: contracts.map(({ kind, change, name, line }) => ({ kind, change, name, line })),
+      contracts,
       currentCheckout,
     };
   });
@@ -128,12 +136,14 @@ export function changes(
       if (proof.partial) scope.incomplete('historical_graph_partial');
       const affected = proof.impact;
       if (affected.length > 20) scope.limit('selection_limit', false);
+      const impact = affected.slice(0, 20);
+      optional.push(impact);
       data.historical = {
         before: proof.before,
         after: proof.after,
         added: proof.added,
         removed: proof.removed,
-        impact: affected.slice(0, 20),
+        impact,
       };
     } catch {
       scope.incomplete('historical_graph_unavailable');
@@ -141,5 +151,24 @@ export function changes(
   }
   check();
   if (identity(capture()) !== comparison) throw new Error('STALE_SNAPSHOT');
-  return scope.result(data, items, files.length);
+  // A long nested citation can crowd out the only requested file. Prefer
+  // one complete file summary and the counts over optional evidence tails.
+  // Leave space for the protocol envelope, UUID and monitor health reason.
+  for (;;) {
+    try {
+      const result = scope.result(data, items, files.length, defaultBytes - 128);
+      if (!q.path) {
+        const end = offset + Number(result.data.returned);
+        if (end < files.length) result.data.nextOffset = end;
+        else delete result.data.nextOffset;
+      }
+      return result;
+    } catch (error) {
+      if (!(error instanceof Error && error.message === 'TOO_LARGE')) throw error;
+      while (optional.length && !optional[optional.length - 1].length) optional.pop();
+      if (!optional.length) throw error;
+      optional[optional.length - 1].pop();
+      scope.limit('byte_limit', false);
+    }
+  }
 }

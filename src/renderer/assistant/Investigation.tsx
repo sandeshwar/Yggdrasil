@@ -1,4 +1,5 @@
 import { configured } from '../../shared/model';
+import { updateMemory } from './memory';
 import { Protection } from '../Protection';
 import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { ArrowLeft, ArrowUpRight, Route, NotebookPen, ChevronRight, FlaskConical } from 'lucide-react';
@@ -250,7 +251,7 @@ export function Investigation({
     fail('');
     inform('');
     try {
-      const list = await api().query(request);
+      const list = await updateMemory(request);
       setMemories(list);
       if (request.action === 'save') {
         name('');

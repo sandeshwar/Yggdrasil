@@ -1,4 +1,4 @@
-import { createProgram, runtimeSymbol } from '../scriptCompiler.js';
+import { createProgram, runtimeSymbol, scriptLocations } from '../scriptCompiler.js';
 import ts from 'typescript';
 import type { Detail } from '../platform.js';
 import type { Entity, KnowledgeResult, Relation } from '../knowledge.js';
@@ -110,7 +110,7 @@ export function bindCalls(
         result.truncated = true;
         continue;
       }
-      const lineAt = (pos: number) => tree.getLineAndCharacterOfPosition(pos).line + 1;
+      const { lineAt } = scriptLocations(tree);
       const walk = (node: ts.Node, owner: string) => {
         if (--budget < 0) {
           result.truncated = true;

@@ -16,6 +16,7 @@ const usage = `Usage: node scripts/yggdrasil.mjs <workspace> <command> [argument
   context <task> [file]                Compact evidence with citations and optional excerpts
   tests <file>                         Rank candidate tests (--limit 1–10, default 10)
   inspect <file>                       Local diagnostics and duplicate block candidates
+  css-parity [directory]               Full CSS parity report (in memory, read only)
   knowledge <file> [line]              Bounded symbol, import and static call graph
   timeline [head] [limit]              First-parent commit timeline (1–100)
   review [base] [head] [file]          Local Git comparison from the merge base
@@ -47,11 +48,21 @@ function number(input, name, min, max) {
 
 // Reject invalid options before opening a cache or scanning any source.
 async function prepareEvidence(command, [first, second], values, limit) {
+  if (command === 'css-parity') {
+    if (values.limit !== undefined || values.depth !== undefined)
+      throw new Error('--limit and --depth are unsupported for css-parity.');
+    const { cssDirectory } = await import('../dist-electron/main/main/agents/tools.js');
+    const dir = cssDirectory.safeParse(first ?? '');
+    if (!dir.success) throw new Error('Use a workspace-relative CSS directory or leave it empty.');
+    const { auditCss } = await import('../dist-electron/main/main/analysis/cssParity.js');
+    return (_root, index) => auditCss(index, dir.data);
+  }
   if (command !== 'context' && command !== 'tests') return;
   if (values.depth !== undefined) throw new Error('--depth is unsupported for tests and context.');
   if (command === 'context' && values.limit !== undefined) throw new Error('Use --max-bytes for context.');
   const { parseTool } = await import('../dist-electron/main/main/agents/tools.js');
   const { agentRead } = await import('../dist-electron/main/main/agents/read.js');
+  const { cliEvidence } = await import('../dist-electron/main/main/agents/budget.js');
   const access = { source: !!values.source, git: false };
   const args =
     command === 'tests'
@@ -67,7 +78,7 @@ async function prepareEvidence(command, [first, second], values, limit) {
               : number(values['max-bytes'], 'max-bytes', 2048, 32768),
         };
   const parsed = parseTool('ygg_' + command, args, access);
-  return (root, index) => agentRead(root, index, access, parsed.command);
+  return (root, index) => cliEvidence(agentRead(root, index, access, parsed.command), args.maxBytes);
 }
 
 async function main() {
@@ -95,6 +106,7 @@ async function main() {
     ['timeline', [0, 2]],
     ['investigate', [1, 1]],
     ['inspect', [1, 1]],
+    ['css-parity', [0, 1]],
     ['context', [1, 2]],
     ['tests', [1, 1]],
     ['knowledge', [1, 2]],
@@ -157,7 +169,10 @@ async function main() {
   const { timeline } = await import('../dist-electron/main/main/analysis/timeline.js');
   const { review } = await import('../dist-electron/main/main/analysis/review.js');
   const { validate } = await import('../dist-electron/main/main/validation.js');
-  const index = new WorkspaceIndex(root, values['no-cache'] ? ':memory:' : cacheFile(root));
+  const index = new WorkspaceIndex(
+    root,
+    values['no-cache'] || command === 'css-parity' ? ':memory:' : cacheFile(root),
+  );
   try {
     const summary = index.refresh();
     if (command !== 'summary') {

@@ -10,7 +10,7 @@ export interface ResearchIndex {
     query: string,
     limit: number,
     dir?: string,
-    onIncomplete?: () => void,
+    onIncomplete?: (path: string) => void,
     allowRead?: (bytes: number, path: string) => boolean,
   ): Hit[];
   detail(path: string): Detail;

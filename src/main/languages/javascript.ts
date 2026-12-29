@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { sourceLines } from '../../shared/sourceLines.js';
 import { resolveJavaScript } from './modules.js';
 import type { Analysis, LanguagePlugin } from './registry.js';
 
@@ -86,10 +87,13 @@ function analyze(file: string, source: string): Analysis {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false);
   const result: Analysis = { symbols: [], imports: [] };
   const topLevel = new Set<ts.Node>(tree.statements);
-  const lineOf = (node: ts.Node) => tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
+  const lineAt = sourceLines(source);
+  const lineOf = (node: ts.Node) => lineAt(node.getStart(tree));
 
   function symbol(name: ts.Node | undefined, kind: string) {
-    if (name && name.getWidth(tree) <= 512) {
+    // Computed keys can contain comments and arbitrary expressions. Their
+    // source spelling must never become a searchable declaration name.
+    if (name && !ts.isComputedPropertyName(name) && name.getWidth(tree) <= 512) {
       result.symbols.push({ name: name.getText(tree), kind, line: lineOf(name) });
     }
   }

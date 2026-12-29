@@ -79,7 +79,7 @@ function staticRows(result, proofs, source, baseline) {
   return { rows, notice };
 }
 
-async function pick(vscode, title, sections, proofs) {
+async function pick(vscode, title, sections, proofs, pages = []) {
   const items = [];
   const targets = new Map();
   // An earlier result may have changed during a later tool or provider call.
@@ -113,6 +113,11 @@ async function pick(vscode, title, sections, proofs) {
       items.push(item);
     }
   }
+  for (const page of pages) {
+    const item = { label: page.label, alwaysShow: true };
+    targets.set(item, page);
+    items.push(item);
+  }
   const selected = await vscode.window.showQuickPick(items, {
     title,
     placeHolder: 'Choose a citation to open its saved location',
@@ -122,9 +127,9 @@ async function pick(vscode, title, sections, proofs) {
   return targets.get(selected);
 }
 
-async function ready(vscode, call, refresh) {
-  const initial = await call(refresh ? 'ygg_refresh' : 'ygg_status');
-  if (initial.data.ready) return initial;
+async function waitForIndex(vscode, call, tool) {
+  const initial = await call(tool);
+  if (initial.data.ready || initial.data.state === 'unavailable') return initial;
   return vscode.window.withProgress(
     {
       location: vscode.ProgressLocation.Notification,
@@ -132,14 +137,12 @@ async function ready(vscode, call, refresh) {
       cancellable: true,
     },
     async (_, token) => {
-      let status = initial;
       while (!token.isCancellationRequested) {
-        if (status.data.state === 'unavailable')
-          throw new UserError('Index unavailable. Try Refresh the Index.');
         await new Promise((resolve) => setTimeout(resolve, 500));
         if (token.isCancellationRequested) return;
-        status = await call('ygg_status');
-        if (status.data.ready && !token.isCancellationRequested) return status;
+        const status = await call('ygg_status');
+        if (token.isCancellationRequested) return;
+        if (status.data.ready || status.data.state === 'unavailable') return status;
       }
     },
   );
@@ -197,11 +200,12 @@ async function input(vscode, action, policy) {
 async function inspect(vscode, session, call, references, action, args, status) {
   const { policy, cutoff } = session;
   const { snapshot } = status;
-  const proofs = citations(vscode, policy, cutoff);
+  let proofs = citations(vscode, policy, cutoff);
   const baseline = new Map();
   const sections = [];
   let origin;
   let comparison;
+  let selected;
 
   function ensureCurrent() {
     session.check();
@@ -224,10 +228,46 @@ async function inspect(vscode, session, call, references, action, args, status) 
   if (action === 'search') {
     add('Static ' + args.mode, await read('ygg_search', args));
   } else if (action === 'changes') {
-    const result = await read('ygg_changes', args);
-    comparison = result.data.comparison;
-    if (typeof comparison !== 'string' || !comparison || result.data.scope !== args.scope) throw stale();
-    add('Git ' + args.scope + ' · open working file', result);
+    const offsets = [0];
+    for (;;) {
+      const offset = offsets.at(-1);
+      const result = await read('ygg_changes', {
+        ...args,
+        ...(comparison && { expectedComparison: comparison }),
+        ...(offset && { offset }),
+      });
+      const { data } = result;
+      comparison ??= data.comparison;
+      if (
+        typeof comparison !== 'string' ||
+        !comparison ||
+        data.comparison !== comparison ||
+        data.scope !== args.scope ||
+        (data.offset ?? 0) !== offset
+      )
+        throw stale();
+      const pages = [];
+      if (offset) pages.push({ label: 'Previous page', page: 'back' });
+      if (data.nextOffset !== undefined) {
+        if (
+          !data.items.length ||
+          data.nextOffset !== offset + data.items.length ||
+          data.nextOffset >= data.total ||
+          data.nextOffset >= 1000
+        )
+          throw stale();
+        pages.push({ label: 'Next page', page: 'forward' });
+      }
+      // Keep file fingerprints and the local byte allowance scoped to one picker.
+      proofs = citations(vscode, policy, cutoff);
+      const section = staticRows(result, proofs, false, new Map());
+      const label = 'Git ' + args.scope + ' · open working file';
+      await fresh();
+      selected = await pick(vscode, summary(status), [{ label, ...section }], proofs, pages);
+      if (!selected?.page) break;
+      if (selected.page === 'back') offsets.pop();
+      else offsets.push(data.nextOffset);
+    }
   } else {
     const { task, path, line, symbol, doc, version } = args;
     origin = proofs.capture(path);
@@ -260,8 +300,10 @@ async function inspect(vscode, session, call, references, action, args, status) 
     }
   }
 
-  await fresh();
-  const selected = await pick(vscode, summary(status), sections, proofs);
+  if (action !== 'changes') {
+    await fresh();
+    selected = await pick(vscode, summary(status), sections, proofs);
+  }
   if (!selected) return;
   const { file, line, column } = selected;
   async function recheck() {
@@ -336,17 +378,22 @@ function register(vscode, context, create = connect) {
         current.check();
         return response;
       }
-      const refresh = action === 'refresh';
-      // A refresh can coalesce with a scan already in progress. Only advance
-      // the cutoff when the host could start a new scan.
-      const alreadyIndexing = refresh && (await call('ygg_status')).data.state === 'indexing';
-      const before = alreadyIndexing ? current.cutoff : Date.now();
-      const status = await ready(vscode, call, refresh);
+      const status = await waitForIndex(vscode, call, 'ygg_status');
       if (!status) return;
-      if (refresh) {
+      if (action === 'refresh') {
+        // Wait out any earlier load so our request starts a new full scan.
+        // Only saves preceding this request can be covered by the new cutoff.
+        const before = Date.now();
+        const refreshed = await waitForIndex(vscode, call, 'ygg_refresh');
+        if (!refreshed) return;
+        if (!refreshed.data.ready) {
+          reset();
+          throw new UserError('Refresh failed. Retry the command to start a new index session.');
+        }
         current.cutoff = before;
-        return vscode.window.showInformationMessage(summary(status));
+        return vscode.window.showInformationMessage(summary(refreshed));
       }
+      if (!status.data.ready) throw new UserError('Index unavailable. Try Refresh the Index.');
       await inspect(vscode, current, call, references, action, args, status);
     } catch (error) {
       vscode.window.showWarningMessage(

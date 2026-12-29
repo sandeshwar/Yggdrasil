@@ -8,7 +8,7 @@ import { MemoryIndex } from '../renderer/browser/memory.js';
 type Project = Record<string, string>;
 
 export function desktopProject(files: Project, check: (index: WorkspaceIndex, root: string) => void) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ygg-index-'));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ygg-index-')));
   const index = new WorkspaceIndex(root, ':memory:');
   try {
     for (const [file, source] of Object.entries(files)) {

@@ -8,7 +8,7 @@ export type AgentSession = Pick<
   Session,
   'agentRead' | 'checkGeneration' | 'load' | 'indexRevision' | 'status' | 'close'
 >;
-type Open = (observe: (state: IndexStatus) => void) => AgentSession;
+type Open = (observe: (state: IndexStatus, unchanged?: Summary) => void) => AgentSession;
 
 export function openAgent(root: string, access: Access) {
   return new AgentService(
@@ -45,17 +45,22 @@ export class AgentService {
     readonly access: Access,
     open: Open,
   ) {
-    this.session = open((state) => this.observe(state));
+    this.session = open((state, unchanged) => this.observe(state, unchanged));
     this.refresh();
   }
 
-  private observe(state: IndexStatus) {
+  private observe(state: IndexStatus, unchanged?: Summary) {
     if (state.error) {
       this.failed = true;
       this.token = '';
       return;
     }
     if (state.workspace) this.publish(state.workspace.summary);
+    else if (unchanged) {
+      // A successful recovery needs a new pin even if the files are identical.
+      if (this.failed || this.session.indexRevision !== this.revision) this.publish(unchanged);
+      else this.scanned = Date.now();
+    }
   }
 
   private publish(summary: Summary) {
@@ -165,6 +170,8 @@ export class AgentService {
     ensureWatch();
     this.calls[command.type] = (this.calls[command.type] ?? 0) + 1;
     const result = await this.session.agentRead(command);
+    // A refresh may already own the worker. Do not queue a superseded check behind it.
+    this.pin(snapshot);
     await this.session.checkGeneration();
     this.pin(snapshot);
     ensureWatch();

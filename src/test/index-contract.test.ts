@@ -263,6 +263,7 @@ it('marks a desktop source read failure incomplete even when the folder remains 
     });
     try {
       const current = db.refresh();
+      expect(blocked.mock.calls.some(([target]) => target === file)).toBe(true);
       expect(current.warnings).toEqual(['Could not read source src/inner/blocked.ts']);
       expect(
         checkBoundaries(db.sources(''), db.resolvedImports(), policy, current.warnings?.length),

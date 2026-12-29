@@ -135,6 +135,39 @@ test('the host environment drops relative and workspace PATH entries', async (t)
   }
 });
 
+test('a timed-out read retires only its own reply and leaves the index usable', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { client, frames, send, reply } = await transport(t);
+  const slow = client.call('ygg_tests', { path: 'a.ts', expectedSnapshot: ready.snapshot });
+  const { id } = frames.at(-1);
+  t.mock.timers.tick(5000);
+  await assert.rejects(slow, /index is busy/);
+  assert.equal(client.closed, false);
+  assert.equal(frames.at(-1).method, 'notifications/cancelled');
+  assert.equal(frames.at(-1).params.requestId, id);
+  const status = client.call('ygg_status');
+  send({ id, result: { isError: true, structuredContent: { code: 'BUSY' } } });
+  reply({ structuredContent: ready });
+  assert.deepEqual(await status, ready);
+  const read = client.call('ygg_tests', { path: 'a.ts', expectedSnapshot: ready.snapshot });
+  const result = { ...ready, mode: 'static', data: { path: 'a.ts', items: [] } };
+  reply({ structuredContent: result });
+  assert.deepEqual(await read, result);
+  assert.equal(client.closed, false);
+  // A duplicate is still an unexpected message.
+  send({ id, result: { structuredContent: result } });
+  assert.equal(client.closed, true);
+});
+
+test('a timeout on the independent status channel still closes the transport', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { client } = await transport(t);
+  const status = client.call('ygg_status');
+  t.mock.timers.tick(5000);
+  await assert.rejects(status, /unavailable/);
+  assert.equal(client.closed, true);
+});
+
 test('a matching JSON-RPC invalid parameters error rejects just that request', async (t) => {
   const { client, frames, send, reply } = await transport(t);
   const read = client.call('ygg_context', { task: '' });

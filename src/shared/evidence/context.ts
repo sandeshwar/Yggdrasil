@@ -1,6 +1,7 @@
 import { excerptChars, excerptLines, maxExcerpts } from '../inquiry.js';
 import { investigate, keywords } from '../investigate.js';
 import { knowledge } from '../knowledge.js';
+import { focused } from '../knowledge/focus.js';
 import type { Detail, Hit } from '../platform.js';
 import { looksLikeTest } from '../reports/index.js';
 import type { EvidenceRequest, EvidenceResult } from './read.js';
@@ -13,6 +14,7 @@ type Lead = Location & { evidence: string[] };
 type Item = Lead & {
   role: 'target' | 'caller' | 'test' | 'match' | 'dependency';
   importLine?: number;
+  matchLine?: number;
   typeOnly?: boolean;
   sourceOmitted?: 'input_limit' | 'source_unavailable';
   start?: number;
@@ -83,13 +85,22 @@ function seeds(scope: Scope, q: ContextRequest, focus: Hit[]): Lead[] {
     .map(({ path, line, evidence }) => ({ path, line, evidence }));
 }
 
+function taskSymbol(file: Detail, task: string, line?: number) {
+  const symbols = line === undefined ? file.symbols : file.symbols.filter((s) => s.line === line);
+  // keywords lists whole identifiers before their camel-case and snake-case parts.
+  for (const term of keywords(task)) {
+    const key = term.toLowerCase();
+    const symbol = symbols.find((s) => s.name === term) ?? symbols.find((s) => s.name.toLowerCase() === key);
+    if (symbol) return symbol;
+  }
+}
+
 function target(scope: Scope, file: Detail, q: ContextRequest, hits: Hit[]): Lead {
   const path = file.path;
   if (q.line !== undefined) return { path, line: q.line, evidence: ['explicit'] };
   const literal = hits.find((hit) => hit.path === path);
   if (literal) return { path, line: literal.line, evidence: ['literal'] };
-  const terms = keywords(q.task).map((word) => word.toLowerCase());
-  const symbol = file.symbols.find((s) => terms.includes(s.name.toLowerCase()));
+  const symbol = taskSymbol(file, q.task);
   return symbol && scope.validLocation(path, symbol.line)
     ? { path, line: symbol.line, evidence: ['symbol'] }
     : { path, line: 1, evidence: ['explicit'] };
@@ -121,21 +132,27 @@ function select(scope: Scope, file: Detail, leads: Lead[], hits: Hit[]) {
   offer({ ...leads[0], role: 'target' });
   const caller = ({ path, line }: Location) => offer({ path, line, role: 'caller', evidence: ['import'] });
   if (callers.length) caller(callers[0]);
-  if (tests.length) offer({ ...tests[0], role: 'test' });
+  let nextTest = 0;
+  while (!checks && nextTest < tests.length) offer({ ...tests[nextTest++], role: 'test' });
   callers.slice(1).forEach(caller);
   for (const lead of leads.slice(1)) offer({ ...lead, role: 'match' });
+  const dependencies = new Map<string, Detail['imports'][number]>();
   for (const dep of file.imports) {
-    if (dep.target)
-      offer({
-        path: dep.target,
-        line: 1,
-        role: 'dependency',
-        evidence: ['import'],
-        ...(scope.validLocation(file.path, dep.line) ? { importLine: dep.line } : {}),
-        ...(dep.typeOnly ? { typeOnly: true } : {}),
-      });
+    if (!dep.target) continue;
+    const prior = dependencies.get(dep.target);
+    if (!prior || (prior.typeOnly && !dep.typeOnly)) dependencies.set(dep.target, dep);
   }
-  for (const test of tests.slice(1)) offer({ ...test, role: 'test' });
+  for (const [path, dep] of dependencies) {
+    offer({
+      path,
+      line: 1,
+      role: 'dependency',
+      evidence: ['import'],
+      ...(scope.validLocation(file.path, dep.line) ? { importLine: dep.line } : {}),
+      ...(dep.typeOnly ? { typeOnly: true } : {}),
+    });
+  }
+  for (const test of tests.slice(nextTest)) offer({ ...test, role: 'test' });
   const fields = {
     path: file.path,
     direct: graph.affected.filter((a) => a.depth === 1).length,
@@ -150,11 +167,13 @@ type Document = { detail: Detail; body: string };
 
 // Restrict binding to the same checked documents selected for excerpts.
 // No extra source reads, compiler cache or follow-up traversal per caller.
-function callers(scope: Scope, items: Item[], docs: Map<string, Document>) {
+function callers(scope: Scope, items: Item[], docs: Map<string, Document>, task: string) {
   const root = items[0];
-  if (!docs.has(root.path) || !items.some((i) => i.role === 'caller' && docs.has(i.path))) return;
+  const file = docs.get(root.path)?.detail;
+  if (!file?.dependents.some((d) => d.path !== root.path && docs.has(d.path))) return;
   scope.check();
-  const graph = knowledge(
+  const query = { type: 'knowledge', path: root.path, line: root.line, direction: 'in', depth: 1 } as const;
+  const snapshot = knowledge(
     {
       detail(path) {
         const file = docs.get(path)!.detail;
@@ -162,22 +181,25 @@ function callers(scope: Scope, items: Item[], docs: Map<string, Document>) {
       },
       readSource: (path) => docs.get(path)!.body,
     },
-    { type: 'knowledge', path: root.path, line: root.line, direction: 'in', depth: 1 },
+    query,
   );
   scope.check();
+  if (snapshot.truncated) scope.limit('knowledge_limit');
+  if (snapshot.mode !== 'calls') return;
+  // The interactive cursor can default to the first callable. Only attribute
+  // a call to a unique declaration at the anchor, refocusing without more IO.
+  const name = taskSymbol(file, task, root.line)?.name;
+  const choices = snapshot.nodes.filter(
+    (node) =>
+      node.path === root.path &&
+      node.callable &&
+      (!name || node.label === name) &&
+      ((node.line <= root.line && root.line <= node.endLine) || node.signatureLines?.includes(root.line)),
+  );
+  if (choices.length !== 1) return;
+  const symbol = choices[0].id;
+  const graph = snapshot.root === symbol ? snapshot : focused(snapshot, { ...query, symbol });
   if (graph.truncated) scope.limit('knowledge_limit');
-  if (graph.mode !== 'calls') return;
-  // The interactive graph defaults to the first callable when the cursor
-  // misses every body. That default is not evidence for the cited line.
-  const selected = graph.nodes.find((node) => node.id === graph.root);
-  if (
-    !selected?.callable ||
-    !(
-      (selected.line <= root.line && root.line <= selected.endLine) ||
-      selected.signatureLines?.includes(root.line)
-    )
-  )
-    return;
   const sites = new Map<string, number>();
   for (const { edge } of graph.steps) {
     const site = graph.edges[edge];
@@ -186,20 +208,30 @@ function callers(scope: Scope, items: Item[], docs: Map<string, Document>) {
   }
   for (const item of items) {
     const line = sites.get(item.path);
-    if (item.role === 'caller' && line) {
-      item.importLine = item.line;
-      item.line = line;
-      item.evidence = ['static_call', 'import'];
+    if (!line || item === root) continue;
+    if (item.role === 'caller') item.importLine = item.line;
+    if (item.role === 'test') {
+      const direct = file.dependents.find((d) => d.path === item.path);
+      if (direct && scope.validLocation(item.path, direct.line)) item.importLine = direct.line;
     }
+    if (item.role === 'match' || item.evidence.includes('literal')) item.matchLine = item.line;
+    if (item.role === 'match') item.role = 'caller';
+    item.line = line;
+    item.evidence.unshift('static_call');
   }
   const first = items.findIndex((i) => i.role === 'caller' && sites.has(i.path));
-  if (first > 1) [items[1], items[first]] = [items[first], items[1]];
+  const slot = items[1]?.role === 'test' ? 2 : 1;
+  if (first > slot) [items[slot], items[first]] = [items[first], items[slot]];
 }
 
-function excerpt(scope: Scope, body: string, line: number, budget: number) {
-  let start = Math.max(1, line - Math.floor(excerptLines / 2));
+function windowAt(body: string, line: number) {
+  const start = Math.max(1, line - Math.floor(excerptLines / 2));
   const last = start + excerptLines - 1;
   const lines = body.split(/\r\n|[\r\n]/, last).slice(start - 1);
+  return { start, lines };
+}
+
+function excerpt(scope: Scope, { start, lines }: ReturnType<typeof windowAt>, line: number, budget: number) {
   // Shrink around the anchor by whole lines, including for escaped Unicode.
   while (lines.length && line >= start && line < start + lines.length) {
     const text = lines.join('\n');
@@ -217,7 +249,7 @@ function excerpt(scope: Scope, body: string, line: number, budget: number) {
   }
 }
 
-function attach(scope: Scope, file: Detail, items: Item[], maxBytes: number) {
+function attach(scope: Scope, file: Detail, items: Item[], task: string, maxBytes: number) {
   const docs = new Map<string, Document>();
   let skippedLarge = 0;
   for (const item of items) {
@@ -235,16 +267,30 @@ function attach(scope: Scope, file: Detail, items: Item[], maxBytes: number) {
     if (body === undefined) item.sourceOmitted = 'source_unavailable';
     else docs.set(item.path, { detail, body });
   }
-  callers(scope, items, docs);
-  // Keep room for the envelope, counts and leading citations even under
-  // the smallest byte budget. Unused space passes to the next excerpt.
+  callers(scope, items, docs, task);
+  // Reserve whole anchor lines for the leading citations before extending
+  // any window. An unusually long target can use space the others don't need.
   const reserved = items.slice(0, 3);
   let space = maxBytes - 512 - bytes(file.path) - bytes(reserved);
-  for (const [i, item] of items.entries()) {
+  const windows = [];
+  for (const item of items) {
     const doc = docs.get(item.path);
     if (!doc) continue;
     scope.check();
-    const range = excerpt(scope, doc.body, item.line, space / Math.max(1, reserved.length - i));
+    const window = windowAt(doc.body, item.line);
+    const text = window.lines[item.line - window.start];
+    let held = 0;
+    if (reserved.includes(item) && text?.length <= excerptChars) {
+      const cost = bytes({ start: item.line, end: item.line, text });
+      if (cost <= space) held = cost;
+    }
+    space -= held;
+    windows.push({ item, window, held });
+  }
+  for (const { item, window, held } of windows) {
+    scope.check();
+    space += held;
+    const range = excerpt(scope, window, item.line, space);
     if (!range) continue;
     Object.assign(item, range);
     space -= bytes(range);
@@ -255,16 +301,17 @@ function attach(scope: Scope, file: Detail, items: Item[], maxBytes: number) {
 export function context(scope: Scope, q: ContextRequest): EvidenceResult {
   if (q.line !== undefined && q.path === undefined) throw new Error('OUT_OF_SCOPE');
   const explicit = q.path !== undefined ? scope.detail(q.path, q.line) : undefined;
-  const hits = scope.source && q.focus ? scope.search('text', q.focus).hits : [];
+  const hits = scope.source && q.focus ? scope.search('text', q.focus, explicit).hits : [];
   const leads = explicit ? [target(scope, explicit, q, hits)] : seeds(scope, q, hits);
   if (!leads.length) {
     scope.incomplete('no_match');
     return scope.result({}, []);
   }
   const file = explicit ?? scope.detail(leads[0].path, leads[0].line);
+  scope.checkTarget(file.path);
   if (file.truncated) scope.limit('detail_limit');
   const { items, candidates, fields } = select(scope, file, leads, hits);
   const maxBytes = q.maxBytes ?? defaultBytes;
-  const skippedLarge = scope.source ? attach(scope, file, items, maxBytes) : 0;
+  const skippedLarge = scope.source ? attach(scope, file, items, q.task, maxBytes) : 0;
   return scope.result({ ...fields, ...(skippedLarge ? { skippedLarge } : {}) }, items, candidates, maxBytes);
 }

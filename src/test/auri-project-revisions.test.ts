@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { AssistantController } from '../main/assistant/controller.js';
+import { projectChecks } from '../main/assistant/projectChecks.js';
 import type { Repositories } from '../main/assistant/repositories.js';
 import type { Session } from '../main/session.js';
 import { compareVersions } from '../main/assistant/verifyEngine.js';
@@ -13,6 +14,13 @@ import * as verification from '../main/assistant/verify.js';
 // Exercise the real collection, approval and controller gates without Docker.
 // Inspect the two snapshots at the CLI boundary and interleave a reconciliation.
 const spawn = vi.hoisted(() => vi.fn());
+// Model the same Unix runner as the Docker CLI and socket fixtures, without
+// changing the platform for filesystem and path handling in the test process.
+const platform = vi.hoisted(() => vi.fn(() => 'linux'));
+vi.mock('node:os', async (original) => ({
+  ...(await original<typeof import('node:os')>()),
+  platform,
+}));
 vi.mock('node:child_process', async (original) => ({
   ...(await original<typeof import('node:child_process')>()),
   spawn,
@@ -24,6 +32,16 @@ vi.mock('node:fs', async (original) => {
     existsSync: (file: string) =>
       file === '/usr/local/bin/docker' || file === '/var/run/docker.sock' || fs.existsSync(file),
   };
+});
+
+it('refuses a Windows Docker host before reading the project or asking for consent', async () => {
+  platform.mockReturnValueOnce('win32');
+  const confirm = vi.fn();
+  await expect(
+    projectChecks({} as Session, [], 'node:24', 'node', new AbortController().signal, confirm),
+  ).rejects.toThrow('local Unix Docker socket');
+  expect(confirm).not.toHaveBeenCalled();
+  expect(spawn).not.toHaveBeenCalled();
 });
 
 it.each(['confirmation', 'baseline', 'proposal', 'after run', 'apply', 'no change'])(

@@ -29,14 +29,17 @@ export class ReadQueue {
     return new Promise<T>((resolve, reject) => {
       const queued = performance.now();
       let timer: ReturnType<typeof setTimeout>;
+      let settled = false;
       const abort = () => job.cancel('CANCELLED');
       const clean = () => {
+        settled = true;
         clearTimeout(timer);
         signal.removeEventListener('abort', abort);
       };
       const expire = () => job.cancel('BUSY');
       const job: Job = {
         cancel: (code) => {
+          if (settled) return;
           if (code === 'CANCELLED') this.cancelled++;
           if (code === 'BUSY') this.expired++;
           this.waiting.delete(job);
@@ -45,7 +48,8 @@ export class ReadQueue {
         },
         run: async () => {
           clearTimeout(timer);
-          const delay = performance.now() - queued;
+          const dispatched = performance.now();
+          const delay = dispatched - queued;
           if (delay >= this.timeout) {
             expire();
             return;
@@ -54,7 +58,10 @@ export class ReadQueue {
           this.dispatched++;
           timer = setTimeout(expire, this.timeout);
           try {
-            resolve(await read());
+            const result = await read();
+            // A worker message can run before the overdue timer after a host pause.
+            if (performance.now() - dispatched >= this.timeout) expire();
+            else resolve(result);
           } catch (e) {
             reject(e);
           } finally {

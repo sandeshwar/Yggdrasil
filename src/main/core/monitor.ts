@@ -44,7 +44,6 @@ export class DirectoryMonitor {
     this.handles.clear();
     this.errors = false;
     clearTimeout(this.sweep);
-    if (this.running) this.reconcile();
   };
   watch = (directory: string) => {
     if (!this.running || this.errors) return;
@@ -85,8 +84,11 @@ export class DirectoryMonitor {
     );
     this.sweep.unref?.();
   }
-  end = () => {
-    if (this.running) this.reconcile();
+  end = (complete = true) => {
+    if (!this.running) return;
+    // Discovery can fail after only a subset of directories was registered.
+    if (!complete) this.errors = true;
+    this.reconcile();
   };
   enable(enabled: boolean) {
     if (this.running === enabled) return;

@@ -46,6 +46,20 @@ try {
       'Demo missing ' + kind + ' · ' + JSON.stringify(facts.links),
     );
   await capture('systems');
+  await button('CSS parity').click();
+  const css = page.getByRole('region', { name: 'CSS parity' });
+  const color = css
+    .locator('article')
+    .filter({ hasText: 'hardcoded-color' })
+    .filter({ hasText: 'styles/components.css' })
+    .first();
+  await color.waitFor();
+  await capture('css-parity');
+  await color.getByTitle('Open in Source').click();
+  assert.match(await page.locator('.cm-activeLine').innerText(), /color:/);
+  await tab('Architecture');
+  await button('Systems').click();
+  await map.waitFor();
   await page.getByLabel('System category').selectOption('database');
   await map.waitFor();
   await page.getByLabel('Theme', { exact: true }).selectOption('dark');

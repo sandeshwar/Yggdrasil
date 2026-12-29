@@ -1,0 +1,14 @@
+[package]
+name = "css-parity"
+version = "0.3.0"
+edition = "2021"
+description = "Zero-dependency CSS styling parity auditor, overlay renderer and MCP server"
+
+[dependencies]
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+[lib]
+crate-type = ["cdylib"]

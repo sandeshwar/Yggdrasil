@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import type { ContractChange, ReviewFile } from '../../shared/review.js';
+import { sourceLines } from '../../shared/sourceLines.js';
 import { extract } from '../../shared/systems/extract.js';
 
 type Surface = Pick<ContractChange, 'name' | 'kind' | 'line'> & {
@@ -61,12 +62,13 @@ function snapshot(path: string, text: string) {
   }
   if (/\.[cm]?[jt]sx?$/i.test(path) && text.includes('export')) {
     const tree = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false);
+    const lineAt = sourceLines(text);
     function exported(
       name: string,
       node: ts.Node,
       typeOnly = ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node),
     ) {
-      const line = tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
+      const line = lineAt(node.getStart(tree));
       const fact: Surface = { kind: 'Export', name, line, typeOnly };
       if (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
         const param = node.parameters.filter((p) => !ts.isIdentifier(p.name) || p.name.text !== 'this');

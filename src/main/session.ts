@@ -2,11 +2,20 @@ import type { Access, AgentRead } from './agents/tools.js';
 import type { EvidenceResult } from '../shared/evidence/read.js';
 import { SessionMetrics } from './metrics.js';
 import { Worker } from 'node:worker_threads';
-import type { IndexStatus, Progress, Query, Workspace, Project, Results } from '../shared/platform.js';
+import type {
+  IndexStatus,
+  Progress,
+  Query,
+  Workspace,
+  Project,
+  Results,
+  Summary,
+} from '../shared/platform.js';
 import { validate } from './validation.js';
 
 // Internal worker request, never accepted by the public query validator.
 export type WorkerQuery = Query | { type: 'checkGeneration' } | { type: 'agentRead'; request: AgentRead };
+type ScanResult = Pick<Workspace, 'summary' | 'entry' | 'changes'>;
 type Pending = {
   started: number;
   resolve: (value: unknown) => void;
@@ -55,14 +64,16 @@ export class Session {
     this.error = undefined;
     this.onUpdate?.(this.status());
     let workspace: Workspace | undefined;
+    let unchanged: Summary | undefined;
     try {
-      const data = await this.call<Pick<Workspace, 'summary' | 'entry' | 'changes'> | undefined>(null, paths);
-      if (data) workspace = { ...this.project, ...data };
+      const data = await this.call<ScanResult | { unchanged: Summary } | undefined>(null, paths);
+      if (data && 'unchanged' in data) unchanged = data.unchanged;
+      else if (data) workspace = { ...this.project, ...data };
     } catch {
       this.error = 'Automatic refresh failed. Check workspace access and refresh manually.';
     } finally {
       this.updating = false;
-      if (!this.closed) this.onUpdate?.({ ...this.status(), workspace });
+      if (!this.closed) this.onUpdate?.({ ...this.status(), workspace }, unchanged);
       const next = this.next;
       this.next = undefined;
       if (next) void this.reconcile(next);
@@ -74,7 +85,7 @@ export class Session {
     readonly root: string,
     dbPath: string,
     onProgress: (p: Progress) => void,
-    private onUpdate?: (status: IndexStatus) => void,
+    private onUpdate?: (status: IndexStatus, unchanged?: Summary) => void,
     profileKey?: import('./protection.js').ProfileKey,
     private readonly agentAccess?: Access,
   ) {
@@ -104,9 +115,9 @@ export class Session {
       this.pending.delete(id);
       clearTimeout(entry.timer);
       this.metrics.observe(!entry.query, performance.now() - entry.started, !!error);
-      // Advance before dispatching the next queued read. A no-op reconciliation
-      // has no result, while a failed scan may have changed the index.
-      if (stale || (!entry.query && (result || error))) this.revision++;
+      // Advance before dispatching the next queued read. Preserve pins on a
+      // successful no-op, while a failed scan may have changed the index.
+      if (stale || (!entry.query && (error || (result && !result.unchanged)))) this.revision++;
       if (error) entry.reject(new Error(stale && this.agentAccess ? 'STALE_SNAPSHOT' : error));
       else entry.resolve(result);
       this.dispatchNext();
@@ -148,7 +159,7 @@ export class Session {
   }
 
   async load(): Promise<Workspace> {
-    const data = await this.call<Pick<Workspace, 'summary' | 'entry'>>(null);
+    const data = await this.call<ScanResult>(null);
     this.error = undefined;
     return { ...this.project, ...data };
   }

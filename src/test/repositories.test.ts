@@ -95,7 +95,9 @@ function open(root: string, id = 'local') {
 }
 
 beforeEach(async () => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), 'linked-case-')));
+  // The worker and checkedPath both use native canonical paths, including
+  // expansion of short Windows temp directory names.
+  home = realpathSync.native(mkdtempSync(join(tmpdir(), 'linked-case-')));
   active = open(
     folder('ui/shop', {
       'package.json': '{"name":"shopping-cart"}',
@@ -115,6 +117,7 @@ beforeEach(async () => {
     'ignored.ts': 'export const chargeBalance=0;',
   });
   repos = new Repositories(() => active, [folder('profile')]);
+  expect(realpathSync.native(active.root)).toBe(active.root);
   await repos.bind(await active.load());
 });
 afterEach(() => {

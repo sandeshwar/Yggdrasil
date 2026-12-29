@@ -97,12 +97,15 @@ export function readEvidence(
       const hits = source && q.focus ? scope.search('text', q.focus).hits : [];
       const tests = rankTests(affected, detail.dependents, hits);
       const limit = Math.min(10, q.limit ?? 10);
-      if (tests.length > limit) scope.limit('selection_limit', false);
-      return scope.result(
-        { path: q.path, ...(truncated ? { lowerBound: true } : {}) },
-        tests.slice(0, limit).filter((item) => scope.validLocation(item.path, item.line)),
-        tests.length,
-      );
+      const items = [];
+      for (const item of tests) {
+        if (items.length === limit) {
+          scope.limit('selection_limit', false);
+          break;
+        }
+        if (scope.validLocation(item.path, item.line)) items.push(item);
+      }
+      return scope.result({ path: q.path, ...(truncated ? { lowerBound: true } : {}) }, items, tests.length);
     }
     case 'context':
       if (q.includeSource && !source) throw new Error('OUT_OF_SCOPE');

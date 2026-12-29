@@ -1,0 +1,189 @@
+[
+  {
+    "repository": "Yggdrasil",
+    "revision": "bd3ab62c5b6a0bae0a151de61991dd49575dbebe",
+    "task": "repeated-proposal",
+    "kind": "repair",
+    "language": "ts",
+    "model": "Codex GPT-6",
+    "budget": "180 s, 10 shell commands",
+    "expectedPaths": ["src/main/assistant/repair.ts"],
+    "expectedTests": ["src/test/repair.test.ts"],
+    "runs": [
+      {
+        "arm": "normal",
+        "outcome": "pass",
+        "paths": [
+          "src/main/assistant/repair.ts",
+          "src/main/assistant/diagnosis.ts",
+          "src/shared/diagnosis.ts",
+          "src/main/assistant/edits.ts"
+        ],
+        "tests": ["src/test/repair.test.ts", "scripts/repair-smoke.mjs", "src/test/diagnosis.test.ts"],
+        "citations": 2,
+        "verified": 2,
+        "tokens": null,
+        "calls": 6,
+        "elapsedMs": 30443,
+        "cost": null
+      },
+      {
+        "arm": "cli",
+        "outcome": "pass",
+        "paths": [
+          "src/shared/diagnosis.ts",
+          "src/main/assistant/controller.ts",
+          "src/main/assistant/diagnosis.ts",
+          "src/main/assistant/repair.ts",
+          "src/main/assistant/edits.ts"
+        ],
+        "tests": ["src/test/repair.test.ts", "src/test/diagnosis.test.ts"],
+        "citations": 2,
+        "verified": 2,
+        "tokens": null,
+        "calls": 6,
+        "elapsedMs": 63246,
+        "cost": null
+      },
+      {
+        "arm": "mcp",
+        "outcome": "pass",
+        "paths": [
+          "src/shared/diagnosis.ts",
+          "src/main/assistant/controller.ts",
+          "src/main/assistant/diagnosis.ts",
+          "src/main/assistant/repair.ts",
+          "src/main/assistant/edits.ts"
+        ],
+        "tests": [
+          "src/test/diagnosis.test.ts",
+          "src/test/repair.test.ts",
+          "src/test/assistant.test.ts",
+          "src/test/assistant-batch.test.ts"
+        ],
+        "citations": 2,
+        "verified": 2,
+        "tokens": null,
+        "calls": 5,
+        "elapsedMs": 52475,
+        "cost": null
+      }
+    ]
+  },
+  {
+    "repository": "Yggdrasil",
+    "revision": "bd3ab62c5b6a0bae0a151de61991dd49575dbebe",
+    "task": "live-replacement",
+    "kind": "repair",
+    "language": "ts",
+    "model": "Codex GPT-6",
+    "budget": "180 s, 10 shell commands",
+    "expectedPaths": ["src/main/hub/store.ts"],
+    "expectedTests": ["src/test/hub.test.ts"],
+    "runs": [
+      {
+        "arm": "normal",
+        "outcome": "pass",
+        "paths": ["src/main/hub/store.ts", "src/main/hub/server.ts"],
+        "tests": ["src/test/hub.test.ts"],
+        "citations": 2,
+        "verified": 2,
+        "tokens": null,
+        "calls": 4,
+        "elapsedMs": 18830,
+        "cost": null
+      },
+      {
+        "arm": "cli",
+        "outcome": "pass",
+        "paths": ["src/main/hub/store.ts", "scripts/hub.mjs", "src/main/hub/server.ts"],
+        "tests": ["src/test/hub.test.ts"],
+        "citations": 2,
+        "verified": 2,
+        "tokens": null,
+        "calls": 4,
+        "elapsedMs": 32653,
+        "cost": null
+      },
+      {
+        "arm": "mcp",
+        "outcome": "pass",
+        "paths": ["src/main/hub/store.ts", "src/main/hub/server.ts"],
+        "tests": ["src/test/hub.test.ts"],
+        "citations": 2,
+        "verified": 2,
+        "tokens": null,
+        "calls": 4,
+        "elapsedMs": 51112,
+        "cost": null
+      }
+    ]
+  },
+  {
+    "repository": "Yggdrasil",
+    "revision": "bd3ab62c5b6a0bae0a151de61991dd49575dbebe",
+    "task": "foreign-key-navigation",
+    "kind": "repair",
+    "language": "tsx",
+    "model": "Codex GPT-6",
+    "budget": "180 s, 10 shell commands",
+    "expectedPaths": ["src/renderer/systems/Connections.tsx", "src/renderer/systems/Systems.tsx"],
+    "expectedTests": ["src/test/systems-ui.test.tsx"],
+    "runs": [
+      {
+        "arm": "normal",
+        "outcome": "pass",
+        "paths": [
+          "src/renderer/systems/Connections.tsx",
+          "src/renderer/systems/Systems.tsx",
+          "src/renderer/systems/Evidence.tsx",
+          "src/shared/systems.ts",
+          "src/renderer/systems/Diagram.tsx"
+        ],
+        "tests": ["src/test/systems-ui.test.tsx", "src/test/systems.test.ts"],
+        "citations": 2,
+        "verified": 2,
+        "tokens": null,
+        "calls": 6,
+        "elapsedMs": 34015,
+        "cost": null
+      },
+      {
+        "arm": "cli",
+        "outcome": "timeout",
+        "paths": [
+          "src/shared/systems.ts",
+          "src/renderer/systems/Connections.tsx",
+          "src/renderer/systems/Diagram.tsx",
+          "src/renderer/systems/Systems.tsx",
+          "src/shared/systems/connect.ts"
+        ],
+        "tests": ["src/test/systems-ui.test.tsx", "src/test/systems.test.ts"],
+        "citations": 2,
+        "verified": 2,
+        "tokens": null,
+        "calls": 5,
+        "elapsedMs": 45342,
+        "cost": null
+      },
+      {
+        "arm": "mcp",
+        "outcome": "timeout",
+        "paths": [
+          "src/renderer/systems/Connections.tsx",
+          "src/shared/systems.ts",
+          "src/shared/systems/connect.ts",
+          "src/renderer/systems/Diagram.tsx",
+          "src/renderer/systems/Systems.tsx"
+        ],
+        "tests": ["src/test/systems-ui.test.tsx", "src/test/systems.test.ts"],
+        "citations": 2,
+        "verified": 2,
+        "tokens": null,
+        "calls": 6,
+        "elapsedMs": 76351,
+        "cost": null
+      }
+    ]
+  }
+]

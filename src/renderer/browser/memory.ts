@@ -1,10 +1,11 @@
 import { runAnalysis, type AnalysisIndex } from '../../shared/analysisQuery.js';
 import { simulate } from '../../shared/simulation.js';
+import { cssParity } from '../../shared/cssParity/audit.js';
 import { systems } from '../../shared/systems.js';
 import { SemanticIndex, semanticSearch } from '../../shared/meaning.js';
 import { StaticModel } from 'mini-semantic-search';
 import { checkBoundaries } from '../../shared/boundaries.js';
-import { symbolPathRank } from '../../shared/search.js';
+import { literalPattern, symbolPathRank } from '../../shared/search.js';
 import { detectFrameworks } from '../../shared/frameworks.js';
 import { analyze, createResolver, languageFor } from '../../main/languages/index.js';
 import {
@@ -178,6 +179,11 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
       : file.outgoing.slice(0, limit);
   }
 
+  private cssEngine?: WebAssembly.Module;
+  async loadCssParity() {
+    this.cssEngine ??= (await import('./cssParity.js')).engine;
+  }
+
   private meanings?: SemanticIndex;
   private model?: StaticModel;
   private meaningDir = '';
@@ -250,6 +256,7 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
     const hits: Hit[] = [];
     if (mode === 'text' && [...query].length < 3) return hits;
     const needle = query.toLowerCase();
+    const literal = mode === 'text' ? literalPattern(query) : undefined;
     for (const [path, { detail, body }] of this.data) {
       if (dir && !path.startsWith(dir + '/')) continue;
       if (mode === 'files' && path.toLowerCase().includes(needle)) {
@@ -258,11 +265,11 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
         for (const { name, kind, line } of detail.symbols) {
           if (name.toLowerCase().includes(needle)) hits.push({ path, label: name, line, kind });
         }
-      } else if (mode === 'text' && body.toLowerCase().includes(needle)) {
+      } else if (literal?.test(body)) {
         let line = 0;
         for (const text of body.split(/\r\n|[\r\n]/)) {
           line++;
-          const offset = text.toLowerCase().indexOf(needle);
+          const offset = text.search(literal);
           if (offset < 0) continue;
           const label = text.slice(Math.max(offset - 80, 0), offset + query.length + 100).trim();
           hits.push({ path, line, label, kind: 'text' });
@@ -292,6 +299,9 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
         return this.children.get(q.dir)?.slice(q.offset, q.offset + PAGE_SIZE) ?? [];
       case 'recall':
         throw new Error('Repository memory requires the desktop app.');
+      case 'cssParity':
+        if (!this.cssEngine) throw new Error('Load the CSS analyzer first.');
+        return cssParity(this.sources(''), q.dir, this.cssEngine, !!this.info.warnings?.length, q);
       case 'systems':
         return systems(this.sources(q.dir), q);
       case 'simulation':

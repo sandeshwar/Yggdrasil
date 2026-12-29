@@ -90,7 +90,7 @@
   color: var(--accent);
 }
 .prof-warning {
-  background: #e4a54709;
+  background: var(--warning-wash);
 }
 .prof-spacer {
   flex: 1;

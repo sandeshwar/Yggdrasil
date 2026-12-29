@@ -6,6 +6,7 @@ import { overview } from './analysis/overview.js';
 import { DirectoryMonitor } from './core/monitor.js';
 import { simulate } from '../shared/simulation.js';
 import { checkBoundaries } from '../shared/boundaries.js';
+import { auditCss } from './analysis/cssParity.js';
 import { systems } from '../shared/systems.js';
 import { evolution } from './analysis/evolution.js';
 import { timeline } from './analysis/timeline.js';
@@ -59,6 +60,8 @@ function execute(q: Query): Results[keyof Results] {
       return createHash('sha256').update(index.readSource(q.path)).digest('hex');
     case 'overview':
       return overview(index, root, q.limit);
+    case 'cssParity':
+      return auditCss(index, q.dir, q);
     case 'systems':
       return systems(index.sources(q.dir), q);
     case 'simulation':
@@ -183,7 +186,7 @@ port.on(
           monitor: monitor?.state(),
           result:
             hints && summary.updated === generation
-              ? undefined
+              ? { unchanged: summary }
               : { summary, entry, ...(changes ? { changes } : {}) },
         });
       }

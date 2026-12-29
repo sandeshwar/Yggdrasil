@@ -98,6 +98,112 @@ describe('task evidence', () => {
     );
   });
 
+  it.each(['\n', ' '])('binds the exact task identifier across declarations separated by %j', (separator) => {
+    desktopProject(
+      {
+        'lib.ts': 'export const charge = () => 1;' + separator + 'export const chargeFee = () => 2;',
+        'a.ts': "import { charge } from './lib'\ncharge()",
+        'b.ts': "import { chargeFee } from './lib'\nchargeFee()",
+      },
+      (index) => {
+        const q = { ...task, path: 'lib.ts', includeSource: true };
+        for (const path of ['lib.ts', undefined]) {
+          const result = readEvidence(index, { ...q, path }, true, check);
+          expect(rows(result)).toMatchObject([
+            { role: 'target', path: 'lib.ts', line: separator === '\n' ? 2 : 1 },
+            { role: 'caller', path: 'b.ts', line: 2, evidence: ['static_call', 'import'] },
+            { role: 'caller', path: 'a.ts', line: 1, evidence: ['import'] },
+          ]);
+        }
+        if (separator === ' ') {
+          const ambiguous = readEvidence(index, { ...q, task: 'calculate total', line: 1 }, true, check);
+          expect(JSON.stringify(ambiguous)).not.toContain('static_call');
+        }
+      },
+    );
+  });
+
+  it('promotes a bound site reached through a re-export in an already selected match', () => {
+    desktopProject(
+      {
+        'lib.ts': 'export function chargeFee() {}',
+        'api.ts': "export { chargeFee } from './lib'",
+        'user.ts': "import { chargeFee } from './api'" + '\n'.repeat(28) + 'chargeFee()',
+      },
+      (index) => {
+        const result = readEvidence(index, { ...task, includeSource: true }, true, check);
+        expect(rows(result)[1]).toMatchObject({
+          path: 'user.ts',
+          line: 29,
+          evidence: expect.arrayContaining(['static_call']),
+          text: expect.stringContaining('chargeFee()'),
+        });
+      },
+    );
+  });
+
+  it('anchors test-only callers at the bound call while keeping focus rank and location', () => {
+    desktopProject(
+      {
+        'lib.ts': 'export function chargeFee() {}',
+        'a.test.ts': "import './lib'",
+        'b.test.ts': "import { chargeFee } from './lib'\n// branch-key" + '\n'.repeat(27) + 'chargeFee()',
+      },
+      (index) => {
+        const q = { ...task, path: 'lib.ts', includeSource: true, focus: 'branch-key' };
+        const result = readEvidence(index, q, true, check);
+        expect(rows(result).slice(1)).toMatchObject([
+          {
+            path: 'b.test.ts',
+            role: 'test',
+            line: 29,
+            importLine: 1,
+            matchLine: 2,
+            depth: 1,
+            evidence: ['static_call', 'literal', 'import_path'],
+            text: expect.stringContaining('chargeFee()'),
+          },
+          { path: 'a.test.ts', role: 'test', line: 1, evidence: ['import_path'] },
+        ]);
+      },
+    );
+  });
+
+  it('prefers a runtime dependency citation in either import order', () => {
+    const type = "import type { Money } from './lib'";
+    const value = "import { chargeFee } from './lib'";
+    desktopProject(
+      {
+        'lib.ts': 'export type Money = number\nexport function chargeFee() {}',
+        'first.ts': [type, value].join('\n'),
+        'last.ts': [value, type].join('\n'),
+        'only.ts': type,
+      },
+      (index) => {
+        for (const path of ['first.ts', 'last.ts', 'only.ts']) {
+          const result = readEvidence(index, { ...task, path }, false, check);
+          expect(rows(result).slice(1)).toEqual([
+            {
+              path: 'lib.ts',
+              line: 1,
+              role: 'dependency',
+              evidence: ['import'],
+              importLine: path === 'first.ts' ? 2 : 1,
+              ...(path === 'only.ts' ? { typeOnly: true } : {}),
+            },
+          ]);
+          const trace = readEvidence(
+            index,
+            { type: 'trace', from: path, to: 'lib.ts', excludeTypes: true },
+            false,
+            check,
+          );
+          expect(trace.data.found).toBe(path !== 'only.ts');
+        }
+      },
+    );
+  });
+
   it('keeps ranked tests when a matching test also competes for a full implementation list', () => {
     const files: Record<string, string> = {
       'lib.ts': 'export function chargeFee() {}',
@@ -160,6 +266,26 @@ describe('task evidence', () => {
       };
       expect(() => readEvidence(index, pin, true, expired)).toThrow('BUSY');
       expect(read).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('rejects a stale target even when literal verification leaves no room for a second read', () => {
+    const large = 'export function chargeFee() {}\n// branch-key ' + 'x'.repeat(270 * 1024);
+    desktopProject({ 'ledger.ts': large, 'b.ts': project['b.ts'] }, (index, root) => {
+      writeFileSync(join(root, 'ledger.ts'), 'export const changed = true');
+      for (const q of [pin, { ...pin, focus: 'branch-key' }, { ...task, includeSource: true }]) {
+        expect(() => readEvidence(index, q, true, check)).toThrow('STALE_SNAPSHOT');
+      }
+    });
+  });
+
+  it('holds enough input budget to check the target after an unrelated focus candidate', () => {
+    const large = '// branch-key ' + 'x'.repeat(270 * 1024);
+    desktopProject({ 'a.txt': large, 'ledger.ts': project['ledger.ts'] + '\n' + large }, (index, root) => {
+      writeFileSync(join(root, 'ledger.ts'), '// changed');
+      expect(() => readEvidence(index, { ...pin, focus: 'branch-key' }, true, check)).toThrow(
+        'STALE_SNAPSHOT',
+      );
     });
   });
 
@@ -236,6 +362,21 @@ describe('task evidence', () => {
       vi.spyOn(index, 'detail').mockReturnValue({ ...detail, path });
       expect(() => readEvidence(index, { ...task, path, maxBytes: 2048 }, false, check)).toThrow('TOO_LARGE');
     });
+  });
+
+  it('uses spare space from short caller and test windows for a long target anchor', () => {
+    const target = 'export const prices = [' + '1234,'.repeat(120) + '];';
+    desktopProject(
+      { 'lib.ts': target, 'user.ts': "import './lib'", 'lib.test.ts': "import './lib'" },
+      (index) => {
+        const q = { ...task, task: 'prices', path: 'lib.ts', includeSource: true };
+        const result = readEvidence(index, { ...q, maxBytes: 2048 }, true, check);
+        expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(2048);
+        expect(result).toEqual(readEvidence(index, q, true, check));
+        expect(rows(result).map((item) => item.text)).toEqual([target, "import './lib'", "import './lib'"]);
+        expect(result.truncated).toBe(false);
+      },
+    );
   });
 
   it('measures escaped UTF-8, preserves priority citations and never slices an oversized line', () => {

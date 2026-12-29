@@ -88,9 +88,10 @@ export type IncrementalState = {
   changes?: ChangeSet;
   resolver?: ScanResolver;
   generation?: number;
+  needsFullScan?: boolean;
   watch?: (directory: string) => void;
   begin?: () => void;
-  end?: () => void;
+  end?: (complete: boolean) => void;
 };
 
 // Only edit files whose membership is already established. Anything that might
@@ -143,6 +144,7 @@ export function scan(
     }
   }
   const stats: ScanStats = { skipped: 0, warnings: [] };
+  let discovering = false;
   db.exec('BEGIN IMMEDIATE');
   try {
     emit('Indexing files', 0, 0, true);
@@ -179,13 +181,16 @@ export function scan(
     // A second session may have refreshed the same on-disk cache. Never
     // reuse paths or import resolvers from a different committed generation.
     const same = prior && state.generation === prior.updated;
-    const patch = same && hints && frameworks ? edits(db, root, hints) : undefined;
+    const patch = same && !state.needsFullScan && hints && frameworks ? edits(db, root, hints) : undefined;
     if (patch && !patch.length && prior) {
       db.exec('COMMIT');
       state.changes = undefined;
       return prior;
     }
-    if (!patch) state.begin?.();
+    if (!patch) {
+      discovering = true;
+      state.begin?.();
+    }
     const previous = new Map<string, { id: number; stamp: string }>();
     if (!patch)
       for (const row of db
@@ -369,12 +374,16 @@ export function scan(
     if (resolver) resolver.read = undefined;
     state.resolver = resolver;
     state.generation = summary.updated;
-    if (!patch) state.end?.();
+    state.needsFullScan = false;
     return summary;
   } catch (error) {
+    // Rollback cannot restore discarded hints or the previous directory watches.
+    state.needsFullScan = true;
     // A lazy plugin may have initialized from an uncommitted manifest.
     state.resolver = undefined;
     db.exec('ROLLBACK');
     throw error;
+  } finally {
+    if (discovering) state.end?.(!state.needsFullScan);
   }
 }

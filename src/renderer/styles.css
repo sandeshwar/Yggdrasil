@@ -13,6 +13,9 @@
   --muted: #676a64;
   --body: #383b37;
   --warning: #8d4f09;
+  --warning-wash: #e4a54709;
+  --map-shade: #000;
+  --map-highlight: #fff;
   --symbol: #824410;
   --success: #227b4d;
   --scrim: #17191355;
@@ -30,9 +33,12 @@
   --deleted: #ffe6e4;
   --positive: #116143;
   --negative: #9d2919;
+  --control-radius: 3px;
+  --text-small: 13px;
+  --text-body: 14px;
   --mono: 'IBM Plex Mono', monospace;
   font:
-    14px/1.4 'Hanken Grotesk Variable',
+    var(--text-body)/1.4 'Hanken Grotesk Variable',
     system-ui,
     sans-serif;
   color: var(--ink);
@@ -106,7 +112,7 @@ button {
   justify-content: center;
   background: none;
   border: none;
-  border-radius: 3px;
+  border-radius: var(--control-radius);
   padding: 0;
   color: var(--body);
   transition:
@@ -189,8 +195,8 @@ button.primary,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
-  border-radius: 3px;
+  font-size: var(--text-small);
+  border-radius: var(--control-radius);
   min-height: 31px;
   padding: 0 10px;
   font-weight: 510;

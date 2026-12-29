@@ -132,7 +132,7 @@ export class WorkspaceIndex {
     query: string,
     limit: number,
     dir = '',
-    onIncomplete?: () => void,
+    onIncomplete?: (path: string) => void,
     allowRead?: (bytes: number, path: string) => boolean,
   ): Hit[] {
     return search(this.db, this.root, mode, query, bounded(limit, 500), dir, onIncomplete, allowRead);

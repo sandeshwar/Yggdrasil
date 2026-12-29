@@ -1,5 +1,18 @@
 import ts from 'typescript';
 import type { Detail } from './platform.js';
+import { sourceLocations } from './sourceLines.js';
+
+// Share one offset table across the call and structural passes. The compiler
+// tree and its locations expire together at the end of the analysis.
+const locations = new WeakMap<ts.SourceFile, ReturnType<typeof sourceLocations>>();
+export function scriptLocations(tree: ts.SourceFile) {
+  let table = locations.get(tree);
+  if (!table) {
+    table = sourceLocations(tree.text);
+    locations.set(tree, table);
+  }
+  return table;
+}
 
 // Supply the compiler a virtual, read-only filesystem consisting only of
 // preselected files. It cannot discover packages, config files or type roots.

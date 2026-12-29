@@ -26,6 +26,7 @@ export class Scope implements Neighbors {
   private literals = 40;
   private remaining = 512 * 1024;
   private details = new Map<string, Detail>();
+  private failedVerifications = new Set<string>();
 
   constructor(
     private index: EvidenceIndex,
@@ -64,7 +65,6 @@ export class Scope implements Neighbors {
     return detail;
   }
 
-  // Parsers can count Unicode line separators differently from the index.
   // Do not emit a line that the follow-up context read would reject.
   validLocation(path: string, line: number) {
     if (includedReviewPath(path) && validLine(line)) {
@@ -94,9 +94,9 @@ export class Scope implements Neighbors {
   }
 
   // FTS verification and explicit excerpts share one per-request allowance.
-  reserve(bytes: number) {
+  reserve(bytes: number, held = 0) {
     this.check();
-    if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > this.remaining) {
+    if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > this.remaining - held) {
       this.limit('input_limit');
       return false;
     }
@@ -104,7 +104,7 @@ export class Scope implements Neighbors {
     return true;
   }
 
-  search(mode: SearchMode, query: string) {
+  search(mode: SearchMode, query: string, target?: Detail) {
     this.check();
     const text = mode === 'text';
     if (text && !this.source) throw new Error('OUT_OF_SCOPE');
@@ -114,13 +114,18 @@ export class Scope implements Neighbors {
       return { hits: [], candidates: 0, lowerBound: true };
     }
     let lowerBound = false;
+    // Leave room for one mandatory check even if other FTS candidates come
+    // first. If FTS itself verifies the target, it uses that reservation.
+    let held = target && target.bytes <= this.remaining ? target.bytes : 0;
     const found = this.index.search(
       mode,
       query,
       limit + 1,
       '',
-      () => {
+      (path) => {
         this.check();
+        if (target && path === target.path) throw new Error('STALE_SNAPSHOT');
+        this.failedVerifications.add(path);
         lowerBound = true;
         this.incomplete('search_incomplete');
       },
@@ -131,7 +136,8 @@ export class Scope implements Neighbors {
           lowerBound = true;
           return false;
         }
-        if (this.reserve(bytes)) return true;
+        if (path === target?.path) held = 0;
+        if (this.reserve(bytes, held)) return true;
         lowerBound = true;
         return false;
       },
@@ -149,6 +155,13 @@ export class Scope implements Neighbors {
     });
     if (text) this.literals -= hits.length;
     return { hits, candidates: found.length, lowerBound };
+  }
+
+  // A search can discover the target before we know which lead will win.
+  // A failed stamp check must survive even if no excerpt read can fit.
+  checkTarget(path: string) {
+    this.check();
+    if (this.failedVerifications.has(path)) throw new Error('STALE_SNAPSHOT');
   }
 
   readSource(path: string, mandatory: boolean) {

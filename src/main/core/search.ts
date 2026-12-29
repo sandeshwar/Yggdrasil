@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hit, SearchMode } from '../../shared/platform.js';
+import { literalPattern } from '../../shared/search.js';
 import { readText } from './files.js';
 
 function phrase(value: string) {
@@ -14,7 +15,7 @@ export function search(
   query: string,
   limit: number,
   dir = '',
-  onIncomplete?: () => void,
+  onIncomplete?: (path: string) => void,
   allowRead?: (bytes: number, path: string) => boolean,
 ): Hit[] {
   if (query.length > 256 || /[\r\n\0]/.test(query)) throw new Error('Search one line up to 256 characters.');
@@ -31,7 +32,7 @@ export function search(
     `);
     // Contentless FTS retains tokens. Verify lines against the same file version
     // and avoid loading every candidate or storing a second raw repository copy.
-    const needle = query.toLowerCase();
+    const needle = literalPattern(query);
     for (const row of matches.iterate(phrase(query), ...range)) {
       const file = String(row.path);
       // Check scope and charge even a failed verification before opening the source.
@@ -40,14 +41,14 @@ export function search(
       try {
         source = readText(root, file, String(row.stamp));
       } catch {
-        onIncomplete?.();
+        onIncomplete?.(file);
         continue;
       }
       let line = 0;
       for (const match of source.matchAll(/[^\r\n]*(?:\r\n|[\n\r]|$)/g)) {
         line++;
         const text = match[0];
-        const offset = text.toLowerCase().indexOf(needle);
+        const offset = text.search(needle);
         if (offset === -1) continue;
         const left = Math.max(offset - 80, 0);
         const label = text.slice(left, offset + query.length + 100).trim();

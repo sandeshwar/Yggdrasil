@@ -1,3 +1,4 @@
+import { validCssFolder, rules as cssRules } from '../shared/cssParity/rules.js';
 import { validPackage } from '../shared/reach.js';
 import { validPlan } from '../shared/simulation.js';
 import { validBoundaries } from '../shared/boundaries.js';
@@ -43,6 +44,16 @@ export function validate(value: unknown): asserts value is Query {
         break;
       case 'boundaries':
         if (validBoundaries(q.policy)) return;
+        break;
+      case 'cssParity':
+        if (
+          validCssFolder(q.dir) &&
+          (q.ruleId === undefined ||
+            (typeof q.ruleId === 'string' && Object.prototype.hasOwnProperty.call(cssRules, q.ruleId))) &&
+          (q.severity === undefined || ['error', 'warning', 'info'].includes(q.severity)) &&
+          Object.keys(q).every((key) => ['type', 'dir', 'ruleId', 'severity'].includes(key))
+        )
+          return;
         break;
       case 'systems':
         if ((q.dir === '' || validPath(q.dir)) && q.linked === undefined) return;

@@ -24,16 +24,16 @@ type RecordPlan = {
   plan: AgentPlan;
   until: number;
   timer: NodeJS.Timeout;
-  links: PlanSnapshot['dependencies'];
+  links: Map<string, PlanSnapshot['dependencies']>;
   partial: boolean;
 };
 const ttl = 5 * 60 * 1000;
 const maxLinks = 32;
 
 // Count distinct conflicts, even when both plans report the same import.
-function addLink(links: PlanSnapshot['dependencies'], from: string, to: string) {
+function addLink(links: PlanSnapshot['dependencies'], from: string, to: string, limit = maxLinks) {
   if (from === to || links.some((link) => link.from === from && link.to === to)) return true;
-  if (links.length >= maxLinks) return false;
+  if (links.length >= limit) return false;
   links.push({ from, to });
   return true;
 }
@@ -108,15 +108,16 @@ export class Coordinator {
       .filter(([, actors]) => actors.length > 1)
       .map(([path, actors]) => ({ path, actors }));
     const dependencies: PlanSnapshot['dependencies'] = [];
+    const active = new Set(plans.map((p) => p.id));
     for (const { plan, links } of this.plans.values()) {
       if (plan.baseRevision !== baseRevision) continue;
-      for (const { from, to } of links) {
-        const a = writers.get(from),
-          b = writers.get(to);
-        if (!a || !b || (a.length === 1 && b.length === 1 && a[0] === b[0])) continue;
-        if (!addLink(dependencies, from, to)) {
-          partial = true;
-          break;
+      for (const [peer, pairs] of links) {
+        if (!active.has(peer)) continue;
+        for (const { from, to } of pairs) {
+          if (!addLink(dependencies, from, to)) {
+            partial = true;
+            break;
+          }
         }
       }
     }
@@ -265,21 +266,33 @@ export class Coordinator {
         const draft = action === 'renew' ? previous! : { intent: intent as string, paths: paths as string[] };
         // Keep only edges between declared paths. Never return other imports,
         // symbol labels, source, file hashes or private index metadata.
-        const other = new Set(
-          [...this.plans.values()].flatMap(({ plan }) => (plan.actor === actor ? [] : plan.paths)),
-        );
-        const links: RecordPlan['links'] = [];
+        // Keep at most 32 links plus one overflow witness per pair of plans.
+        // A departing writer must free up space for the remaining writers.
+        const links: RecordPlan['links'] = new Map();
+        const writers = new Map<string, PlanSnapshot['dependencies'][]>();
+        for (const { plan } of this.plans.values()) {
+          if (plan.actor === actor) continue;
+          const pairs: PlanSnapshot['dependencies'] = [];
+          links.set(plan.id, pairs);
+          for (const path of plan.paths) {
+            const owners = writers.get(path) ?? [];
+            owners.push(pairs);
+            writers.set(path, owners);
+          }
+        }
         let partial = false;
-        const link = (from: string, to: string) => {
-          if (!addLink(links, from, to)) partial = true;
+        const link = (peerPath: string, from: string, to: string) => {
+          for (const pairs of writers.get(peerPath) ?? []) {
+            if (pairs.length <= maxLinks) addLink(pairs, from, to, maxLinks + 1);
+          }
         };
         for (const path of draft.paths) {
           const detail = await read.detail(path);
           requireValid(detail.path === path);
           await read.version(path);
           partial ||= !!detail.truncated;
-          for (const { target } of detail.imports) if (target && other.has(target)) link(path, target);
-          for (const row of detail.dependents) if (other.has(row.path)) link(row.path, path);
+          for (const { target } of detail.imports) if (target) link(target, path, target);
+          for (const row of detail.dependents) link(row.path, row.path, path);
         }
         return () => {
           requireValid(this.plans.get(actor)?.plan === previous, 409);

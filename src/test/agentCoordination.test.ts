@@ -380,3 +380,28 @@ it('marks desktop dependency evidence incomplete while indexing or after a faile
   status.mockReturnValue(healthy);
   expect((await action({ kind: 'snapshot' })).coordination?.partial).toBe(false);
 });
+
+it.each(['disconnect', 'expire', 'replace'])(
+  'recomputes capped conflicts after a writer leaves by %s',
+  async (change) => {
+    const files = Array.from({ length: 33 }, (_, i) => 'lib' + i + '.ts');
+    for (const file of files) writeFileSync(join(root, file), 'export const x=1;');
+    writeFileSync(join(root, 'app.ts'), files.map((f) => "import './" + f.slice(0, -3) + "';").join('\n'));
+    index.refresh();
+    const leading = await issue('First', 'submit');
+    const last = await issue('Last', 'submit');
+    const consumer = await issue('Consumer', 'submit');
+    const { id } = (await success(leading, propose(files.slice(0, 32)))).plans[0];
+    elapsed = 10000;
+    await success(last, propose([files[32]]));
+    const crowded = await success(consumer, propose(['app.ts']));
+    expect(crowded.dependencies).toHaveLength(32);
+    expect(crowded.partial).toBe(true);
+    if (change === 'expire') elapsed = 300000;
+    else if (change === 'replace') await success(leading, propose(['private.ts'], id));
+    else await success(leading, { action: 'disconnect', id });
+    const current = await success(consumer, plans);
+    expect(current.dependencies).toEqual([{ from: 'app.ts', to: files[32] }]);
+    expect(current.partial).toBe(false);
+  },
+);

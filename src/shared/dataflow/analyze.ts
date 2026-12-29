@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { createProgram, runtimeSymbol, transparentExpression } from '../scriptCompiler.js';
+import { createProgram, runtimeSymbol, scriptLocations, transparentExpression } from '../scriptCompiler.js';
 import type { Detail } from '../platform.js';
 import type { DataflowResult, Position, ValueEdge, ValueNode } from '../dataflow.js';
 
@@ -70,8 +70,7 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
   };
   function position(n: ts.Node): Position {
     const file = n.getSourceFile();
-    const at = file.getLineAndCharacterOfPosition(n.getStart(file));
-    return { path: file.fileName.slice(1), line: at.line + 1, column: at.character + 1 };
+    return { path: file.fileName.slice(1), ...scriptLocations(file).positionAt(n.getStart(file)) };
   }
   function node(n: ts.Node, kind: ValueNode['kind'], label: string) {
     const id = result.nodes.length;

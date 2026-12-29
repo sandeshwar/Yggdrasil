@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import type { Entity, Relation } from '../knowledge.js';
+import { scriptLocations } from '../scriptCompiler.js';
 import type { ScriptBindings } from './bind.js';
 
 type Reference = { from: string; token: ts.Identifier | ts.PrivateIdentifier };
@@ -82,7 +83,7 @@ export function bindStructure(
     const tree = node.getSourceFile();
     return {
       path: tree.fileName.slice(1),
-      line: tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1,
+      line: scriptLocations(tree).lineAt(node.getStart(tree)),
     };
   };
   function add(from: string, to: string, kind: Relation['kind'], token: ts.Node, typeOnly = false) {
@@ -140,7 +141,7 @@ export function bindStructure(
           label: name.text.slice(0, 256),
           path,
           line,
-          endLine: node.getSourceFile().getLineAndCharacterOfPosition(node.end).line + 1,
+          endLine: scriptLocations(node.getSourceFile()).lineAt(node.end),
         };
         declarations.set(node, id);
         result.nodes.push(entry);

@@ -8,9 +8,11 @@ class UserError extends Error {}
 
 const PROTOCOL = '2025-11-25';
 const TIMEOUT = 5000;
+const MAX_RETIRED = 8;
 const MAX_REPLY = 64 * 1024;
 const unavailable = () =>
   new UserError('Yggdrasil is unavailable. Check your trusted installation and retry.');
+const busy = () => new UserError('The index is busy. Wait a moment and try again.');
 const stale = () => new UserError('Evidence changed. Save your files, refresh the index and try again.');
 
 // Git can be used even during discovery to check case handling. Resolve
@@ -50,6 +52,7 @@ function connect(policy, launch = spawn) {
   let buffer = Buffer.alloc(0);
   let sequence = 0;
   let pending;
+  const retired = new Set();
   let closed = false;
 
   function dispose() {
@@ -90,6 +93,7 @@ function connect(policy, launch = spawn) {
       buffer = Buffer.alloc(0);
       if (message?.jsonrpc !== '2.0') return dispose();
       if (message.id === undefined && typeof message.method === 'string') continue;
+      if (!('method' in message) && retired.delete(message.id)) continue;
       if (!pending || message.id !== pending.id || 'method' in message) return dispose();
       // The MCP host reports invalid tool parameters as a JSON-RPC error.
       // Reject this call without losing the initialized index or exposing diagnostics.
@@ -124,8 +128,21 @@ function connect(policy, launch = spawn) {
     const id = ++sequence;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        if (method !== 'initialize') send({ method: 'notifications/cancelled', params: { requestId: id } });
-        dispose();
+        // A data request can time out just before the host replies BUSY.
+        // Status and refresh bypass the queue and must still be responsive.
+        if (method === 'initialize' || params.name === 'ygg_status' || params.name === 'ygg_refresh')
+          return dispose();
+        pending = undefined;
+        // Cancellation may suppress the reply entirely. Keep only recent IDs.
+        if (retired.size >= MAX_RETIRED) retired.delete(retired.values().next().value);
+        retired.add(id);
+        try {
+          send({ method: 'notifications/cancelled', params: { requestId: id } });
+          reject(busy());
+        } catch {
+          dispose();
+          reject(unavailable());
+        }
       }, TIMEOUT);
       pending = { id, method, resolve, reject, timer };
       try {
@@ -160,8 +177,7 @@ function connect(policy, launch = spawn) {
       if (value?.code === 'STALE_SNAPSHOT') throw stale();
       if (value?.code === 'OUT_OF_SCOPE')
         throw new UserError('Check that the saved file is indexed and the required access is enabled.');
-      if (value?.code === 'BUSY' || value?.code === 'NOT_READY')
-        throw new UserError('The index is busy. Wait a moment and try again.');
+      if (value?.code === 'BUSY' || value?.code === 'NOT_READY') throw busy();
       throw new UserError('The tool could not complete. Check scope, save changes and refresh the index.');
     }
     if (

@@ -8,6 +8,7 @@ import { useState, useEffect, useLayoutEffect, useRef, useMemo, useReducer, Susp
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpRight,
   ChevronDown,
   CircleHelp,
   FolderOpen,
@@ -31,6 +32,8 @@ import { FolderInfo, InfoDialog } from './Panels';
 import { Toolbar } from './Toolbar';
 import { Finder, type SearchState } from './Search';
 import { Live, FeedIndicator } from './activity/Live';
+import { LiveFeed } from './activity/liveFeed';
+import { stageReplay } from './activity/replay';
 import { History, Impact, Inspector } from './Insights';
 import DependencyMap from './map/DependencyMap';
 import { folderOf, folderGraph } from './map/folders';
@@ -41,6 +44,7 @@ const Overview = lazy(() => import('./overview/Overview'));
 const Systems = lazy(() => import('./systems/Systems').then((m) => ({ default: m.Systems })));
 const Simulator = lazy(() => import('./simulation/Simulator').then((m) => ({ default: m.Simulator })));
 const Boundaries = lazy(() => import('./simulation/Boundaries'));
+const CssParity = lazy(() => import('./cssParity/CssParity'));
 const Flow = lazy(() => import('./flow/Flow').then((m) => ({ default: m.Flow })));
 const Activity = lazy(() => import('./activity/Activity').then((m) => ({ default: m.Activity })));
 const Evolution = lazy(() => import('./evolution/Evolution').then((m) => ({ default: m.Evolution })));
@@ -52,6 +56,8 @@ const SemanticMap = lazy(() => import('./map/SemanticMap').then((m) => ({ defaul
 
 const Profile = lazy(() => import('./profile/Profile'));
 const Source = lazy(() => import('./Source'));
+
+const architectureTabs = ['Systems', 'Refactoring simulator', 'Boundaries', 'CSS parity'] as const;
 export type Snapshot = { current: Location; mode: '2d' | '3d'; auri?: AuriFocus };
 export function Workbench({
   workspace,
@@ -80,6 +86,30 @@ export function Workbench({
   const { path, view, line, root, depth, dir, grouped = false, folder, route } = current;
   const [mode, setMode] = useState<'2d' | '3d'>(start?.mode ?? '2d');
   const wide = view === 'Overview' || view === 'Architecture' || view === 'Zoom' || view === 'Review';
+  const architectureTab = current.cssParity
+    ? 'CSS parity'
+    : current.boundaries
+      ? 'Boundaries'
+      : current.simulation
+        ? 'Refactoring simulator'
+        : 'Systems';
+  const architectureSwitch = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    architectureSwitch.current
+      ?.querySelector('button[aria-pressed="true"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [view, architectureTab]);
+  function openArchitecture(tab: (typeof architectureTabs)[number]) {
+    if (view === 'Architecture' && tab === architectureTab) return;
+    dispatch({
+      to: {
+        view: 'Architecture',
+        simulation: tab === 'Refactoring simulator',
+        boundaries: tab === 'Boundaries',
+        cssParity: tab === 'CSS parity',
+      },
+    });
+  }
   const reviewTabs = {
     changes: 'Changes',
     timeline: 'Timeline',
@@ -122,6 +152,18 @@ export function Workbench({
   }, [workspace]);
   const recorded = useRecording(workspace);
   const auri = useAuri({ path, line }, start?.auri, workspace);
+  const feed = useMemo(() => new LiveFeed(workspace.id), [workspace.id]);
+  const [focusFeed, requestFeedFocus] = useState(false);
+  const activityView = view === 'Review' && (section === 'live' || section === 'activity');
+  function manageFeed() {
+    auri.browse();
+    if (window.innerWidth < 930) showLeft(false);
+    requestFeedFocus(true);
+    openReview('live');
+  }
+  useEffect(() => {
+    if (view !== 'Review' || section !== 'live') requestFeedFocus(false);
+  }, [view, section]);
   // App remounts Workbench on open and manual refresh, but keeps it across index updates.
   const [policy, setPolicy] = useState<BoundaryPolicy>();
   const [plan, setPlan] = useState<PlanQuery>({ type: 'simulation', edits: [], excludeTypes: false });
@@ -468,13 +510,18 @@ export function Workbench({
             search={() => find({ mode: 'files' })}
           />
         )}
-        {!path ? (
+        {!path && !activityView ? (
           <div className="empty">
             <FolderOpen size={32} />
             No indexable files found.
             <button className="primary" onClick={choose}>
               Open workspace
             </button>
+            {desktop && api().feed && (
+              <button className="small" onClick={manageFeed}>
+                Live agents
+              </button>
+            )}
           </div>
         ) : (
           <>
@@ -486,17 +533,19 @@ export function Workbench({
                     ? workspace.name
                     : path + (view === 'Source' ? ' · line ' + line : ''))}
               </span>
-              <Toolbar
-                desktop={desktop}
-                current={current}
-                map={map}
-                workspaceName={workspace.name}
-                filtered={filtered}
-                changeView={(view) => dispatch({ to: { view, folder: undefined } })}
-                setModal={setModal}
-                scope={scope}
-                drill={drill}
-              />
+              {path && (
+                <Toolbar
+                  desktop={desktop}
+                  current={current}
+                  map={map}
+                  workspaceName={workspace.name}
+                  filtered={filtered}
+                  changeView={(view) => dispatch({ to: { view, folder: undefined } })}
+                  setModal={setModal}
+                  scope={scope}
+                  drill={drill}
+                />
+              )}
               {(profileLoaded || view === 'Profile') && (
                 <div hidden={view !== 'Profile'} className="profile-container">
                   <Suspense fallback={<Pending />}>
@@ -537,29 +586,26 @@ export function Workbench({
                   ) : view === 'Architecture' ? (
                     <Suspense fallback={<Pending />}>
                       <div className="review-hub">
-                        <div className="review-switch">
-                          <button
-                            aria-pressed={!current.simulation && !current.boundaries}
-                            onClick={() => dispatch({ to: { simulation: false, boundaries: false } })}
-                          >
-                            Systems
-                          </button>
-                          <button
-                            aria-pressed={!!current.simulation}
-                            onClick={() => dispatch({ to: { simulation: true, boundaries: false } })}
-                          >
-                            Refactoring simulator
-                          </button>
-                          <button
-                            aria-pressed={!!current.boundaries}
-                            onClick={() => dispatch({ to: { simulation: false, boundaries: true } })}
-                          >
-                            Boundaries
-                          </button>
+                        <div ref={architectureSwitch} className="review-switch">
+                          {architectureTabs.map((tab) => (
+                            <button
+                              key={tab}
+                              aria-pressed={architectureTab === tab}
+                              onClick={() => openArchitecture(tab)}
+                            >
+                              {tab}
+                            </button>
+                          ))}
                         </div>
-                        {current.boundaries ? (
+                        {architectureTab === 'CSS parity' ? (
+                          <CssParity
+                            go={go}
+                            filters={current.parityFilters}
+                            change={(parityFilters) => dispatch({ replace: true, to: { parityFilters } })}
+                          />
+                        ) : architectureTab === 'Boundaries' ? (
                           <Boundaries policy={policy} setPolicy={setPolicy} go={go} />
-                        ) : current.simulation ? (
+                        ) : architectureTab === 'Refactoring simulator' ? (
                           <Simulator plan={plan} setPlan={setPlan} path={path} go={go} />
                         ) : (
                           <Systems
@@ -574,11 +620,21 @@ export function Workbench({
                     <Suspense fallback={<Pending />}>
                       <div className="review-hub">
                         <div className="review-switch">
-                          {Object.entries(reviewTabs).map(([id, name]) => (
-                            <button key={id} aria-pressed={section === id} onClick={() => openReview(id)}>
-                              {name}
+                          {Object.entries(reviewTabs)
+                            .filter(([id]) => path || id === 'activity' || id === 'live')
+                            .map(([id, name]) => (
+                              <button key={id} aria-pressed={section === id} onClick={() => openReview(id)}>
+                                {name}
+                              </button>
+                            ))}
+                          {desktop && path && (
+                            <button
+                              title="Open CSS parity in Architecture"
+                              onClick={() => openArchitecture('CSS parity')}
+                            >
+                              CSS parity <ArrowUpRight size={14} />
                             </button>
-                          ))}
+                          )}
                         </div>
                         {section === 'evolution' ? (
                           <Evolution workspace={workspace} go={go} compare={compareReview} />
@@ -595,10 +651,11 @@ export function Workbench({
                         ) : section === 'live' && api().feed ? (
                           <Live
                             id={workspace.id}
+                            feed={feed}
+                            focusStop={focusFeed ? () => requestFeedFocus(false) : undefined}
                             recorded={recorded}
                             go={go}
-                            replay={async (log) => {
-                              const { stageReplay } = await import('./activity/Activity');
+                            replay={(log) => {
                               stageReplay(workspace, log);
                               openReview('activity');
                             }}
@@ -752,7 +809,7 @@ export function Workbench({
                   <Pending error={detail.error} />
                 </aside>
               ))}
-            {auri.target && (
+            {path && auri.target && (
               <AuriDock
                 state={auri}
                 workspace={workspace}
@@ -784,7 +841,7 @@ export function Workbench({
         )}
         {desktop && workspace.id !== 'demo' && api().monitor && <WatchControl id={workspace.id} />}
         {desktop && workspace.id !== 'demo' && api().telemetry && <TraceIndicator id={workspace.id} />}
-        {desktop && api().feed && <FeedIndicator id={workspace.id} open={() => openReview('live')} />}
+        {desktop && api().feed && <FeedIndicator id={workspace.id} feed={feed} open={manageFeed} />}
         <span className="storage">
           {desktop ? <HardDrive size={13} /> : <Database size={13} />}
           {desktop ? 'Local index' : 'In memory'}
@@ -836,6 +893,8 @@ export function Workbench({
                   live: undefined,
                   simulation: undefined,
                   boundaries: undefined,
+                  cssParity: undefined,
+                  parityFilters: undefined,
                   zoom: undefined,
                   route: undefined,
                   filter: undefined,

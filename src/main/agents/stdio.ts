@@ -5,33 +5,14 @@ import {
   ListToolsRequestSchema,
   ErrorCode,
   McpError,
-  type CallToolResult,
-  type RequestId,
 } from '@modelcontextprotocol/sdk/types.js';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
-import { defaultBytes } from '../../shared/evidence/scope.js';
+import { fit } from './budget.js';
 import { openAgent } from './service.js';
-import { discover, failure, failures, parseTool, type Access, type Reply } from './tools.js';
+import { discover, failure, failures, parseTool, type Access } from './tools.js';
 
-// Include the request ID, escaped text fallback and newline in the wire budget.
-export function fit(reply: Reply, maxBytes = defaultBytes, id: RequestId = 0): CallToolResult {
-  const items = reply.data.items;
-  for (;;) {
-    const text = JSON.stringify(reply);
-    const result: CallToolResult = { content: [{ type: 'text', text }], structuredContent: reply };
-    if (
-      Buffer.byteLength(text) <= maxBytes &&
-      Buffer.byteLength(JSON.stringify({ jsonrpc: '2.0', id, result })) + 1 <= 64 * 1024
-    )
-      return result;
-    if (!Array.isArray(items) || items.length < 2) throw new Error('TOO_LARGE');
-    items.pop();
-    reply.data.returned = items.length;
-    reply.truncated = true;
-    if (!reply.reasons.includes('byte_limit')) reply.reasons.push('byte_limit');
-  }
-}
+export { fit } from './budget.js';
 
 // Split coalesced stdin chunks without buffering an unbounded line.
 // The SDK then validates and parses the actual JSON-RPC envelopes.
