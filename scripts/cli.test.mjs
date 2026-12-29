@@ -216,3 +216,37 @@ test('boundary CI respects Git case handling, package directories and CommonJS e
     );
   }
 });
+
+test('boundary CI includes restored directories and reports unreadable sources as incomplete', (t) => {
+  const { root } = fixture(t);
+  const policy = path.join(root, '..', 'policy.json');
+  fs.writeFileSync(policy, JSON.stringify({ version: 1, rules: [{ id: 'no', from: 'src', to: 'db.ts' }] }));
+  const source = path.join(root, 'src/inner/blocked.ts');
+  fs.mkdirSync(path.dirname(source), { recursive: true });
+  fs.writeFileSync(path.join(root, '.gitignore'), 'src/inner/\n');
+  fs.writeFileSync(path.join(root, 'src/.gitignore'), '!inner/\n');
+  fs.writeFileSync(path.join(root, 'src/ok.ts'), 'export {}');
+  fs.writeFileSync(source, "import '../../db'");
+  const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+  assert.equal(git('init', '-q').status, 0);
+  assert.ok(git('ls-files', '--others', '--exclude-standard').stdout.includes('src/inner/blocked.ts'));
+  const run = () =>
+    spawnSync(process.execPath, [fileURLToPath(new URL('./boundaries.mjs', import.meta.url)), root, policy], {
+      encoding: 'utf8',
+    });
+  const initial = run();
+  assert.equal(initial.status, 1, initial.stderr);
+  assert.equal(JSON.parse(initial.stdout).findings[0].from, 'src/inner/blocked.ts');
+  if (process.platform === 'win32' || process.getuid?.() === 0) return;
+  fs.chmodSync(source, 0);
+  try {
+    const failed = run();
+    assert.equal(failed.status, 2, failed.stderr);
+    const report = JSON.parse(failed.stdout);
+    assert.equal(report.partial, true);
+    assert.equal(report.indexWarnings, 1);
+  } finally {
+    fs.chmodSync(source, 0o600);
+  }
+  assert.equal(run().status, 1);
+});

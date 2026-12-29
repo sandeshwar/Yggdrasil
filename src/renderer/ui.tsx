@@ -35,23 +35,31 @@ export type Go = (path: string, view?: View, line?: number) => void;
 
 export const IndexRevision = createContext<number | string>(0);
 export function useQuery<Q extends Query>(q: Q | null, delay = 0) {
-  type Response = { id: string; data?: Results[Q['type']]; error?: string };
+  return useIndexRead<Q, Results[Q['type']]>(q, (query) => api().query(query), delay);
+}
+
+// Inputs are JSON values, just like bridge queries. Read results are only
+// usable for the exact request and index revision that produced them.
+export function useIndexRead<Q, T>(
+  q: Q | null,
+  read: (input: Q, active: () => boolean) => Promise<T>,
+  delay = 0,
+) {
+  type Response = { id: string; data?: T; error?: string };
   const key = useContext(IndexRevision) + ' ' + JSON.stringify(q);
   const [response, set] = useState<Response>();
   useEffect(() => {
-    if (!q) return;
+    if (q === null) return;
     let live = true;
     const timer = setTimeout(() => {
-      api()
-        .query(q)
-        .then(
-          (data) => {
-            if (live) set({ id: key, data });
-          },
-          (e) => {
-            if (live) set({ id: key, error: message(e) });
-          },
-        );
+      read(q, () => live).then(
+        (data) => {
+          if (live) set({ id: key, data });
+        },
+        (e) => {
+          if (live) set({ id: key, error: message(e) });
+        },
+      );
     }, delay);
     return () => {
       live = false;

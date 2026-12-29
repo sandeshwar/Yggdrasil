@@ -1,3 +1,4 @@
+import { sessionStore } from '../session';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -28,8 +29,15 @@ interface Props {
   compare: (base: string, head: string) => void;
 }
 type Range = { head: string; dir: string; limit: number };
-type ViewState = { range: Range; folder: string; frame: string; selected: string; metric: Metric };
-const sessions = new WeakMap<Workspace, ViewState>();
+type ViewState = {
+  range: Range;
+  folder: string;
+  frame?: string;
+  starting: boolean;
+  selected: string;
+  metric: Metric;
+};
+const sessions = sessionStore<ViewState>();
 
 export function Evolution(props: Props) {
   const [inputs, edit] = useState<Range>(
@@ -102,6 +110,25 @@ export function Evolution(props: Props) {
 
 function HistoryWindow(props: Props & { range: Range }) {
   const { data, error } = useQuery({ type: 'evolution', ...props.range });
+  // The upload belongs to this loaded view and its resolved inventory, even
+  // when a background read temporarily unmounts the player.
+  const [overlay, setOverlay] = useState<{ head: string; report: Coverage }>();
+  useEffect(() => {
+    if (data && overlay && (data.head !== overlay.head || !data.tip)) setOverlay(undefined);
+  }, [data, overlay]);
+  useEffect(() => {
+    if (data && !data.commits.length && !data.tip?.length) {
+      const saved = sessions.get(props.workspace);
+      if (saved)
+        sessions.set(props.workspace, {
+          ...saved,
+          frame: undefined,
+          starting: false,
+          selected: '',
+          folder: props.range.dir,
+        });
+    }
+  }, [data, props.workspace, props.range]);
   if (!data) return <Pending error={error} />;
   if (!data.commits.length && !data.tip?.length)
     return (
@@ -114,29 +141,38 @@ function HistoryWindow(props: Props & { range: Range }) {
         </p>
       </div>
     );
-  return <Player {...props} history={data} />;
+  return (
+    <Player
+      {...props}
+      history={data}
+      report={data.tip && overlay?.head === data.head ? overlay.report : undefined}
+      load={(report) => setOverlay(report && { head: data.head, report })}
+    />
+  );
 }
 
 function Player({
   history,
+  report,
+  load,
   range,
   workspace,
   go,
   compare,
-}: Props & { range: Range; history: EvolutionResult }) {
+}: Props & { range: Range; history: EvolutionResult; report?: Coverage; load: (report?: Coverage) => void }) {
   const commits = history.commits;
   const end = commits.length;
   const start = commits[0]?.parent ?? history.head;
   const session = sessions.get(workspace);
   const [frame, seek] = useState(() => {
-    if (session?.frame === start) return 0;
+    // A commit that just fell off the window can become its starting tree.
+    if (session?.starting && session.frame === start) return 0;
     const index = commits.findIndex((c) => c.hash === session?.frame);
     return index < 0 ? end : index + 1;
   });
   const [playing, play] = useState(false);
   const [speed, pace] = useState(1200);
   const [mode, change] = useState<Metric>(session?.metric ?? 'churn');
-  const [report, load] = useState<Coverage>();
   const active = frame === end ? report : undefined;
   const metric = mode in overlays && !active ? 'churn' : mode;
   function importReport(data?: Coverage) {
@@ -164,12 +200,19 @@ function Player({
       ? 'Starting snapshot'
       : 'Committed snapshot';
   useEffect(() => {
-    sessions.set(workspace, { range, frame: hash, folder, selected, metric });
+    sessions.set(workspace, {
+      range,
+      frame: hash,
+      starting: frame === 0,
+      folder,
+      selected,
+      metric: mode in overlays && !report ? 'churn' : mode,
+    });
     warn('');
     return () => {
       request.current++;
     };
-  }, [workspace, range, hash, folder, selected, metric]);
+  }, [workspace, range, hash, frame, folder, selected, mode, report]);
   useEffect(() => {
     if (!playing) return;
     if (frame >= end) {

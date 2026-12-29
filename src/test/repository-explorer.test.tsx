@@ -13,11 +13,11 @@ afterEach(() => {
 });
 async function setup() {
   const workspace = { id: 'main', entry: 'index.ts' } as Workspace;
-  const repos = [
+  let repos = [
     { alias: 'r0', name: 'web', files: 3 },
     { alias: 'r1', name: 'api', files: 4 },
   ];
-  const hits = [
+  let hits = [
     { repo: 'r0', label: 'cart', path: 'src/cart.ts', line: 1 },
     { repo: 'r1', label: 'cart', path: 'src/cart.ts', line: 1 },
   ];
@@ -61,12 +61,18 @@ async function setup() {
       };
     },
   };
-  const notify = (id = 'main', alias = 'r1') =>
+  const notify = (id = 'main', alias = 'r1', total = 1) =>
     act(() => {
-      receive?.({ id, enabled: true, watching: 2, limited: false, linked: { alias, total: 1 } });
+      receive?.({ id, enabled: true, watching: 2, limited: false, linked: { alias, total } });
     });
+  const list = vi.fn(async () => repos);
+  const localUnlink = vi.fn(async () => {
+    repos = repos.slice(0, 1);
+    hits = hits.slice(0, 1);
+    return repos;
+  });
   Object.defineProperty(window, 'yggdrasil', {
-    value: { monitor, query, lab: { list: async () => repos, source }, fleet: { request }, assistant: {} },
+    value: { monitor, query, lab: { list, source, unlink: localUnlink }, fleet: { request }, assistant: {} },
     configurable: true,
   });
   const go = vi.fn(),
@@ -79,7 +85,12 @@ async function setup() {
   const view = render(show(1));
   const reindex = (revision: number) => view.rerender(show(revision));
   await screen.findByText('2 repositories', { exact: false });
-  return { go, ask, request, source, query, workspace, notify, reindex };
+  function unlink() {
+    repos = repos.slice(0, 1);
+    hits = hits.slice(0, 1);
+    notify('main', 'r1', 0);
+  }
+  return { go, ask, request, source, query, workspace, notify, reindex, unlink, list, localUnlink };
 }
 async function click(name: string) {
   fireEvent.click(await screen.findByText(name, { selector: 'button' }));
@@ -312,4 +323,70 @@ it('keeps restored links usable and reports unavailable cache accounting separat
   expect(screen.getByRole('status')).toHaveTextContent('Reopened saved repositories.');
   expect(screen.getByRole('alert')).toHaveTextContent('Could not measure linked indexes.');
   expect(update).toHaveBeenCalledWith(restored);
+});
+
+it('drops an externally unlinked filter and shows the remaining primary result', async () => {
+  const { unlink, go } = await setup();
+  await click('Repositories');
+  const field = screen.getByLabelText('Search all repositories');
+  fireEvent.change(field, { target: { value: 'cart' } });
+  await click('Search');
+  await screen.findByText('2 matches');
+  fireEvent.change(screen.getByLabelText('Filter repository results'), { target: { value: 'r1' } });
+  await screen.findByText(/linked checkout/);
+  fireEvent.change(field, { target: { value: 'pending input' } });
+  unlink();
+  await screen.findByText(/active workspace/);
+  expect(screen.getByLabelText('Filter repository results')).toHaveValue('');
+  expect(screen.getByText('1 match')).toBeVisible();
+  expect(field).toHaveValue('pending input');
+  await click('Open source');
+  expect(go).toHaveBeenCalledWith('src/cart.ts', 'Source', 1);
+});
+
+it('returns the browser to the primary root when another panel unlinks its checkout', async () => {
+  const { unlink, request } = await setup();
+  await click('Repositories');
+  fireEvent.click(screen.getByTitle('Browse api'));
+  fireEvent.click(await screen.findByTitle('src'));
+  fireEvent.click(await screen.findByTitle('src/cart.ts'));
+  await screen.findByText(/linked checkout/);
+  request.mockClear();
+  const input = screen.getByLabelText('Search all repositories');
+  fireEvent.change(input, { target: { value: 'draft search' } });
+  unlink();
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith({
+      kind: 'browse',
+      alias: 'r0',
+      workspace: 'main',
+      dir: '',
+      offset: 0,
+    }),
+  );
+  expect(screen.queryByText(/linked checkout/)).toBeNull();
+  expect(screen.getByTitle('Browse web')).toHaveAttribute('aria-pressed', 'true');
+  expect(input).toHaveValue('draft search');
+});
+
+it('does not resurrect a locally unlinked repository when an earlier monitor list arrives late', async () => {
+  const { list, localUnlink, notify } = await setup();
+  const old = await list();
+  let finish!: () => void;
+  list.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(old);
+      }),
+  );
+  notify();
+  await waitFor(() => expect(finish).toBeDefined());
+  await click('Unlink');
+  list.mockClear();
+  await click('Confirm unlink');
+  await waitFor(() => expect(localUnlink).toHaveBeenCalled());
+  await act(async () => finish());
+  expect(list).not.toHaveBeenCalled();
+  expect(screen.queryByText('2 repositories', { exact: false })).toBeNull();
+  expect(screen.queryByLabelText('Include linked repositories')).toBeNull();
 });

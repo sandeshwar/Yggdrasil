@@ -1,37 +1,29 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useDomMethods } from './domMethods';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { Finder } from '../renderer/Search';
-import { NativeDialog } from '../renderer/ui';
+import { IndexRevision, NativeDialog } from '../renderer/ui';
 
-const prototype = HTMLDialogElement.prototype;
-const original = ['showModal', 'close'].map(
-  (key) => [key, Object.getOwnPropertyDescriptor(prototype, key)] as const,
-);
-beforeEach(() => {
-  Object.defineProperty(prototype, 'showModal', {
-    configurable: true,
-    value(this: HTMLDialogElement) {
+useDomMethods([
+  [
+    HTMLDialogElement.prototype,
+    'showModal',
+    function (this: HTMLDialogElement) {
       this.open = true;
       this.querySelector('button')?.focus();
     },
-  });
-  Object.defineProperty(prototype, 'close', {
-    configurable: true,
-    value(this: HTMLDialogElement) {
+  ],
+  [
+    HTMLDialogElement.prototype,
+    'close',
+    function (this: HTMLDialogElement) {
       this.open = false;
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     },
-  });
-});
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-  for (const [key, descriptor] of original) {
-    if (descriptor) Object.defineProperty(prototype, key, descriptor);
-    else Reflect.deleteProperty(prototype, key);
-  }
-});
+  ],
+]);
+afterEach(() => vi.unstubAllGlobals());
 
 it('keeps the workspace operation modal until cancellation completes, then restores the launcher', () => {
   const cancel = vi.fn();
@@ -84,3 +76,41 @@ it('announces keyboard search selection and defers to composition and other cont
   fireEvent.keyDown(field, { key: 'Enter' });
   expect(choose).toHaveBeenCalledWith(hits[1], 'files');
 });
+
+it.each(['pending', 'resolved'])(
+  'invalidates a %s stack frame lookup when the source disappears',
+  async (state) => {
+    const hit = { path: 'src/cart.ts', kind: 'TypeScript', label: 'cart.ts' };
+    let finish!: (hits: (typeof hit)[]) => void;
+    const first = new Promise<(typeof hit)[]>((resolve) => {
+      finish = resolve;
+    });
+    const query = vi.fn(async (): Promise<(typeof hit)[]> => []).mockReturnValueOnce(first);
+    vi.stubGlobal('yggdrasil', { query });
+    const show = (revision: number) => (
+      <IndexRevision.Provider value={revision}>
+        <Finder
+          initial={{ mode: 'stack' }}
+          stackText="at f (cart.ts:1:2)"
+          choose={vi.fn()}
+          close={vi.fn()}
+          saveStack={vi.fn()}
+        />
+      </IndexRevision.Provider>
+    );
+    const view = render(show(1));
+    await waitFor(() => expect(query).toHaveBeenCalledOnce());
+    const jump = 'src/cart.ts · L1';
+    if (state === 'resolved') {
+      await act(async () => finish([hit]));
+      expect(screen.getByTitle(jump)).toBeVisible();
+    }
+    view.rerender(show(2));
+    expect(screen.queryByTitle(jump)).toBeNull();
+    await screen.findByText('No matching frames yet');
+    if (state === 'pending') await act(async () => finish([hit]));
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTitle(jump)).toBeNull();
+    expect(screen.getByText('No matching frames yet')).toBeVisible();
+  },
+);

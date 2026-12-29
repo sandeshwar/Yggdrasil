@@ -1,3 +1,4 @@
+import { followsWorkspace } from './session';
 import { selectCallTree } from './flow/captures';
 import { TraceIndicator } from './flow/TraceIndicator';
 import { WatchControl } from './WatchControl';
@@ -115,39 +116,9 @@ export function Workbench({
   const indexed = useRef(workspace);
   useLayoutEffect(() => {
     if (indexed.current === workspace) return;
+    const adjacent = followsWorkspace(indexed.current, workspace);
     indexed.current = workspace;
-    dispatch({ reindex: workspace });
-    const { changes, entry } = workspace;
-    const incomplete =
-      !changes || changes.total > changes.added.length + changes.modified.length + changes.removed.length;
-    let current = true;
-    if (incomplete && path && entry && !changes?.removed.includes(path)) {
-      // A revision can omit the delta or include only a bounded sample.
-      // Keep the selection unless the index confirms the file disappeared.
-      api()
-        .query({ type: 'detail', path })
-        .catch((e) => {
-          if (
-            current &&
-            selected.current?.current.path === path &&
-            /not in the active workspace index/.test(String(e))
-          )
-            dispatch({
-              replace: true,
-              to: {
-                path: entry,
-                root: entry,
-                line: 1,
-                route: undefined,
-                zoom: undefined,
-                comparison: undefined,
-              },
-            });
-        });
-    }
-    return () => {
-      current = false;
-    };
+    dispatch({ reindex: adjacent ? workspace : { ...workspace, changes: undefined } });
   }, [workspace]);
   const recorded = useRecording(workspace);
   const auri = useAuri({ path, line }, start?.auri, workspace);
@@ -171,6 +142,38 @@ export function Workbench({
   }
   const architecture = dir !== undefined;
   const detail = useQuery(path ? { type: 'detail', path } : null);
+  const checkRoot = current.validate && root !== path ? root : null;
+  const rootDetail = useQuery(checkRoot ? { type: 'detail', path: checkRoot } : null);
+  useLayoutEffect(() => {
+    if (!current.validate || !workspace.entry) return;
+    const missing = (error?: string) => error?.includes('not in the active workspace index');
+    if (missing(detail.error)) {
+      dispatch({
+        replace: true,
+        to: {
+          validate: undefined,
+          path: workspace.entry,
+          root: workspace.entry,
+          line: 1,
+          route: undefined,
+          zoom: undefined,
+          comparison: undefined,
+        },
+      });
+    } else if (detail.data && (!checkRoot || rootDetail.data || missing(rootDetail.error))) {
+      dispatch({ replace: true, to: { validate: undefined, root: missing(rootDetail.error) ? path : root } });
+    }
+  }, [
+    current,
+    workspace.entry,
+    detail.data,
+    detail.error,
+    checkRoot,
+    rootDetail.data,
+    rootDetail.error,
+    path,
+    root,
+  ]);
   const graph = useQuery(
     view !== 'Map' || !path || route
       ? null

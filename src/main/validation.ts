@@ -10,15 +10,8 @@ import { fullRevision, isReviewProofQuery } from '../shared/reviewProof.js';
 import { isWorkingQuery } from '../shared/working.js';
 import { isReviewQuery } from '../shared/review.js';
 import type { Query } from '../shared/platform.js';
+import { validIndexedPath as validPath, validLine } from '../shared/indexValidation.js';
 
-function validPath(path: unknown): path is string {
-  return (
-    typeof path === 'string' &&
-    path.length <= 4096 &&
-    !/[\x00-\x1f\\:]/.test(path) &&
-    path.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
-  );
-}
 function integer(value: number, min: number, max: number) {
   return Number.isSafeInteger(value) && value >= min && value <= max;
 }
@@ -36,12 +29,7 @@ export function validate(value: unknown): asserts value is Query {
           return;
         break;
       case 'traceSource':
-        if (
-          validPath(q.path) &&
-          integer(q.line, 1, 2000000) &&
-          fullRevision(q.revision) &&
-          !/^0+$/.test(q.revision)
-        )
+        if (validPath(q.path) && validLine(q.line) && fullRevision(q.revision) && !/^0+$/.test(q.revision))
           return;
         break;
       case 'fileVersion':
@@ -128,7 +116,7 @@ export function validate(value: unknown): asserts value is Query {
           return;
         break;
       case 'source':
-        if (validPath(q.path) && integer(q.start, 1, 2000000) && integer(q.count, 1, 500)) return;
+        if (validPath(q.path) && validLine(q.start) && integer(q.count, 1, 500)) return;
         break;
       case 'search':
         if (

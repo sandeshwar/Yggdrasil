@@ -4,6 +4,8 @@ import type { Graph, Workspace } from '../shared/platform';
 import type { View } from './ui';
 
 export type Location = {
+  // A partial delta may omit either path. Check lazily when this entry is active.
+  validate?: boolean;
   timeline?: boolean;
   evolution?: boolean;
   simulation?: boolean;
@@ -37,6 +39,8 @@ export function navigate(state: Navigation, action: Action): Navigation {
     // reachable only through Back or Forward. Fall back to the live map scope.
     const { entry, changes } = action.reindex;
     const removed = new Set(changes?.removed);
+    const incomplete =
+      !changes || changes.total > changes.added.length + changes.modified.length + changes.removed.length;
     const entries = state.entries.map((row) => {
       if (!row.path || !entry || removed.has(row.path)) {
         const path = entry ?? '';
@@ -44,6 +48,7 @@ export function navigate(state: Navigation, action: Action): Navigation {
           ...row,
           path,
           root: path,
+          validate: undefined,
           line: 1,
           zoom: undefined,
           comparison: undefined,
@@ -51,7 +56,9 @@ export function navigate(state: Navigation, action: Action): Navigation {
         };
       }
       const root = row.root && removed.has(row.root) ? row.path : row.root;
-      return row.route || root !== row.root ? { ...row, root, route: undefined } : row;
+      return row.route || root !== row.root || incomplete
+        ? { ...row, root, route: undefined, validate: incomplete || row.validate }
+        : row;
     });
     return { ...state, entries };
   }

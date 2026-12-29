@@ -24,6 +24,7 @@ const span = (i: number, parent?: number, trace = 1) => ({
 const batch = (...spans: unknown[]) => JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] });
 const fragment = (...spans: unknown[]) => parseOTLP(batch(...spans));
 let receiver: TraceReceiver;
+let elapsed: number;
 let endpoint: string;
 let token: string;
 const action = (op: TraceAction) => receiver.request({ workspace, ...op });
@@ -39,7 +40,8 @@ const send = (body: string, headers: Record<string, string> = {}, path = endpoin
 
 describe('live trace receiver', () => {
   beforeEach(async () => {
-    receiver = new TraceReceiver(vi.fn());
+    elapsed = 0;
+    receiver = new TraceReceiver(vi.fn(), () => elapsed);
     const state = await action({ kind: 'start' });
     token = state.token!;
     endpoint = state.endpoint!;
@@ -98,10 +100,12 @@ describe('live trace receiver', () => {
     expect(await send(example)).toBe(200);
     const date = vi.spyOn(Date, 'now').mockReturnValue(next.expires! + 1);
     expect(await send(example)).toBe(401);
+    // Once an upload observes expiry, correcting the clock must not revive the token.
+    date.mockRestore();
+    expect(await send(example)).toBe(401);
     const expired = await action({ kind: 'status' });
     expect(expired.endpoint).toBeUndefined();
     expect(expired.traces).toBe(1);
-    date.mockRestore();
     const started = await action({ kind: 'start' });
     endpoint = started.endpoint!;
     expect(await send(example)).toBe(401);
@@ -156,10 +160,23 @@ describe('live trace receiver', () => {
     expect((await action({ kind: 'status' })).traces).toBe(0);
   });
   it('bounds the request rate, including bad payloads', async () => {
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    const wall = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
     for (let i = 0; i < 12; i++) expect(await send(batch(span(1)))).toBe(200);
     expect(await send(example)).toBe(429);
     expect((await action({ kind: 'status' })).rejected).toBe(1);
+    wall.mockReturnValue(Date.now() - 60000);
+    elapsed = 1000;
+    expect(await send(example)).toBe(200);
+  });
+  it('shares byte quotas across trace uploads and resets them on restart', async () => {
+    const padded = batch(span(1)).padEnd(512 * 1024);
+    for (let i = 0; i < 4; i++) expect(await send(padded)).toBe(200);
+    expect(await send(example)).toBe(429);
+    await action({ kind: 'stop' });
+    const next = await action({ kind: 'start' });
+    endpoint = next.endpoint!;
+    token = next.token!;
+    expect(await send(example)).toBe(200);
   });
 });
 

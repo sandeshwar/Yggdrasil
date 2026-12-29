@@ -1,3 +1,5 @@
+import { trustedRegistrar, registerLiveServices } from './ipc.js';
+import type { FleetRequest } from '../shared/fleet.js';
 import { profileKey, type ProfileKey } from './protection.js';
 import { connection } from './hub/client.js';
 import { TeamConnections } from './hub/desktop.js';
@@ -151,9 +153,11 @@ function trusted(event: IpcMainInvokeEvent | IpcMainEvent) {
     !!win && !win.isDestroyed() && !!frame && frame === win.webContents.mainFrame && frame.url === origin
   );
 }
-function check(event: IpcMainInvokeEvent) {
-  if (!trusted(event)) throw new Error('Unknown renderer.');
+function requireWorkspace(id: string) {
+  if (!active || operation || active.project.id !== id) throw new Error('Reopen your workspace.');
+  return active;
 }
+const ipc = trustedRegistrar(ipcMain, trusted, requireWorkspace);
 function cancel() {
   operation?.cancel();
 }
@@ -335,24 +339,375 @@ function show() {
   });
 }
 
+function registerProjects() {
+  ipc.handle('project:open', async (id) => {
+    const result = await open(id);
+    if (id === 'refresh' && !result) throw new Error('Refresh cancelled.');
+    return result;
+  });
+  ipc.handle('project:recent', () => {
+    return recent;
+  });
+  ipc.handle('project:query', (q) => {
+    if (!active) throw new Error('Open a workspace first.');
+    if (q?.type === 'systems' && q.linked !== undefined) return linkedSystems(q.linked, q.dir);
+    return active.query(q);
+  });
+  ipc.workspace('project:diagnostics', (current) => {
+    const { enabled, watching, limited, updating } = current.status();
+    return {
+      schema: 1,
+      version: app.getVersion(),
+      runtime: process.versions.electron,
+      platform: process.platform,
+      arch: process.arch,
+      packaged: app.isPackaged,
+      rendererExits,
+      mainMiB: Math.ceil(process.memoryUsage().rss / 1048576),
+      monitor: { enabled, watching, limited, updating },
+      index: current.metrics.summary(),
+    };
+  });
+  async function linkedSystems(id: string, dir: string) {
+    const current = requireWorkspace(id);
+    const sessions = repositories
+      .list()
+      .map(({ alias }) => ({ repo: alias, session: repositories.resolve(alias) }));
+    const graphs = await Promise.all(
+      sessions.map(async ({ session, repo }) => ({
+        repo,
+        data: (await session.query({ type: 'systems', dir })) as SystemsResult,
+      })),
+    );
+    if (
+      current !== requireWorkspace(id) ||
+      sessions.length !== repositories.list().length ||
+      sessions.some(({ repo, session }) => repositories.resolve(repo) !== session)
+    )
+      throw new Error('Repositories changed. Scan again.');
+    return combineSystems(graphs);
+  }
+  ipc.workspace('project:monitor', (current, _id, enabled) => {
+    if (enabled !== undefined && typeof enabled !== 'boolean') throw new Error('Invalid monitor setting.');
+    if (enabled !== undefined) repositories.monitor(enabled);
+    return repositories.status(current.status(enabled));
+  });
+  ipc.on('app:theme', (theme: unknown) => {
+    if (theme === 'system' || theme === 'light' || theme === 'dark') {
+      nativeTheme.themeSource = theme;
+    }
+  });
+  nativeTheme.on('updated', () => win?.setBackgroundColor(windowBackground()));
+  ipc.on('project:cancel', () => {
+    cancel();
+  });
+}
+
+function registerTeamServices() {
+  async function chooseService(id: string, reviews: boolean) {
+    const owner = win;
+    const original = requireWorkspace(id);
+    if (!owner || id === 'demo') throw new Error('Open a local checkout first.');
+    const picker = await dialog.showOpenDialog(owner, {
+      title: 'Choose a private team connection',
+      properties: ['openFile'],
+      filters: [{ name: 'Team connection', extensions: ['json'] }],
+    });
+    if (picker.canceled || !picker.filePaths[0]) return;
+    if (win !== owner || requireWorkspace(id) !== original) throw new Error('Workspace changed.');
+    const config = connection(
+      picker.filePaths[0],
+      repositories.list().map((r) => repositories.resolve(r.alias).root),
+    );
+    const result = await dialog.showMessageBox(owner, {
+      type: 'question',
+      title: 'Connect to team service',
+      message: reviews ? 'Use this team review board?' : 'Search these team indexes?',
+      detail:
+        config.endpoint +
+        '\n\n' +
+        (reviews
+          ? 'Review project ' +
+            config.project +
+            '. Posted notes, paths, line numbers and file fingerprints will be shared with project members.'
+          : 'Your submitted symbol searches and filters go to this service. No source files are uploaded.') +
+        ' The access token stays in this session. Verify the address before connecting.',
+      buttons: ['Cancel', 'Connect'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (win !== owner || requireWorkspace(id) !== original) throw new Error('Workspace changed.');
+    if (result.response === 1) return config;
+  }
+  ipc.request('hub:request', async (original, req: HubRequest) => {
+    if (req.workspace === 'demo') throw new Error('Open a local checkout first.');
+    const result = await connections.request(req, () => chooseService(req.workspace, false));
+    if (requireWorkspace(req.workspace) !== original) throw new Error('Workspace changed.');
+    return result;
+  });
+  let loadingCatalog = false;
+  ipc.workspace('catalog:open', async (current, id) => {
+    const owner = win;
+    if (!owner || loadingCatalog || id === 'demo')
+      throw new Error('Open a workspace or wait for the current import.');
+    loadingCatalog = true;
+    try {
+      const selection = await dialog.showOpenDialog(owner, {
+        title: 'Open a folder of Yggdrasil catalog snapshots',
+        properties: ['openDirectory'],
+      });
+      if (selection.canceled || !selection.filePaths[0]) return null;
+      if (win !== owner || requireWorkspace(id) !== current) throw new Error('Workspace changed.');
+      const worker = new Worker(new URL('./catalogWorker.js', import.meta.url), {
+        workerData: selection.filePaths[0],
+        resourceLimits: { maxOldGenerationSizeMb: 384 },
+      });
+      try {
+        const result = await new Promise<CatalogShard[]>((resolve, reject) => {
+          const timer = setTimeout(
+            () => reject(new Error('Catalog import timed out. Try a smaller folder.')),
+            30000,
+          );
+          worker.once('message', ({ shards, error }) => (error ? reject(new Error(error)) : resolve(shards)));
+          worker.once('error', () => reject(new Error('Catalog could not be read.')));
+          worker.once('exit', () => {
+            clearTimeout(timer);
+            reject(new Error('Catalog import stopped.'));
+          });
+        });
+        if (win !== owner || requireWorkspace(id) !== current) throw new Error('Workspace changed.');
+        return result;
+      } finally {
+        await worker.terminate();
+      }
+    } finally {
+      loadingCatalog = false;
+    }
+  });
+  ipc.request('fleet:request', (current, req: FleetRequest) => {
+    if (req.workspace === 'demo') throw new Error('Open a local workspace first.');
+    return repositories.fleet(req, data, async (title, detail) => {
+      const owner = win;
+      if (!owner || assistant.busy) return false;
+      const result = await dialog.showMessageBox(owner, {
+        type: 'question',
+        title,
+        message: title,
+        detail,
+        buttons: ['Cancel', 'Continue'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      return (
+        owner === win &&
+        current === requireWorkspace(req.workspace) &&
+        !assistant.busy &&
+        result.response === 1
+      );
+    });
+  });
+  ipc.workspace('board:identity', (_, id) => {
+    if (id === 'demo') throw new Error('Open a local workspace first.');
+    return identity(data, profileSecret).key;
+  });
+  ipc.request('board:request', (session, req: BoardRequest) => {
+    const owner = win;
+    if (!owner || req.workspace === 'demo') throw new Error('Open a local workspace first.');
+    function current() {
+      if (win !== owner || requireWorkspace(req.workspace) !== session)
+        throw new Error('Reopen the review board.');
+    }
+    const version = async (path: string) => {
+      if (
+        req.kind === 'publish' &&
+        req.change.line &&
+        !((await session.query({ type: 'source', path, start: req.change.line, count: 1 })) as string[])
+          .length
+      )
+        throw new Error('Choose a line within the current file.');
+      return (await session.query({ type: 'fileVersion', path })) as string;
+    };
+    return connections.review(
+      req,
+      () => chooseService(req.workspace, true),
+      current,
+      version,
+      () =>
+        board.request(req, {
+          current,
+          team: async () => {
+            const result = await dialog.showOpenDialog(owner, {
+              title: 'Choose a trusted local team roster',
+              properties: ['openFile'],
+              filters: [{ name: 'Team roster', extensions: ['json'] }],
+            });
+            current();
+            if (result.canceled || !result.filePaths[0]) return;
+            const team = openTeam(data, result.filePaths[0], profileSecret);
+            const answer = await dialog.showMessageBox(owner, {
+              type: 'question',
+              title: 'Verify project access',
+              message: 'Use this trusted roster?',
+              detail:
+                result.filePaths[0] +
+                '\n\nProject ' +
+                team.access.project +
+                '\n' +
+                team.access.name +
+                ' · ' +
+                team.access.role +
+                ' · ' +
+                team.access.members.length +
+                ' members\n\nChoose a roster supplied independently by a trusted administrator. Anyone who controls it can assign names and roles.',
+              buttons: ['Cancel', 'Choose board folder'],
+              defaultId: 0,
+              cancelId: 0,
+            });
+            if (answer.response === 1) return team;
+          },
+          protectedRoots: () => [data, ...repositories.list().map((r) => repositories.resolve(r.alias).root)],
+          version,
+          choose: async () => {
+            const { filePaths, canceled } = await dialog.showOpenDialog(owner, {
+              title: 'Select a trusted review folder',
+              properties: ['openDirectory'],
+            });
+            if (canceled || !filePaths[0]) return;
+            current();
+            const answer = await dialog.showMessageBox(owner, {
+              type: 'question',
+              title: 'Connect review board?',
+              message: 'Use a review board in this folder?',
+              detail:
+                'Yggdrasil reads and creates records inside “Yggdrasil reviews”. Anyone with folder access may read or change names, file paths, revision fingerprints and notes. Use a trusted shared folder.\n\n' +
+                filePaths[0],
+              buttons: ['Cancel', 'Connect'],
+              defaultId: 0,
+              cancelId: 0,
+            });
+            if (answer.response === 1) return filePaths[0];
+          },
+        }),
+      () => board.close(),
+    );
+  });
+}
+
+function registerLab(modelSettings: AuriSettings) {
+  ipc.workspace('lab:list', () => {
+    return repositories.list();
+  });
+  ipc.workspace('lab:link', async (current, id) => {
+    if (!win || assistant.busy || id === 'demo') throw new Error('Cannot link a repository now.');
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      title: 'Link a local repository',
+      properties: ['openDirectory'],
+    });
+    if (current !== requireWorkspace(id) || assistant.busy)
+      throw new Error('Retry after the current operation.');
+    if (!canceled && filePaths[0]) await repositories.link(filePaths[0]);
+    return repositories.list();
+  });
+  ipc.workspace('lab:unlink', (_, _id, alias) => {
+    if (assistant.busy) throw new Error('Wait for the current operation.');
+    const remaining = repositories.unlink(alias);
+    assistant.forget(alias);
+    return remaining;
+  });
+  ipc.workspace('lab:source', (_, _id, repo, path, start, count) => {
+    return repositories.source(repo, path, start, count);
+  });
+  ipc.workspace('lab:search', (_, _id, term) => {
+    return repositories.search(term);
+  });
+  ipc.handle('lab:diagnose', (req) => {
+    return assistant.diagnose(
+      req?.connection ? { ...req, connection: modelSettings.authorize(req.connection) } : req,
+    );
+  });
+  ipc.handle('lab:project', (id, image, suite) => {
+    return assistant.checkProject(id, image, suite, async (detail: string) => {
+      if (!win) return false;
+      const owner = win;
+      const result = await dialog.showMessageBox(owner, {
+        type: 'warning',
+        buttons: ['Cancel', 'Run project checks'],
+        defaultId: 0,
+        cancelId: 0,
+        message: 'Run project code in local Docker?',
+        detail,
+      });
+      return owner === win && result.response === 1;
+    });
+  });
+  ipc.handle('lab:verify', (id, probe) => {
+    return assistant.verify(id, probe);
+  });
+  ipc.on('lab:cancel', () => {
+    if (!operation) repositories.cancel();
+    assistant.cancel();
+  });
+}
+
+function registerAssistant(modelSettings: AuriSettings) {
+  ipc.handle('assistant:load-connection', () => {
+    return modelSettings.load();
+  });
+  ipc.handle('assistant:save-connection', (value) => {
+    return modelSettings.save(value);
+  });
+  ipc.handle('profile:protection', () => {
+    return profileSecret === 'locked' ? 'locked' : profileSecret ? 'protected' : 'local';
+  });
+  ipc.handle('assistant:models', async (source) => {
+    if (!active || operation) throw new Error('Open a workspace first.');
+    catalogRequest?.abort();
+    const controller = (catalogRequest = new AbortController());
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+    try {
+      return await listModels(modelSettings.authorize(source), signal);
+    } catch (error) {
+      if (signal.aborted) throw new Error('Model lookup cancelled or timed out.');
+      throw error;
+    } finally {
+      if (catalogRequest === controller) catalogRequest = undefined;
+    }
+  });
+  ipc.handle('assistant:chatgpt', (action, client) => {
+    if (!active || operation) throw new Error('Open a workspace first.');
+    if (action === 'accounts') return chatGPT.accounts(data);
+    if (action === 'login') return chatGPT.login(data, (url) => shell.openExternal(url), client);
+    throw new Error('Unknown ChatGPT action.');
+  });
+  ipc.handle('assistant:disconnect-chatgpt', () => {
+    return chatGPT.disconnect();
+  });
+  ipc.handle('assistant:inquire', (req) => {
+    return assistant.inquire({ ...req, connection: modelSettings.authorize(req?.connection) });
+  });
+  ipc.handle('assistant:ask', (req) => {
+    return assistant.ask(modelSettings.authorize(req));
+  });
+  ipc.handle('assistant:apply', (id) => {
+    return assistant.write(id, false);
+  });
+  ipc.handle('assistant:undo', (id) => {
+    return assistant.write(id, true);
+  });
+  ipc.handle('assistant:last', (id) => {
+    return assistant.last(id);
+  });
+  ipc.on('assistant:cancel', () => {
+    assistant.cancel();
+  });
+}
+
 if (!app.requestSingleInstanceLock()) app.quit();
 else
   app.whenReady().then(async () => {
     profileSecret = profileKey(data, safeStorage);
     const modelSettings = new AuriSettings(data, profileSecret);
     app.on('before-quit', () => modelSettings.beforeQuit());
-    ipcMain.handle('assistant:load-connection', (e) => {
-      check(e);
-      return modelSettings.load();
-    });
-    ipcMain.handle('assistant:save-connection', (e, value) => {
-      check(e);
-      return modelSettings.save(value);
-    });
-    ipcMain.handle('profile:protection', (e) => {
-      check(e);
-      return profileSecret === 'locked' ? 'locked' : profileSecret ? 'protected' : 'local';
-    });
     try {
       const paths: unknown = JSON.parse(await readFile(recentPath, 'utf8'));
       if (Array.isArray(paths))
@@ -370,420 +725,11 @@ else
     if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
     session.defaultSession.setPermissionRequestHandler((_web, _permission, cb) => cb(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
-    ipcMain.handle('project:open', async (e, id) => {
-      check(e);
-      const result = await open(id);
-      if (id === 'refresh' && !result) throw new Error('Refresh cancelled.');
-      return result;
-    });
-    ipcMain.handle('project:recent', (e) => {
-      check(e);
-      return recent;
-    });
-    ipcMain.handle('project:query', (e, q) => {
-      check(e);
-      if (!active) throw new Error('Open a workspace first.');
-      if (q?.type === 'systems' && q.linked !== undefined) return linkedSystems(q.linked, q.dir);
-      return active.query(q);
-    });
-    function requireWorkspace(id: string) {
-      if (!active || operation || active.project.id !== id) throw new Error('Reopen your workspace.');
-      return active;
-    }
-    ipcMain.handle('project:diagnostics', (e, id) => {
-      check(e);
-      const current = requireWorkspace(id);
-      const { enabled, watching, limited, updating } = current.status();
-      return {
-        schema: 1,
-        version: app.getVersion(),
-        runtime: process.versions.electron,
-        platform: process.platform,
-        arch: process.arch,
-        packaged: app.isPackaged,
-        rendererExits,
-        mainMiB: Math.ceil(process.memoryUsage().rss / 1048576),
-        monitor: { enabled, watching, limited, updating },
-        index: current.metrics.summary(),
-      };
-    });
-    async function linkedSystems(id: string, dir: string) {
-      const current = requireWorkspace(id);
-      const sessions = repositories
-        .list()
-        .map(({ alias }) => ({ repo: alias, session: repositories.resolve(alias) }));
-      const graphs = await Promise.all(
-        sessions.map(async ({ session, repo }) => ({
-          repo,
-          data: (await session.query({ type: 'systems', dir })) as SystemsResult,
-        })),
-      );
-      if (
-        current !== requireWorkspace(id) ||
-        sessions.length !== repositories.list().length ||
-        sessions.some(({ repo, session }) => repositories.resolve(repo) !== session)
-      )
-        throw new Error('Repositories changed. Scan again.');
-      return combineSystems(graphs);
-    }
-    ipcMain.handle('project:monitor', (e, id, enabled) => {
-      check(e);
-      if (enabled !== undefined && typeof enabled !== 'boolean') throw new Error('Invalid monitor setting.');
-      const current = requireWorkspace(id);
-      if (enabled !== undefined) repositories.monitor(enabled);
-      return repositories.status(current.status(enabled));
-    });
-    async function chooseService(id: string, reviews: boolean) {
-      const owner = win;
-      const original = requireWorkspace(id);
-      if (!owner || id === 'demo') throw new Error('Open a local checkout first.');
-      const picker = await dialog.showOpenDialog(owner, {
-        title: 'Choose a private team connection',
-        properties: ['openFile'],
-        filters: [{ name: 'Team connection', extensions: ['json'] }],
-      });
-      if (picker.canceled || !picker.filePaths[0]) return;
-      if (win !== owner || requireWorkspace(id) !== original) throw new Error('Workspace changed.');
-      const config = connection(
-        picker.filePaths[0],
-        repositories.list().map((r) => repositories.resolve(r.alias).root),
-      );
-      const result = await dialog.showMessageBox(owner, {
-        type: 'question',
-        title: 'Connect to team service',
-        message: reviews ? 'Use this team review board?' : 'Search these team indexes?',
-        detail:
-          config.endpoint +
-          '\n\n' +
-          (reviews
-            ? 'Review project ' +
-              config.project +
-              '. Posted notes, paths, line numbers and file fingerprints will be shared with project members.'
-            : 'Your submitted symbol searches and filters go to this service. No source files are uploaded.') +
-          ' The access token stays in this session. Verify the address before connecting.',
-        buttons: ['Cancel', 'Connect'],
-        defaultId: 0,
-        cancelId: 0,
-      });
-      if (win !== owner || requireWorkspace(id) !== original) throw new Error('Workspace changed.');
-      if (result.response === 1) return config;
-    }
-    ipcMain.handle('hub:request', async (e, req: HubRequest) => {
-      check(e);
-      const original = requireWorkspace(req?.workspace);
-      if (req.workspace === 'demo') throw new Error('Open a local checkout first.');
-      const result = await connections.request(req, () => chooseService(req.workspace, false));
-      if (requireWorkspace(req.workspace) !== original) throw new Error('Workspace changed.');
-      return result;
-    });
-    let loadingCatalog = false;
-    ipcMain.handle('catalog:open', async (e, id) => {
-      check(e);
-      const current = requireWorkspace(id);
-      const owner = win;
-      if (!owner || loadingCatalog || id === 'demo')
-        throw new Error('Open a workspace or wait for the current import.');
-      loadingCatalog = true;
-      try {
-        const selection = await dialog.showOpenDialog(owner, {
-          title: 'Open a folder of Yggdrasil catalog snapshots',
-          properties: ['openDirectory'],
-        });
-        if (selection.canceled || !selection.filePaths[0]) return null;
-        if (win !== owner || requireWorkspace(id) !== current) throw new Error('Workspace changed.');
-        const worker = new Worker(new URL('./catalogWorker.js', import.meta.url), {
-          workerData: selection.filePaths[0],
-          resourceLimits: { maxOldGenerationSizeMb: 384 },
-        });
-        try {
-          const result = await new Promise<CatalogShard[]>((resolve, reject) => {
-            const timer = setTimeout(
-              () => reject(new Error('Catalog import timed out. Try a smaller folder.')),
-              30000,
-            );
-            worker.once('message', ({ shards, error }) =>
-              error ? reject(new Error(error)) : resolve(shards),
-            );
-            worker.once('error', () => reject(new Error('Catalog could not be read.')));
-            worker.once('exit', () => {
-              clearTimeout(timer);
-              reject(new Error('Catalog import stopped.'));
-            });
-          });
-          if (win !== owner || requireWorkspace(id) !== current) throw new Error('Workspace changed.');
-          return result;
-        } finally {
-          await worker.terminate();
-        }
-      } finally {
-        loadingCatalog = false;
-      }
-    });
-    ipcMain.handle('fleet:request', (e, req) => {
-      check(e);
-      const current = requireWorkspace(req?.workspace);
-      if (req.workspace === 'demo') throw new Error('Open a local workspace first.');
-      return repositories.fleet(req, data, async (title, detail) => {
-        const owner = win;
-        if (!owner || assistant.busy) return false;
-        const result = await dialog.showMessageBox(owner, {
-          type: 'question',
-          title,
-          message: title,
-          detail,
-          buttons: ['Cancel', 'Continue'],
-          defaultId: 0,
-          cancelId: 0,
-        });
-        return (
-          owner === win &&
-          current === requireWorkspace(req.workspace) &&
-          !assistant.busy &&
-          result.response === 1
-        );
-      });
-    });
-    ipcMain.handle('debug:request', (e, req) => {
-      check(e);
-      return inspector.request(requireWorkspace(req?.workspace), req);
-    });
-    ipcMain.handle('board:identity', (e, id) => {
-      check(e);
-      requireWorkspace(id);
-      if (id === 'demo') throw new Error('Open a local workspace first.');
-      return identity(data, profileSecret).key;
-    });
-    ipcMain.handle('board:request', (e, req: BoardRequest) => {
-      check(e);
-      const session = requireWorkspace(req?.workspace);
-      const owner = win;
-      if (!owner || req.workspace === 'demo') throw new Error('Open a local workspace first.');
-      function current() {
-        if (win !== owner || requireWorkspace(req.workspace) !== session)
-          throw new Error('Reopen the review board.');
-      }
-      const version = async (path: string) => {
-        if (
-          req.kind === 'publish' &&
-          req.change.line &&
-          !((await session.query({ type: 'source', path, start: req.change.line, count: 1 })) as string[])
-            .length
-        )
-          throw new Error('Choose a line within the current file.');
-        return (await session.query({ type: 'fileVersion', path })) as string;
-      };
-      return connections.review(
-        req,
-        () => chooseService(req.workspace, true),
-        current,
-        version,
-        () =>
-          board.request(req, {
-            current,
-            team: async () => {
-              const result = await dialog.showOpenDialog(owner, {
-                title: 'Choose a trusted local team roster',
-                properties: ['openFile'],
-                filters: [{ name: 'Team roster', extensions: ['json'] }],
-              });
-              current();
-              if (result.canceled || !result.filePaths[0]) return;
-              const team = openTeam(data, result.filePaths[0], profileSecret);
-              const answer = await dialog.showMessageBox(owner, {
-                type: 'question',
-                title: 'Verify project access',
-                message: 'Use this trusted roster?',
-                detail:
-                  result.filePaths[0] +
-                  '\n\nProject ' +
-                  team.access.project +
-                  '\n' +
-                  team.access.name +
-                  ' · ' +
-                  team.access.role +
-                  ' · ' +
-                  team.access.members.length +
-                  ' members\n\nChoose a roster supplied independently by a trusted administrator. Anyone who controls it can assign names and roles.',
-                buttons: ['Cancel', 'Choose board folder'],
-                defaultId: 0,
-                cancelId: 0,
-              });
-              if (answer.response === 1) return team;
-            },
-            protectedRoots: () => [
-              data,
-              ...repositories.list().map((r) => repositories.resolve(r.alias).root),
-            ],
-            version,
-            choose: async () => {
-              const { filePaths, canceled } = await dialog.showOpenDialog(owner, {
-                title: 'Select a trusted review folder',
-                properties: ['openDirectory'],
-              });
-              if (canceled || !filePaths[0]) return;
-              current();
-              const answer = await dialog.showMessageBox(owner, {
-                type: 'question',
-                title: 'Connect review board?',
-                message: 'Use a review board in this folder?',
-                detail:
-                  'Yggdrasil reads and creates records inside “Yggdrasil reviews”. Anyone with folder access may read or change names, file paths, revision fingerprints and notes. Use a trusted shared folder.\n\n' +
-                  filePaths[0],
-                buttons: ['Cancel', 'Connect'],
-                defaultId: 0,
-                cancelId: 0,
-              });
-              if (answer.response === 1) return filePaths[0];
-            },
-          }),
-        () => board.close(),
-      );
-    });
-    ipcMain.handle('telemetry:request', (e, req) => {
-      check(e);
-      requireWorkspace(req?.workspace);
-      if (req.workspace === 'demo') throw new Error('Open a local workspace first.');
-      return telemetry.request(req);
-    });
-    ipcMain.handle('feed:request', (e, req) => {
-      check(e);
-      requireWorkspace(req?.workspace);
-      return feed.request(req);
-    });
-    ipcMain.handle('github:request', (e, req) => {
-      check(e);
-      requireWorkspace(req?.workspace);
-      return github.request(req);
-    });
-    ipcMain.on('github:cancel', (e) => {
-      if (trusted(e)) github.cancel();
-    });
-    ipcMain.handle('lab:list', (e, id) => {
-      check(e);
-      requireWorkspace(id);
-      return repositories.list();
-    });
-    ipcMain.handle('lab:link', async (e, id) => {
-      check(e);
-      const current = requireWorkspace(id);
-      if (!win || assistant.busy || id === 'demo') throw new Error('Cannot link a repository now.');
-      const { canceled, filePaths } = await dialog.showOpenDialog(win, {
-        title: 'Link a local repository',
-        properties: ['openDirectory'],
-      });
-      if (current !== requireWorkspace(id) || assistant.busy)
-        throw new Error('Retry after the current operation.');
-      if (!canceled && filePaths[0]) await repositories.link(filePaths[0]);
-      return repositories.list();
-    });
-    ipcMain.handle('lab:unlink', (e, id, alias) => {
-      check(e);
-      requireWorkspace(id);
-      if (assistant.busy) throw new Error('Wait for the current operation.');
-      const remaining = repositories.unlink(alias);
-      assistant.forget(alias);
-      return remaining;
-    });
-    ipcMain.handle('lab:source', (e, id, repo, path, start, count) => {
-      check(e);
-      requireWorkspace(id);
-      return repositories.source(repo, path, start, count);
-    });
-    ipcMain.handle('lab:search', (e, id, term) => {
-      check(e);
-      requireWorkspace(id);
-      return repositories.search(term);
-    });
-    ipcMain.handle('lab:diagnose', (e, req) => {
-      check(e);
-      return assistant.diagnose(
-        req?.connection ? { ...req, connection: modelSettings.authorize(req.connection) } : req,
-      );
-    });
-    ipcMain.handle('lab:project', (e, id, image, suite) => {
-      check(e);
-      return assistant.checkProject(id, image, suite, async (detail: string) => {
-        if (!win) return false;
-        const owner = win;
-        const result = await dialog.showMessageBox(owner, {
-          type: 'warning',
-          buttons: ['Cancel', 'Run project checks'],
-          defaultId: 0,
-          cancelId: 0,
-          message: 'Run project code in local Docker?',
-          detail,
-        });
-        return owner === win && result.response === 1;
-      });
-    });
-    ipcMain.handle('lab:verify', (e, id, probe) => {
-      check(e);
-      return assistant.verify(id, probe);
-    });
-    ipcMain.on('lab:cancel', (e) => {
-      if (trusted(e)) {
-        if (!operation) repositories.cancel();
-        assistant.cancel();
-      }
-    });
-    ipcMain.handle('assistant:models', async (e, source) => {
-      check(e);
-      if (!active || operation) throw new Error('Open a workspace first.');
-      catalogRequest?.abort();
-      const controller = (catalogRequest = new AbortController());
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
-      try {
-        return await listModels(modelSettings.authorize(source), signal);
-      } catch (error) {
-        if (signal.aborted) throw new Error('Model lookup cancelled or timed out.');
-        throw error;
-      } finally {
-        if (catalogRequest === controller) catalogRequest = undefined;
-      }
-    });
-    ipcMain.handle('assistant:chatgpt', (e, action, client) => {
-      check(e);
-      if (!active || operation) throw new Error('Open a workspace first.');
-      if (action === 'accounts') return chatGPT.accounts(data);
-      if (action === 'login') return chatGPT.login(data, (url) => shell.openExternal(url), client);
-      throw new Error('Unknown ChatGPT action.');
-    });
-    ipcMain.handle('assistant:disconnect-chatgpt', (e) => {
-      check(e);
-      return chatGPT.disconnect();
-    });
-    ipcMain.handle('assistant:inquire', (e, req) => {
-      check(e);
-      return assistant.inquire({ ...req, connection: modelSettings.authorize(req?.connection) });
-    });
-    ipcMain.handle('assistant:ask', (e, req) => {
-      check(e);
-      return assistant.ask(modelSettings.authorize(req));
-    });
-    ipcMain.handle('assistant:apply', (e, id) => {
-      check(e);
-      return assistant.write(id, false);
-    });
-    ipcMain.handle('assistant:undo', (e, id) => {
-      check(e);
-      return assistant.write(id, true);
-    });
-    ipcMain.handle('assistant:last', (e, id) => {
-      check(e);
-      return assistant.last(id);
-    });
-    ipcMain.on('assistant:cancel', (e) => {
-      if (trusted(e)) assistant.cancel();
-    });
-    ipcMain.on('app:theme', (event, theme: unknown) => {
-      if (trusted(event) && (theme === 'system' || theme === 'light' || theme === 'dark')) {
-        nativeTheme.themeSource = theme;
-      }
-    });
-    nativeTheme.on('updated', () => win?.setBackgroundColor(windowBackground()));
-    ipcMain.on('project:cancel', (e) => {
-      if (trusted(e)) cancel();
-    });
+    registerProjects();
+    registerTeamServices();
+    registerLiveServices(ipc, { feed, telemetry, inspector, github });
+    registerLab(modelSettings);
+    registerAssistant(modelSettings);
     await checkRecovery();
     show();
     app.on('activate', () => {

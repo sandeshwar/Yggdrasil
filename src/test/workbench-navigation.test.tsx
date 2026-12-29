@@ -1,3 +1,4 @@
+import { useDomMethods } from './domMethods';
 import { File as NodeFile } from 'node:buffer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -11,27 +12,25 @@ import type { GitHubResult } from '../shared/github';
 
 vi.mock('../renderer/Source', () => ({ default: () => <div>Source editor</div> }));
 vi.mock('../renderer/map/DependencyMap', () => ({
-  default: ({ graph }: { graph: Graph }) => <output data-testid="map">{JSON.stringify(graph)}</output>,
+  default: ({ graph, onSelect }: { graph: Graph; onSelect: (node: string) => void }) => (
+    <>
+      <output data-testid="map">{JSON.stringify(graph)}</output>
+      {graph.nodes.map((node) => (
+        <button key={node.path} onClick={() => onSelect(node.path)}>
+          Select {node.path}
+        </button>
+      ))}
+    </>
+  ),
 }));
 
-const methods = [
-  [HTMLElement.prototype, 'scrollIntoView'],
-  [HTMLDialogElement.prototype, 'showModal'],
-  [HTMLDialogElement.prototype, 'close'],
-] as const;
-const originals = methods.map(([proto, key]) => Object.getOwnPropertyDescriptor(proto, key));
+useDomMethods();
 beforeEach(() => {
   vi.stubGlobal('innerWidth', 680);
-  for (const [proto, key] of methods)
-    Object.defineProperty(proto, key, { value: vi.fn(), configurable: true });
 });
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  methods.forEach(([proto, key], i) => {
-    if (originals[i]) Object.defineProperty(proto, key, originals[i]!);
-    else Reflect.deleteProperty(proto, key);
-  });
 });
 
 const path = 'src/orders.ts';
@@ -125,7 +124,7 @@ async function build(removed: boolean) {
   return MemoryIndex.build({ name: 'orders', skipped: 0, files });
 }
 
-async function open(view: 'Review' | 'Impact' | 'Flow') {
+async function open(view: 'Review' | 'Impact' | 'Flow' | 'Map') {
   let index = await build(false);
   const workspace: Workspace = {
     id: 'orders',
@@ -140,7 +139,13 @@ async function open(view: 'Review' | 'Impact' | 'Flow') {
   vi.stubGlobal('yggdrasil', { query, github: { request: async () => pull, cancel: vi.fn() } });
   const start: Snapshot = {
     mode: '2d',
-    current: { path, line: view === 'Flow' ? 2 : 1, view, root: path, depth: 1 },
+    current: {
+      path: view === 'Map' ? destination : path,
+      line: view === 'Flow' ? 2 : 1,
+      view,
+      root: view === 'Map' ? destination : path,
+      depth: 1,
+    },
   };
   const show = (project: Workspace) => (
     <ui.IndexRevision.Provider value={project.summary.updated}>
@@ -170,6 +175,18 @@ async function open(view: 'Review' | 'Impact' | 'Flow') {
   }
   async function removeDestination(delta = 'complete') {
     index = await build(true);
+    if (delta === 'batched') {
+      // The monitor accepted this deletion, but React committed only the next render.
+      const skipped = {
+        ...previous,
+        summary: { ...previous.summary, updated: previous.summary.updated + 1 },
+        changes: { added: [], removed: [destination], modified: [], total: 1 },
+      };
+      continueWorkspace(previous, skipped);
+      previous = skipped;
+      publish({ added: [], removed: [], modified: [path], total: 1 });
+      return;
+    }
     publish(
       delta === 'missing'
         ? undefined
@@ -282,5 +299,34 @@ it.each(['missing', 'truncated', 'complete'])(
     await removeDestination(delta);
     expect(await screen.findByTitle('Open ' + path)).toBeVisible();
     expect(query).toHaveBeenCalledWith(expect.objectContaining({ type: 'knowledge', path, line: 1 }));
+  },
+);
+
+it.each(['active', 'Back', 'Forward', 'batched'])(
+  'repairs an omitted map root deletion on the %s entry',
+  async (entry) => {
+    const { removeDestination, publish, query } = await open('Map');
+    await click('Select ' + path);
+    await screen.findByText('Map · ' + path);
+    if (entry === 'Back') {
+      await click('Source');
+      await screen.findByText('Source editor');
+    } else if (entry === 'Forward') {
+      back();
+      await screen.findByText('Map · ' + destination);
+    }
+    query.mockClear();
+    await removeDestination(entry === 'batched' ? 'batched' : 'truncated');
+    if (entry === 'Back' || entry === 'Forward') {
+      // A later complete delta does not include the earlier deletion either.
+      publish({ added: [], removed: [], modified: [path], total: 1 });
+      if (entry === 'Back') back();
+      else fireEvent.click(screen.getByTitle('Forward (Alt+Right)'));
+    }
+    await screen.findByText('Select ' + path);
+    const graph: Graph = JSON.parse(screen.getByTestId('map').textContent!);
+    expect(graph.nodes.map((node) => node.path)).toEqual([path]);
+    expect(query).toHaveBeenCalledWith({ type: 'graph', path, depth: 1 });
+    expect(screen.queryByText(/not in the active workspace/)).toBeNull();
   },
 );

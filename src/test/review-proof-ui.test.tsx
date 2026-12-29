@@ -1,3 +1,5 @@
+import { continueWorkspace } from '../renderer/session';
+import { IndexRevision } from '../renderer/ui';
 import { afterEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { Review } from '../renderer/review/Review';
@@ -128,3 +130,47 @@ it('shows zero-hit additions separately from unreported lines, focuses snapshot 
   await waitFor(() => expect(screen.getByText('Check test coverage')).toBeVisible());
   expect(screen.queryByText('2 missed')).toBeNull();
 });
+
+it.each(['new head', 'recompare', 'new session'])(
+  'retains pinned coverage with review marks on unrelated saves, clearing both on %s',
+  async (reset) => {
+    const session = { id: 'project' } as Workspace;
+    let current = report;
+    vi.stubGlobal('yggdrasil', {
+      query: async (q: Query) => (q.type === 'review' && q.path ? { ...current, patch } : current),
+    });
+    const show = (value: number, same = true) => {
+      const workspace = { ...session };
+      if (same) continueWorkspace(session, workspace);
+      return (
+        <IndexRevision.Provider value={value}>
+          <Review desktop workspace={workspace} go={vi.fn()} />
+        </IndexRevision.Provider>
+      );
+    };
+    const view = render(show(1));
+    fireEvent.click(await screen.findByText('Check test coverage'));
+    const body = xml(head);
+    fireEvent.change(screen.getByLabelText('Review coverage XML'), {
+      target: { files: [{ size: body.length, text: async () => body }] },
+    });
+    fireEvent.click(await screen.findByText('2 missed'));
+    const label = '1 hit · 1 missed · 1 unreported';
+    await screen.findByText(label);
+    fireEvent.click(screen.getByText('Mark reviewed'));
+    view.rerender(show(2));
+    expect(await screen.findByText(label)).toBeVisible();
+    expect(screen.getByText('1 reviewed')).toBeVisible();
+    if (reset === 'new head') {
+      current = { ...report, head: 'd'.repeat(40) };
+      view.rerender(show(3));
+    } else if (reset === 'recompare') fireEvent.click(screen.getByText('Compare'));
+    else {
+      view.unmount();
+      render(show(3, false));
+    }
+    expect(await screen.findByText('0 reviewed')).toBeVisible();
+    expect(screen.getByText('Check test coverage')).toBeVisible();
+    expect(screen.queryByText('2 missed')).toBeNull();
+  },
+);

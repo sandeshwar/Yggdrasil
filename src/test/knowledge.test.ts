@@ -1,30 +1,9 @@
-import { File as NodeFile } from 'node:buffer';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import { desktopProject as project, browserProject } from './indexFixtures.js';
 import { describe, expect, it, vi } from 'vitest';
-import { WorkspaceIndex } from '../main/core/index.js';
-import { MemoryIndex } from '../renderer/browser/memory.js';
 import { isKnowledgeQuery, knowledge, type KnowledgeResult } from '../shared/knowledge.js';
 import { focused } from '../shared/knowledge/focus.js';
 import type { Detail } from '../shared/platform.js';
 
-type Project = Record<string, string>;
-function project(files: Project, check: (index: WorkspaceIndex) => void) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ygg-graph-'));
-  const index = new WorkspaceIndex(root, ':memory:');
-  try {
-    for (const [name, body] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-      fs.writeFileSync(path.join(root, name), body);
-    }
-    index.refresh();
-    check(index);
-  } finally {
-    index.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-}
 function steps(result: KnowledgeResult) {
   const names = new Map(result.nodes.map((node) => [node.id, node.label]));
   return result.steps.map((step) => {
@@ -52,10 +31,7 @@ const example = {
 
 describe('local knowledge snapshot', () => {
   it('binds JSX, re-exports, aliases and namespace members with source evidence on desktop and browser', async () => {
-    const files = new Map(
-      Object.entries(example).map(([name, body]) => [name, new NodeFile([body], name) as unknown as File]),
-    );
-    const browser = await MemoryIndex.build({ name: 'shop', files, skipped: 0 });
+    const browser = await browserProject(example);
     const data = browser.execute(query) as KnowledgeResult;
     expect(steps(data)).toEqual([
       ['Page', 'renders', 'View', 'entry.tsx', 3, 1, ''],
@@ -227,10 +203,7 @@ describe('Python call evidence', () => {
   };
   const start = { type: 'knowledge', path: 'pkg/main.py', line: 3 } as const;
   it('binds relative imports and module properties and separates shadowed names', async () => {
-    const selection = new Map(
-      Object.entries(files).map(([path, text]) => [path, new NodeFile([text], path) as unknown as File]),
-    );
-    const browser = await MemoryIndex.build({ name: 'python', files: selection, skipped: 0 });
+    const browser = await browserProject(files);
     project(files, (index) => {
       const data = knowledge(index, start);
       expect(data.mode).toBe('calls');

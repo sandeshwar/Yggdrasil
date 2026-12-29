@@ -1,3 +1,4 @@
+import { runAnalysis } from '../shared/analysisQuery.js';
 import { createHash } from 'node:crypto';
 import { checkTraceSource } from './analysis/traceSource.js';
 import { overview } from './analysis/overview.js';
@@ -5,12 +6,8 @@ import { DirectoryMonitor } from './core/monitor.js';
 import { simulate } from '../shared/simulation.js';
 import { checkBoundaries } from '../shared/boundaries.js';
 import { systems } from '../shared/systems.js';
-import { dataflow } from '../shared/dataflow.js';
 import { evolution } from './analysis/evolution.js';
-import { investigate } from '../shared/investigate.js';
 import { timeline } from './analysis/timeline.js';
-import { inspect } from '../shared/inspection.js';
-import { knowledge } from '../shared/knowledge.js';
 import { reviewProof } from './analysis/reviewProof.js';
 import { working } from './analysis/working.js';
 import { review } from './analysis/review.js';
@@ -75,16 +72,8 @@ function execute(q: Query): Results[keyof Results] {
       return index.semantic(q.query, q.withMemory, q.dir);
     case 'recall':
       return index.recall(q);
-    case 'investigate':
-      return investigate(index, q.query);
-    case 'inspect':
-      return inspect(index, q.path);
-    case 'dataflow':
-      return dataflow(index, q);
     case 'evolution':
       return evolution(root, q);
-    case 'knowledge':
-      return knowledge(index, q);
     case 'timeline':
       return timeline(root, q);
     case 'catalog':
@@ -119,6 +108,8 @@ function execute(q: Query): Results[keyof Results] {
     case 'history':
       index.language(q.path);
       return history(root, q.path);
+    default:
+      return runAnalysis(index, q);
   }
 }
 

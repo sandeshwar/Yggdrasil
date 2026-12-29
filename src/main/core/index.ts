@@ -227,7 +227,9 @@ export class WorkspaceIndex {
       .prepare('SELECT name,kind,line FROM symbols WHERE path=? ORDER BY line LIMIT ?')
       .all(path, max + 1);
     const imports = this.db
-      .prepare('SELECT specifier,line,target,type_only FROM dependencies WHERE src=? ORDER BY line LIMIT ?')
+      .prepare(
+        'SELECT specifier,line,target,type_only,member FROM dependencies WHERE src=? ORDER BY line,rowid LIMIT ?',
+      )
       .all(path, max + 1);
     const dependents = this.db
       .prepare(
@@ -244,6 +246,9 @@ export class WorkspaceIndex {
         .map((row) => ({ name: String(row.name), kind: String(row.kind), line: Number(row.line) })),
       imports: imports.slice(0, max).map((row) => ({
         specifier: String(row.specifier),
+        ...(row.member === 'require' && (language === 'TypeScript' || language === 'JavaScript')
+          ? { loader: 'require' as const }
+          : {}),
         ...(row.type_only ? { typeOnly: true } : {}),
         line: Number(row.line),
         ...(row.target === null ? {} : { target: String(row.target) }),

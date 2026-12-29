@@ -1,12 +1,20 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useDomMethods } from './domMethods';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { workspaceSession } from '../renderer/session';
+import { useContext } from 'react';
+import { IndexRevision } from '../renderer/ui';
 import { App } from '../renderer/App';
 import { checkBoundaries } from '../shared/boundaries';
 import type { DebugBridge, DebugRequest, DebugState } from '../shared/debugger';
 import type { Detail, IndexStatus, Query, Workspace } from '../shared/platform';
 import { simulate } from '../shared/simulation';
 
+vi.mock('../renderer/map/DependencyMap', () => ({
+  default: function MapRevision() {
+    return <output data-testid="revision">{useContext(IndexRevision)}</output>;
+  },
+}));
 vi.mock('../renderer/systems/Systems', () => ({ Systems: () => null }));
 vi.mock('../renderer/Source', () => ({ default: () => <div>Source editor</div> }));
 
@@ -27,25 +35,13 @@ const workspace: Workspace = {
   summary: { files: 2, symbols: 0, edges: 0, skipped: 0, languages: [], updated: 1 },
 };
 const title = document.title;
-const methods = [
-  [HTMLElement.prototype, 'scrollIntoView'],
-  [HTMLDialogElement.prototype, 'showModal'],
-  [HTMLDialogElement.prototype, 'close'],
-] as const;
-const originals = methods.map(([proto, key]) => Object.getOwnPropertyDescriptor(proto, key));
+useDomMethods();
 beforeEach(() => {
   vi.stubGlobal('innerWidth', 680);
-  for (const [proto, key] of methods)
-    Object.defineProperty(proto, key, { value: vi.fn(), configurable: true });
 });
 afterEach(() => {
-  cleanup();
   vi.unstubAllGlobals();
   document.title = title;
-  methods.forEach(([proto, key], i) => {
-    if (originals[i]) Object.defineProperty(proto, key, originals[i]!);
-    else Reflect.deleteProperty(proto, key);
-  });
 });
 
 async function open(query: (q: Query) => Promise<unknown>, bridge?: DebugBridge) {
@@ -68,10 +64,10 @@ async function open(query: (q: Query) => Promise<unknown>, bridge?: DebugBridge)
   });
   render(<App desktop />);
   await screen.findByText('Shop');
-  return (updated: number) => {
+  return (updated: number, summary: Partial<Workspace['summary']> = {}) => {
     const next = {
       ...workspace,
-      summary: { ...workspace.summary, updated },
+      summary: { ...workspace.summary, ...summary, updated },
       changes: { added: [], removed: [], modified: ['other.js'], total: 1 },
     };
     act(() => {
@@ -191,4 +187,40 @@ it.each(['Refresh index', 'Open folder'])(
     expect(screen.queryByTitle('Remove change 1')).not.toBeInTheDocument();
   },
   15000,
+);
+
+it.each(['before', 'after'])(
+  'keeps the latest monitor generation delivered %s manual detail completion',
+  async (order) => {
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const load = vi.fn(async () => detail);
+    const publish = await open(async (q) => {
+      if (q.type === 'detail') return load();
+      if (q.type === 'graph')
+        return { nodes: [{ path: detail.path, language: detail.language }], edges: [], truncated: false };
+    });
+    expect(await screen.findByTestId('revision')).toHaveTextContent('1');
+    await waitFor(() => expect(load).toHaveBeenCalled());
+    load.mockClear().mockImplementationOnce(async () => {
+      await gate;
+      return detail;
+    });
+    fireEvent.click(screen.getByTitle('Refresh index'));
+    await waitFor(() => expect(load).toHaveBeenCalledOnce());
+    const newer = () => publish(5, { files: 17, warnings: ['New scan warning'] });
+    if (order === 'before') newer();
+    await act(async () => {
+      resume();
+      await gate;
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    if (order === 'after') newer();
+    publish(3);
+    expect(await screen.findByTestId('revision')).toHaveTextContent('5');
+    expect(document.querySelector('footer.status')).toHaveTextContent('17 files');
+    expect(screen.getByText('Scan warnings')).toBeVisible();
+  },
 );

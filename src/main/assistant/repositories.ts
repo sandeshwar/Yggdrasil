@@ -1,3 +1,4 @@
+import { pinRepositories } from './snapshot.js';
 import { linkedImpact } from './linkedImpact.js';
 import { validPackage, type ReachResult } from '../../shared/reach.js';
 import { realpath } from 'node:fs/promises';
@@ -603,14 +604,18 @@ export class Repositories {
 
   async search(query: string): Promise<RepoSearch> {
     const version = this.version;
-    const repos = this.list();
+    const { listed: repos, checkRevision } = pinRepositories(this);
+    const checkTrace = () => {
+      this.check(version);
+      checkRevision();
+    };
     const results = await Promise.all(
       repos.map(async (repo) => ({
         repo,
         data: (await this.resolve(repo.alias).query({ type: 'investigate', query })) as Investigation,
       })),
     );
-    this.check(version);
+    checkTrace();
     // Folder basenames and ambiguous package names are never evidence.
     const unique = new Map<string, RepoInfo | null>();
     for (const repo of repos)
@@ -640,7 +645,7 @@ export class Repositories {
             mode: 'text',
             query: term,
           })) as Hit[];
-          this.check(version);
+          checkTrace();
           if (hits.length === RESULT_LIMIT) partial = true;
           for (const hit of hits) files.add(hit.path);
         }
@@ -649,7 +654,7 @@ export class Repositories {
       }
       for (const path of paths) {
         const file = await this.detail(repo.alias, path);
-        this.check(version);
+        checkTrace();
         if (file.language !== 'TypeScript' && file.language !== 'JavaScript') continue;
         if (file.truncated) partial = true;
         for (const { line, specifier, target } of file.imports) {

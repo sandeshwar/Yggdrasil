@@ -1,11 +1,8 @@
+import { runAnalysis, type AnalysisIndex } from '../../shared/analysisQuery.js';
 import { simulate } from '../../shared/simulation.js';
 import { systems } from '../../shared/systems.js';
 import { SemanticIndex, semanticSearch } from '../../shared/meaning.js';
 import { StaticModel } from 'mini-semantic-search';
-import { dataflow } from '../../shared/dataflow.js';
-import { investigate } from '../../shared/investigate.js';
-import { inspect } from '../../shared/inspection.js';
-import { knowledge } from '../../shared/knowledge.js';
 import { checkBoundaries } from '../../shared/boundaries.js';
 import { symbolPathRank } from '../../shared/search.js';
 import { detectFrameworks } from '../../shared/frameworks.js';
@@ -37,7 +34,7 @@ type Report = (progress: Progress) => void;
 const compare = (a: string, b: string) => (a === b ? 0 : a < b ? -1 : 1);
 const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 
-export class MemoryIndex implements GraphSource {
+export class MemoryIndex implements GraphSource, AnalysisIndex {
   private readonly data = new Map<string, RecordData>();
   private readonly children = new Map<string, Entry[]>([['', []]]);
   private readonly ranked: string[] = [];
@@ -58,7 +55,10 @@ export class MemoryIndex implements GraphSource {
     const total = selection.files.size;
     let facts = 0;
     report({ phase: 'Indexing files', done: 0, total });
-    for await (const { path, body, bytes } of sources(selection)) {
+    const warn = (message: string) => {
+      if (info.warnings!.length < 10) info.warnings!.push(message.slice(0, 300));
+    };
+    for await (const { path, body, bytes } of sources(selection, warn)) {
       const language = languageFor(path);
       const detail: Detail = {
         path,
@@ -74,7 +74,7 @@ export class MemoryIndex implements GraphSource {
         detail.symbols = parsed.symbols;
         detail.imports = parsed.imports;
       } catch {
-        if (info.warnings!.length < 10) info.warnings!.push('Analysis failed for ' + path);
+        warn('Analysis failed for ' + path);
       }
       facts += detail.imports.length + detail.symbols.length;
       if (facts > 250_000)
@@ -117,6 +117,8 @@ export class MemoryIndex implements GraphSource {
       const targets = new Map<string, ParsedDetail['imports'][number]>();
       for (const dep of file.detail.imports) {
         const target = resolve(path, dep.specifier, dep.member);
+        if (dep.member === 'require' && ['TypeScript', 'JavaScript'].includes(file.detail.language))
+          dep.loader = 'require';
         delete dep.member;
         if (!target) continue;
         dep.target = target;
@@ -213,7 +215,36 @@ export class MemoryIndex implements GraphSource {
     }
   }
 
-  private search(mode: SearchMode, query: string, dir = '') {
+  edgesAmong(paths: string[], limit: number) {
+    if (!Number.isSafeInteger(limit) || limit <= 0) return [];
+    const visible = new Set(paths);
+    const links: { from: string; to: string }[] = [];
+    for (const from of [...visible].sort()) {
+      for (const to of this.file(from).outgoing) {
+        if (!visible.has(to)) continue;
+        links.push({ from, to });
+        if (links.length >= limit) return links;
+      }
+    }
+    return links;
+  }
+
+  readSource(path: string) {
+    return this.file(path).body;
+  }
+
+  detail(path: string): Detail {
+    const { symbols, imports, dependents, ...meta } = this.file(path).detail;
+    return {
+      ...meta,
+      symbols: symbols.slice(0, 500),
+      imports: imports.slice(0, 500),
+      dependents: dependents.slice(0, 500),
+      truncated: [symbols, imports, dependents].some((list) => list.length > 500),
+    };
+  }
+
+  search(mode: SearchMode, query: string, limit = RESULT_LIMIT, dir = '') {
     if (query.length > 256 || /[\r\n\0]/.test(query))
       throw new Error('Search one line up to 256 characters.');
     const hits: Hit[] = [];
@@ -235,10 +266,10 @@ export class MemoryIndex implements GraphSource {
           if (offset < 0) continue;
           const label = text.slice(Math.max(offset - 80, 0), offset + query.length + 100).trim();
           hits.push({ path, line, label, kind: 'text' });
-          if (hits.length >= RESULT_LIMIT) return hits;
+          if (hits.length >= limit) return hits;
         }
       }
-      if (!needle && hits.length >= RESULT_LIMIT) break;
+      if (!needle && hits.length >= limit) break;
     }
     if (needle && mode !== 'text') {
       hits.sort(
@@ -251,7 +282,7 @@ export class MemoryIndex implements GraphSource {
           a.line - b.line,
       );
     }
-    return hits.slice(0, RESULT_LIMIT);
+    return hits.slice(0, limit);
   }
 
   execute(q: Query): Results[keyof Results] {
@@ -274,41 +305,7 @@ export class MemoryIndex implements GraphSource {
           this.meaningDir = q.dir ?? '';
         }
         this.meanings ??= new SemanticIndex(this.model, this.files(q.dir));
-        return semanticSearch(this.meanings, q.query, (word) => this.search('symbols', word, q.dir));
-      case 'investigate':
-        return investigate(
-          {
-            search: (mode, term, limit) => this.search(mode, term).slice(0, limit),
-            detail: (path) => this.execute({ type: 'detail', path }) as Detail,
-            readSource: (path) => this.file(path).body,
-          },
-          q.query,
-        );
-      case 'inspect':
-        return inspect(
-          {
-            detail: (path) => this.execute({ type: 'detail', path }) as Detail,
-            readSource: (path) => this.file(path).body,
-            neighbors: this.neighbors.bind(this),
-          },
-          q.path,
-        );
-      case 'dataflow':
-        return dataflow(
-          {
-            detail: (path) => this.execute({ type: 'detail', path }) as Detail,
-            readSource: (path) => this.file(path).body,
-          },
-          q,
-        );
-      case 'knowledge':
-        return knowledge(
-          {
-            detail: (path) => this.execute({ type: 'detail', path }) as Detail,
-            readSource: (path) => this.file(path).body,
-          },
-          q,
-        );
+        return semanticSearch(this.meanings, q.query, (word) => this.search('symbols', word, 12, q.dir));
       case 'reach':
       case 'traceSource':
       case 'fileVersion':
@@ -325,16 +322,8 @@ export class MemoryIndex implements GraphSource {
         return buildArchitecture(q.dir, GRAPH_LIMIT, this.files(), this.edges());
       case 'graph':
         return buildGraph(this, q.path, q.depth, GRAPH_LIMIT);
-      case 'detail': {
-        const { symbols, imports, dependents, ...meta } = this.file(q.path).detail;
-        return {
-          ...meta,
-          symbols: symbols.slice(0, 500),
-          imports: imports.slice(0, 500),
-          dependents: dependents.slice(0, 500),
-          truncated: [symbols, imports, dependents].some((list) => list.length > 500),
-        };
-      }
+      case 'detail':
+        return this.detail(q.path);
       case 'source': {
         const offset = q.start - 1;
         return this.file(q.path)
@@ -353,6 +342,8 @@ export class MemoryIndex implements GraphSource {
         throw new Error('Git history is available in the desktop app. Browser folders exclude .git.');
       case 'search':
         return this.search(q.mode, q.query);
+      default:
+        return runAnalysis(this, q);
     }
   }
 }

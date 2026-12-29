@@ -25,6 +25,8 @@ export type PlantUMLArrowStyle = 'solid' | 'dashed' | 'dotted' | 'bold';
 export interface DiagramExportOptions {
   direction?: MermaidDirection;
   maxDepth?: number;
+  /** Restrict traversal to nodes reachable from this node, including in cycles. */
+  root?: string;
   includeOnly?: string[];
   includeFilter?: {
     pathPattern?: string;
@@ -36,237 +38,138 @@ export interface DiagramExportOptions {
   plantUMLArrowStyle?: PlantUMLArrowStyle;
   theme?: 'light' | 'dark' | 'neutral';
   useSkinparams?: boolean;
-  typeStyles?: Record<string, {
-    shape?: 'box' | 'rounded' | 'circle' | 'diamond' | 'cylinder';
-    color?: string;
-    icon?: string;
-  }>;
+  typeStyles?: Record<
+    string,
+    {
+      shape?: 'box' | 'rounded' | 'circle' | 'diamond' | 'cylinder';
+      color?: string;
+      icon?: string;
+    }
+  >;
 }
 
-/**
- * Export graph to Mermaid format
- */
-export function exportToMermaid(
-  nodes: GraphNodeType[],
-  options: DiagramExportOptions = {}
-): string {
-  const {
-    direction = 'TD',
-    maxDepth = Infinity,
-    includeOnly,
-    includeFilter,
-    includeNodeTypes = false,
-    typeStyles = {}
-  } = options;
+interface DiagramWriter {
+  node(id: string, node: GraphNodeType): string;
+  edge(from: string, to: string): string;
+}
 
+// Traverse once in breadth-first order. The shortest path from any root
+// determines visibility, even when roots share dependencies.
+function renderGraph(nodes: GraphNodeType[], options: DiagramExportOptions, writer: DiagramWriter) {
+  const { includeOnly, includeFilter, maxDepth = Infinity } = options;
+  const ids = includeOnly?.length ? new Set(includeOnly) : undefined;
+  const pattern = includeFilter?.pathPattern ? new RegExp(includeFilter.pathPattern, 'i') : undefined;
+  const visible = new Map<string, GraphNodeType>();
+  for (const node of nodes) {
+    if (ids && !ids.has(node.id)) continue;
+    if (pattern && !pattern.test(node.path)) continue;
+    if (includeFilter?.minLines !== undefined && node.lines < includeFilter.minLines) continue;
+    if (includeFilter?.maxLines !== undefined && node.lines > includeFilter.maxLines) continue;
+    visible.set(node.id, node);
+  }
+
+  // Paths such as a/b and a_b can normalize to the same diagram identifier.
+  const aliases = new Map<string, string>();
+  const used = new Set<string>();
+  let serial = 0;
+  for (const key of visible.keys()) {
+    const base = sanitizeId(key) || 'node';
+    let alias = base;
+    while (used.has(alias)) alias = base + '_' + ++serial;
+    aliases.set(key, alias);
+    used.add(alias);
+  }
+
+  let output = '';
+  const depths = new Map<string, number>();
+  if (options.root !== undefined) {
+    if (!visible.has(options.root)) return '';
+    depths.set(options.root, 0);
+  } else {
+    // Derive roots from the same edges we actually traverse. The reverse
+    // lists may contain filtered nodes or be absent in partial snapshots.
+    const roots = new Set(visible.keys());
+    for (const node of visible.values()) for (const target of node.imports) roots.delete(target);
+    for (const root of roots) depths.set(root, 0);
+  }
+  const queue = [...depths.keys()];
+  function visit() {
+    for (let i = 0; i < queue.length; i++) {
+      const key = queue[i];
+      const depth = depths.get(key)!;
+      const node = visible.get(key)!;
+      const id = aliases.get(key)!;
+      if (depth <= maxDepth) output += writer.node(id, node);
+      if (options.root !== undefined && depth >= maxDepth) continue;
+      for (const target of new Set(node.imports)) {
+        if (!visible.has(target)) continue;
+        if (!depths.has(target)) {
+          depths.set(target, depth + 1);
+          queue.push(target);
+        }
+        if (depth < maxDepth) output += writer.edge(id, aliases.get(target)!);
+      }
+    }
+    queue.length = 0;
+  }
+  visit();
+  if (options.root !== undefined) return output;
+  // Include disconnected cycles. Nodes beyond the depth limit have
+  // already been marked and cannot become independent roots.
+  for (const key of visible.keys()) {
+    if (depths.has(key)) continue;
+    depths.set(key, 0);
+    queue.push(key);
+    visit();
+  }
+  return output;
+}
+
+export function exportToMermaid(nodes: GraphNodeType[], options: DiagramExportOptions = {}): string {
+  const { direction = 'TD', includeNodeTypes = false, typeStyles = {} } = options;
+  const groups = new Map<string, string[]>();
+  if (includeNodeTypes) for (const key of Object.keys(typeStyles)) groups.set(key, []);
   let output = `graph ${direction}\n`;
-
-  // Apply filters
-  let filteredNodes = nodes;
-  if (includeOnly && includeOnly.length > 0) {
-    const includeSet = new Set(includeOnly);
-    filteredNodes = nodes.filter(n => includeSet.has(n.id));
+  output += renderGraph(nodes, options, {
+    node(id, node) {
+      // Assign classes only to projected nodes and use their emitted IDs.
+      const key = groups.has(node.id) ? node.id : node.type?.toLowerCase();
+      if (key) groups.get(key)?.push(id);
+      const label = node.label.replace(/[\r\n]+/g, ' ');
+      const text = /^[\w.\- /]+$/.test(label) ? label : '"' + label.replaceAll('"', '#quot;') + '"';
+      return `  ${id}[${text}]\n`;
+    },
+    edge: (from, to) => `  ${from} --> ${to}\n`,
+  });
+  let serial = 0;
+  for (const [key, ids] of groups) {
+    const color = typeStyles[key].color ?? 'lightblue';
+    const name = 'style_' + ++serial;
+    output += `  classDef ${name} fill:${color},stroke:#333,stroke-width:2px\n`;
+    if (ids.length) output += `  class ${ids.join(',')} ${name}\n`;
   }
-  if (includeFilter?.pathPattern) {
-    const pattern = new RegExp(includeFilter.pathPattern, 'i');
-    filteredNodes = filteredNodes.filter(n => pattern.test(n.path));
-  }
-
-  // Track visited nodes and edges for depth limiting
-  const visited = new Set<string>();
-  const processedEdges = new Set<string>();
-
-  // Build node map
-  const nodeMap = new Map(filteredNodes.map(n => [n.id, n]));
-
-  // Collect all nodes to be styled
-  const nodesByStyle: Record<string, string[]> = {};
-
-  // Process nodes starting with roots (nodes not imported by others in filtered set)
-  const roots = filteredNodes.filter(n =>
-    !n.importedBy || !n.importedBy.some((id: string) => nodeMap.has(id))
-  );
-
-  function processNode(node: GraphNodeType, depth: number) {
-    if (depth > maxDepth || visited.has(node.id)) {
-      return;
-    }
-    visited.add(node.id);
-
-    // Define the node
-    const label = node.label;
-    const nodeId = sanitizeId(node.id);
-
-    // Apply node type styling
-    let nodeDef = `${nodeId}[${label}]`;
-
-    output += `  ${nodeDef}\n`;
-
-    // Process imports (edges)
-    if (node.imports) {
-      for (const importId of node.imports) {
-        const edgeKey = `${node.id}->${importId}`;
-
-        if (!processedEdges.has(edgeKey) && nodeMap.has(importId)) {
-          processedEdges.add(edgeKey);
-
-          // Only output edges and recurse if we're not at maxDepth yet
-          // At maxDepth, we show the node but don't show its children edges
-          if (depth < maxDepth) {
-            output += `  ${nodeId} --> ${sanitizeId(importId)}\n`;
-
-            const childNode = nodeMap.get(importId);
-            if (childNode) {
-              processNode(childNode, depth + 1);
-            }
-          }
-        }
-      }
-    }
-  }
-
-  // Process all roots (or all nodes if no roots found)
-  const startNodes = roots.length > 0 ? roots : filteredNodes;
-  for (const node of startNodes) {
-    processNode(node, 0);
-  }
-
-  // Add classDef styles at the end if typeStyles provided
-  if (includeNodeTypes && Object.keys(typeStyles).length > 0) {
-    output += '\n';
-
-    // Group nodes by style
-    for (const [nodeId, style] of Object.entries(typeStyles)) {
-      const styleKey = `${style.shape || 'box'}_${style.color || 'default'}`;
-      if (!nodesByStyle[styleKey]) {
-        nodesByStyle[styleKey] = [];
-      }
-      nodesByStyle[styleKey].push(nodeId);
-    }
-
-    // Generate class definitions
-    for (const [styleKey, nodeIds] of Object.entries(nodesByStyle)) {
-      if (nodeIds.length > 0) {
-        const [shape, color] = styleKey.split('_');
-        const className = `style_${styleKey}`;
-        output += `  classDef ${className} fill:${color || '#lightblue'},stroke:#333,stroke-width:2px\n`;
-        output += `  class ${nodeIds.join(',')} ${className}\n`;
-      }
-    }
-  }
-
   return output;
 }
 
-/**
- * Export graph to PlantUML format
- */
-export function exportToPlantUML(
-  nodes: GraphNodeType[],
-  options: DiagramExportOptions = {}
-): string {
-  const {
-    maxDepth = Infinity,
-    includeOnly,
-    includeFilter,
-    includeMetadata = false,
-    plantUMLArrowStyle = 'solid',
-    theme = 'neutral',
-    useSkinparams = false
-  } = options;
-
-  let output = '@startuml\n';
-
-  // Add skinparams for styling
-  if (useSkinparams) {
-    output += generateSkinparams(theme);
-  }
-
-  output += '\n';
-
-  // Apply filters
-  let filteredNodes = nodes;
-  if (includeOnly && includeOnly.length > 0) {
-    const includeSet = new Set(includeOnly);
-    filteredNodes = nodes.filter(n => includeSet.has(n.id));
-  }
-  if (includeFilter?.pathPattern) {
-    const pattern = new RegExp(includeFilter.pathPattern, 'i');
-    filteredNodes = filteredNodes.filter(n => pattern.test(n.path));
-  }
-
-  // Track visited nodes and edges
-  const visited = new Set<string>();
-  const processedEdges = new Set<string>();
-  const nodeMap = new Map(filteredNodes.map(n => [n.id, n]));
-
-  // Get arrow separator
-  const arrowSeparator = getArrowSeparator(plantUMLArrowStyle);
-
-  function processNode(node: GraphNodeType, depth: number) {
-    if (depth > maxDepth || visited.has(node.id)) {
-      return;
-    }
-    visited.add(node.id);
-
-    const nodeId = sanitizeId(node.id);
-    const label = node.label;
-
-    // Define the node
-    output += `  class "${label}" as ${nodeId}\n`;
-
-    // Add metadata as note
-    if (includeMetadata) {
-      output += `  note right of ${nodeId}\n`;
-      output += `    Path: ${node.path}\n`;
-      if (node.lines) {
-        output += `    Lines: ${node.lines}\n`;
+export function exportToPlantUML(nodes: GraphNodeType[], options: DiagramExportOptions = {}): string {
+  const { includeMetadata, plantUMLArrowStyle = 'solid', theme = 'neutral', useSkinparams } = options;
+  const separator = getArrowSeparator(plantUMLArrowStyle);
+  const skin = useSkinparams ? generateSkinparams(theme) : '';
+  const body = renderGraph(nodes, options, {
+    node(id, node) {
+      const label = node.label.replace(/[\r\n]+/g, ' ').replaceAll('"', '<U+0022>');
+      let output = `  class "${label}" as ${id}\n`;
+      if (includeMetadata) {
+        output += `  note right of ${id}\n    Path: ${node.path.replace(/[\r\n]+/g, ' ')}\n`;
+        if (node.lines) output += `    Lines: ${node.lines}\n`;
+        if (node.imports?.length) output += `    Imports: ${node.imports.length}\n`;
+        output += '  end note\n';
       }
-      if (node.imports && node.imports.length > 0) {
-        output += `    Imports: ${node.imports.length}\n`;
-      }
-      output += `  end note\n`;
-    }
-
-    // Process imports (relationships)
-    if (node.imports) {
-      for (const importId of node.imports) {
-        const edgeKey = `${node.id}->${importId}`;
-
-        if (!processedEdges.has(edgeKey) && nodeMap.has(importId)) {
-          processedEdges.add(edgeKey);
-
-          // Format: dashed uses "X .. Y", solid uses "X --> Y"
-          if (plantUMLArrowStyle === 'dashed') {
-            output += `  ${nodeId} .. ${sanitizeId(importId)}\n`;
-          } else {
-            output += `  ${nodeId} --> ${sanitizeId(importId)}\n`;
-          }
-
-          // Only recursively process child nodes if we haven't reached maxDepth
-          if (depth < maxDepth) {
-            const childNode = nodeMap.get(importId);
-            if (childNode) {
-              processNode(childNode, depth + 1);
-            }
-          }
-        }
-      }
-    }
-  }
-
-  // Find roots and process
-  const roots = filteredNodes.filter(n =>
-    !n.importedBy || !n.importedBy.some((id: string) => nodeMap.has(id))
-  );
-  const startNodes = roots.length > 0 ? roots : filteredNodes;
-
-  for (const node of startNodes) {
-    processNode(node, 0);
-  }
-
-  output += '\n@enduml\n';
-  return output;
+      return output;
+    },
+    edge: (from, to) => `  ${from} ${separator} ${to}\n`,
+  });
+  return `@startuml\n${skin}\n${body}\n@enduml\n`;
 }
 
 /**
@@ -310,7 +213,7 @@ function generateSkinparams(theme: 'light' | 'dark' | 'neutral'): string {
 function getArrowSeparator(style: PlantUMLArrowStyle): string {
   switch (style) {
     case 'dashed':
-      return '..>';
+      return '..';
     case 'dotted':
       return '..>';
     case 'bold':
@@ -336,34 +239,10 @@ export function exportSubgraph(
   nodes: GraphNodeType[],
   rootNode: string,
   format: DiagramFormat = 'mermaid',
-  options: DiagramExportOptions = {}
+  options: DiagramExportOptions = {},
 ): string {
-  const nodeMap = new Map(nodes.map(n => [n.id, n]));
-  const reachable = new Set<string>();
-  const toVisit: string[] = [rootNode];
-
-  // BFS to find all reachable nodes
-  while (toVisit.length > 0) {
-    const current = toVisit.shift()!;
-    if (reachable.has(current)) continue;
-
-    reachable.add(current);
-    const node = nodeMap.get(current);
-    if (node?.imports) {
-      for (const imp of node.imports) {
-        if (nodeMap.has(imp) && !reachable.has(imp)) {
-          toVisit.push(imp);
-        }
-      }
-    }
-  }
-
-  // Filter to reachable nodes
-  const subgraphNodes = nodes.filter(n => reachable.has(n.id));
-
-  return format === 'mermaid'
-    ? exportToMermaid(subgraphNodes, options)
-    : exportToPlantUML(subgraphNodes, options);
+  const render = format === 'mermaid' ? exportToMermaid : exportToPlantUML;
+  return render(nodes, { ...options, root: rootNode });
 }
 
 /**
@@ -409,7 +288,7 @@ export function calculateGraphStatistics(nodes: GraphNodeType[]): GraphStatistic
         if (visited.has(current)) continue;
 
         visited.add(current);
-        const currentNode = nodes.find(n => n.id === current);
+        const currentNode = nodes.find((n) => n.id === current);
         if (currentNode?.imports) {
           toVisit.push(...currentNode.imports);
         }
@@ -426,6 +305,6 @@ export function calculateGraphStatistics(nodes: GraphNodeType[]): GraphStatistic
     avgImportsPerNode: nodes.length > 0 ? totalEdges / nodes.length : 0,
     maxImports,
     nodeTypes,
-    components
+    components,
   };
 }

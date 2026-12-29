@@ -21,7 +21,7 @@ A local pass visits at most twelve candidates, expands three graph roots and col
 
 ## Remember a decision
 
-On desktop, save a title and note at the pinned line, or use **Draft memory** to prepare a summary linked to the collected evidence. Review and edit it before **Save memory**. A draft can contain a model answer. Each checkout holds up to 80 notes with titles of 140 characters, bodies of 8,000 characters and up to twelve source links per note. Search by title, note or path. To remove one, choose **Delete memory → Confirm delete**.
+On desktop, save a title and note at the pinned line, or use **Draft memory** to prepare a summary linked to the collected evidence. A handwritten draft captures the pinned line when you first type. If the index changes, review the current line and choose **Use pinned line instead** to rebind the draft before **Save memory**. A draft can contain a model answer. Each checkout holds up to 80 notes with titles of 140 characters, bodies of 8,000 characters and up to twelve source links per note. Search by title, note or path. To remove one, choose **Delete memory → Confirm delete**.
 
 **Use repository memory** lets Auri rank related titles and the first 800 characters of each note locally. Up to four related notes can appear. Only current links seed the investigation. **Recheck sources** marks changed or missing files as of the last index refresh. Refresh after editing files. A saved line can become obsolete. **Investigate using title as question** copies the title into a new local investigation.
 

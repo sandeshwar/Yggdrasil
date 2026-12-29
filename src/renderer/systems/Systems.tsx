@@ -1,5 +1,5 @@
 import { Catalog } from './Catalog';
-import { useContext, useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Archive,
@@ -58,21 +58,28 @@ export function Systems(props: Props) {
   const [notice, warn] = useState('');
   const [loading, busy] = useState(false);
   const [confirm, request] = useState('');
+  // A membership action returns the new list itself. Retire older reads
+  // without requesting a second list after a local link or unlink.
+  const membership = useRef(0);
   useEffect(() => {
-    let active = true;
+    const read = ++membership.current;
     lab?.list(id).then(
       (items) => {
-        if (active) list(items);
+        if (read !== membership.current) return;
+        list(items);
+        if (items.length < 2) include(false);
+        request((alias) => (items.some((item) => item.alias === alias) ? alias : ''));
       },
       (error) => {
-        if (active) warn(message(error));
+        if (read === membership.current) warn(message(error));
       },
     );
     return () => {
-      active = false;
+      membership.current++;
     };
   }, [id, lab, props.workspace, linkedRevision]);
   function update(updated: RepoInfo[]) {
+    membership.current++;
     list(updated);
     include(updated.length > 1);
     refresh((n) => n + 1);

@@ -30,7 +30,13 @@ export function resetProviderSession() {
   chatGPT.cancelLogin();
 }
 
-async function request(url: URL, source: ModelSource, signal: AbortSignal, body?: string) {
+async function request(
+  url: URL,
+  source: ModelSource,
+  signal: AbortSignal,
+  body?: string,
+  beforeSend?: () => void,
+) {
   const listing = body === undefined;
   const headers: Record<string, string> = {};
   if (!listing) headers['content-type'] = 'application/json';
@@ -48,6 +54,9 @@ async function request(url: URL, source: ModelSource, signal: AbortSignal, body?
     headers['user-agent'] = 'Yggdrasil-Auri/0.2';
     if (!listing) headers['x-opencode-session'] = conversation;
   }
+  // Token renewal can yield after the evidence was collected.
+  signal.throwIfAborted();
+  beforeSend?.();
   let response: Response;
   try {
     response = await fetch(url, {
@@ -185,8 +194,9 @@ export async function completion(
   req: Connection,
   messages: { role: string; content: string }[],
   signal: AbortSignal,
+  beforeSend?: () => void,
 ) {
-  const text = await request(url, req, signal, JSON.stringify(completionBody(req, messages)));
+  const text = await request(url, req, signal, JSON.stringify(completionBody(req, messages)), beforeSend);
   const api = providers[req.provider ?? 'chat'].api;
   let content;
   try {

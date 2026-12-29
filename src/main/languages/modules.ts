@@ -3,6 +3,15 @@ import ts from 'typescript';
 import { ancestors, UniquePaths } from './lookup.js';
 import type { Workspace } from './registry.js';
 
+// The renderer worker cannot import node:module. Vite supplies the same
+// bare names as the desktop runtime, excluding node:-only specifiers.
+declare const __YGGDRASIL_NODE_BUILTINS__: string[];
+const nodeBuiltins = new Set(
+  typeof __YGGDRASIL_NODE_BUILTINS__ === 'undefined'
+    ? process.getBuiltinModule('node:module').builtinModules
+    : __YGGDRASIL_NODE_BUILTINS__,
+);
+
 const suffixes = ['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs', '.d.ts', '.json'];
 const replacements = new Map([
   ['.js', ['.ts', '.tsx', '.d.ts', '.jsx']],
@@ -17,6 +26,19 @@ function record(value: unknown): Manifest | undefined {
 }
 function bounded(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 4096;
+}
+
+// Conditions are ordered. A nested branch without a matching condition
+// permits the next sibling, while an explicit null blocks all fallbacks.
+function selectExport(value: unknown, loader: string, depth = 0): string | null | undefined {
+  if (typeof value === 'string' || value === null) return value;
+  const conditions = record(value);
+  if (!conditions || depth >= 16) return null;
+  for (const key of Object.keys(conditions)) {
+    if (key !== 'node' && key !== loader && key !== 'default') continue;
+    const selected = selectExport(conditions[key], loader, depth + 1);
+    if (selected !== undefined) return selected;
+  }
 }
 
 function aliasConfig(config: Manifest, directory: string) {
@@ -93,13 +115,21 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
   function findEntry(base: string, loader: string, subpath?: string) {
     const pkg = manifests.get(base);
     if (pkg) {
-      const key = subpath ? './' + subpath : '.';
-      const exported = record(pkg.exports)?.[key] ?? (subpath ? undefined : pkg.exports);
-      const conditions = record(exported);
-      // A condition map is ordered. Neither loader can use the other's branch.
-      const selected =
-        conditions && Object.keys(conditions).find((key) => key === loader || key === 'default');
-      const options = [selected ? conditions?.[selected] : exported, conditions?.types];
+      // A named package's exports are an allowlist. Missing subpaths,
+      // explicit nulls and unmatched loader conditions are terminal.
+      if (subpath !== undefined && pkg.exports != null) {
+        const map = record(pkg.exports);
+        const isSubpathMap = map && Object.keys(map).some((key) => key.startsWith('.'));
+        const exported = isSubpathMap
+          ? map[subpath ? './' + subpath : '.']
+          : subpath
+            ? undefined
+            : pkg.exports;
+        const entry = selectExport(exported, loader);
+        if (!bounded(entry) || !entry.startsWith('./') || entry.split('/').includes('..')) return;
+        return findFile(path.join(base, entry));
+      }
+      const options: unknown[] = [];
       if (!subpath) {
         if (loader === 'require') options.push(pkg.main, pkg.source, pkg.types);
         else options.push(pkg.source, pkg.module, pkg.main, pkg.types);
@@ -153,6 +183,7 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
       const file = path.join(path.dirname(from), id);
       return findFile(file) ?? findEntry(file, loader);
     }
+    if (nodeBuiltins.has(id)) return;
     if (configs.size) {
       const file = findAlias(from, id, loader);
       if (file) return file;

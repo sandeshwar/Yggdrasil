@@ -1,8 +1,9 @@
-import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { Server, IncomingMessage, ServerResponse } from 'node:http';
+import { LoopbackListener, RateWindow } from './loopback.js';
 import { randomBytes } from 'node:crypto';
 import { parseActivity, type LogEvent } from '../shared/activity.js';
 import type { FeedRequest, FeedSnapshot } from '../shared/live.js';
-type Agent = { actor: string; token?: string; last?: number; count: number; window: number; sent: number };
+type Agent = { actor: string; token?: string; last?: number; count: number; rate: RateWindow };
 const lifetime = 4 * 60 * 60 * 1000;
 const maxSize = 8192;
 const maxEvents = 1000;
@@ -37,14 +38,23 @@ export class FeedBuffer {
 
 export class AgentFeed {
   private workspace = '';
-  private server?: Server;
-  private host = '';
-  private expires?: number;
+  private listener = new LoopbackListener({
+    name: 'feed',
+    connections: 24,
+    lifetime,
+    receive: (server, req, res) => this.receive(server, req, res),
+    expired: () => {
+      this.stop();
+      this.emit();
+    },
+  });
   private agents = new Map<string, Agent>();
-  private timer?: NodeJS.Timeout;
   private notify?: NodeJS.Timeout;
   private buffer = new FeedBuffer();
-  constructor(private changed: (workspace: string) => void) {}
+  constructor(
+    private changed: (workspace: string) => void,
+    private clock?: () => number,
+  ) {}
   private emit() {
     if (!this.notify)
       this.notify = setTimeout(() => {
@@ -53,14 +63,8 @@ export class AgentFeed {
       }, 200);
   }
   private stop() {
-    clearTimeout(this.timer);
-    this.host = '';
-    this.expires = undefined;
+    this.listener.stop();
     for (const agent of this.agents.values()) agent.token = undefined;
-    const server = this.server;
-    this.server = undefined;
-    server?.close();
-    server?.closeAllConnections();
   }
   close() {
     this.stop();
@@ -70,48 +74,6 @@ export class AgentFeed {
     this.agents.clear();
     this.buffer = new FeedBuffer();
   }
-  private async start() {
-    if (this.server) throw new Error('The feed is already running.');
-    const server = createServer(
-      {
-        headersTimeout: 5000,
-        requestTimeout: 5000,
-        keepAliveTimeout: 1000,
-        maxHeaderSize: 4096,
-        connectionsCheckingInterval: 1000,
-      },
-      (req, res) => this.receive(server, req, res),
-    );
-    this.server = server;
-    server.maxConnections = 24;
-    server.maxRequestsPerSocket = 1;
-    server.setTimeout(5000, (socket) => socket.destroy());
-    try {
-      await new Promise<void>((resolve, reject) => {
-        server.once('close', () => reject(new Error('Feed closed.')));
-        server.on('error', (error) => {
-          if (server === this.server) {
-            this.stop();
-            this.emit();
-          }
-          reject(error);
-        });
-        server.listen(0, '127.0.0.1', () => resolve());
-      });
-      const address = server.address();
-      if (!address || typeof address === 'string' || server !== this.server) throw new Error('Feed closed.');
-      this.host = '127.0.0.1:' + address.port;
-      this.expires = Date.now() + lifetime;
-      this.timer = setTimeout(() => {
-        this.stop();
-        this.emit();
-      }, lifetime);
-    } catch {
-      if (server === this.server) this.stop();
-      server.close();
-      throw new Error('Unable to open the local agent feed.');
-    }
-  }
   private receive(server: Server, req: IncomingMessage, res: ServerResponse) {
     const finish = (status: number) => {
       if (res.writableEnded || res.destroyed) return;
@@ -119,9 +81,8 @@ export class AgentFeed {
       res.end();
     };
     if (
-      server !== this.server ||
-      !this.host ||
-      req.headers.host !== this.host ||
+      !this.listener.host ||
+      req.headers.host !== this.listener.host ||
       req.headers.origin !== undefined ||
       req.headers['sec-fetch-site'] !== undefined ||
       req.method !== 'POST' ||
@@ -132,27 +93,17 @@ export class AgentFeed {
     const agent =
       authorization &&
       [...this.agents.values()].find((a) => a.token && authorization === 'Bearer ' + a.token);
-    if (!agent || Date.now() >= (this.expires ?? 0)) return finish(401);
+    if (!agent || !this.listener.current(server)) return finish(401);
     if (req.headers['content-type'] !== 'application/json' || req.headers['content-encoding'])
       return finish(415);
     const length = Number(req.headers['content-length']);
     if (!Number.isSafeInteger(length) || length < 1 || length > maxSize) return finish(413);
-    const now = Date.now();
-    if (now - agent.window >= 1000) {
-      agent.window = now;
-      agent.sent = 0;
-    }
-    if (++agent.sent > 30) return finish(429);
+    if (agent.rate.request() > 30) return finish(429);
     const chunks: Buffer[] = [];
     req.on('error', () => finish(400));
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
     req.on('end', () => {
-      if (
-        this.server !== server ||
-        !agent.token ||
-        authorization !== 'Bearer ' + agent.token ||
-        Date.now() >= (this.expires ?? 0)
-      )
+      if (!this.listener.current(server) || !agent.token || authorization !== 'Bearer ' + agent.token)
         return finish(401);
       try {
         const payload = JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(Buffer.concat(chunks)));
@@ -192,19 +143,15 @@ export class AgentFeed {
     )
       throw new Error('Workspace changed.');
     this.workspace = req.workspace;
-    // Wall time can advance past the deadline before the timer runs (e.g. sleep).
-    if (this.expires !== undefined && Date.now() >= this.expires) {
-      this.stop();
-      this.emit();
-    }
+    this.listener.checkExpiry();
     let credential: FeedSnapshot['credential'];
     switch (req.kind) {
       case 'start':
-        await this.start();
+        await this.listener.start();
         break;
       case 'issue': {
         const actor = req.actor;
-        if (!this.host) throw new Error('Start a live feed first.');
+        if (!this.listener.host) throw new Error('Start a live feed first.');
         if (
           typeof actor !== 'string' ||
           !/^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,47}$/.test(actor) ||
@@ -220,7 +167,7 @@ export class AgentFeed {
         )
           throw new Error('Choose a new agent name. Up to 32 names per recording.');
         credential = { actor, token: randomBytes(32).toString('hex') };
-        this.agents.set(actor, { ...credential, count: 0, window: 0, sent: 0 });
+        this.agents.set(actor, { ...credential, count: 0, rate: new RateWindow(this.clock) });
         break;
       }
       case 'revoke': {
@@ -244,8 +191,8 @@ export class AgentFeed {
     }
     if (req.kind !== 'snapshot' && req.kind !== 'status') this.emit();
     return {
-      endpoint: this.host ? 'http://' + this.host + route : undefined,
-      expires: this.expires,
+      endpoint: this.listener.host ? 'http://' + this.listener.host + route : undefined,
+      expires: this.listener.expires,
       agents: [...this.agents.values()].map(({ actor, count, last, token }) => ({
         actor,
         count,

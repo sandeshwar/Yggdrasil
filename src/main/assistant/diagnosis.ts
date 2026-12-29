@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isBuiltin } from 'node:module';
-import { isDeepStrictEqual } from 'node:util';
+import { pinRepositories } from './snapshot.js';
+import type { RepoInfo } from '../../shared/repositories.js';
 import {
   diagnosisBody,
   instructions,
@@ -20,9 +21,16 @@ import type { Session } from '../session.js';
 import type { VerificationFile } from '../../shared/verification.js';
 
 type Snapshot = { scope: Scope; session: Session; original: string };
-export type Batch = { id: string; changes: Change[]; aliases: string[]; sessionRoot: string };
+export type Batch = {
+  id: string;
+  changes: Change[];
+  aliases: string[];
+  sessionRoot: string;
+  checkRevision?: () => void;
+};
 export type Trial = Batch & {
   snapshots: Snapshot[];
+  checkRevision: () => void;
   verified: boolean;
   fixedProbe?: string;
   fixedGuard?: string;
@@ -96,8 +104,7 @@ export function parseDiagnosis(raw: string, files: Scope[]): { response: Diagnos
   }
 }
 
-function packageMap(repos: Repositories) {
-  const listed = repos.list({ forVerification: true });
+function packageMap(listed: RepoInfo[]) {
   const packages = Object.create(null) as Record<string, string>;
   for (const item of listed) {
     if (
@@ -113,11 +120,9 @@ function packageMap(repos: Repositories) {
 
 export function unchanged(
   repos: Repositories,
-  { snapshots, packages }: Pick<Trial, 'snapshots' | 'packages'>,
+  { snapshots, checkRevision }: Pick<Trial, 'snapshots' | 'checkRevision'>,
 ) {
-  // Reindexing can redirect an import without changing a selected file or session.
-  if (!isDeepStrictEqual(packageMap(repos), packages))
-    throw new Error('Package resolution changed. Start a new diagnosis before applying edits.');
+  checkRevision();
   for (const { scope, original, session } of snapshots) {
     if (repos.resolve(scope.repo) !== session || readText(session.root, scope.path) !== original)
       throw new Error('A selected file changed. Refresh the index and start a new diagnosis.');
@@ -151,12 +156,13 @@ export async function prepareDiagnosis(repos: Repositories, request: DiagnosisRe
   )
     throw new Error('Provide a bug report and 1–8 source excerpts.');
   if (!!connection === !!replacements) throw new Error('Select either a local draft or a model request.');
-  const packages = packageMap(repos);
+  files.forEach(checkScope);
+  const { listed, checkRevision } = pinRepositories(repos, ['r0', ...files.map((f) => f.repo)]);
+  const packages = packageMap(listed);
   const snapshots: Snapshot[] = [];
   let size = 0;
   for (const scope of files) {
     signal.throwIfAborted();
-    checkScope(scope);
     const session = repos.resolve(scope.repo);
     if (snapshots.some((x) => x.session === session && x.scope.path === scope.path))
       throw new Error('Select one excerpt per file.');
@@ -175,7 +181,7 @@ export async function prepareDiagnosis(repos: Repositories, request: DiagnosisRe
     snapshots.push({ scope, session, original });
   }
   signal.throwIfAborted();
-  unchanged(repos, { snapshots, packages });
+  unchanged(repos, { snapshots, checkRevision });
   const url =
     connection &&
     validateRequest({
@@ -190,7 +196,7 @@ export async function prepareDiagnosis(repos: Repositories, request: DiagnosisRe
       start: 1,
       excerpt: '',
     });
-  return { primary, files, snapshots, packages, url };
+  return { primary, files, snapshots, packages, url, checkRevision };
 }
 export type Prepared = Awaited<ReturnType<typeof prepareDiagnosis>>;
 export type StagingResult = { response: Diagnosis; trial?: Trial };
@@ -208,7 +214,6 @@ export async function stageDiagnosis(
   let edits: Replacement[];
   if (connection && url) {
     signal.throwIfAborted();
-    unchanged(repos, prepared);
     const raw = await completion(
       url,
       connection,
@@ -217,6 +222,7 @@ export async function stageDiagnosis(
         { role: 'user', content: JSON.stringify(diagnosisBody(report, files)) },
       ],
       signal,
+      () => unchanged(repos, prepared),
     );
     signal.throwIfAborted();
     ({ response, edits } = parseDiagnosis(raw, files));
@@ -272,6 +278,7 @@ export function stagePlan(
       trial: {
         id,
         sessionRoot: primary.root,
+        checkRevision: prepared.checkRevision,
         snapshots,
         verified: false,
         packages,

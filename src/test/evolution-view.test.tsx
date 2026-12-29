@@ -1,3 +1,5 @@
+import { continueWorkspace } from '../renderer/session';
+import { IndexRevision } from '../renderer/ui';
 import { parseCoverage } from '../renderer/evolution/coverage';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -95,6 +97,57 @@ describe('time machine controls', () => {
     window.yggdrasil = original;
     vi.useRealTimers();
   });
+  it('retains the selected snapshot and metric until the hash leaves the window', async () => {
+    let current = result;
+    window.yggdrasil = { query: vi.fn(async () => current) } as unknown as Platform;
+    const compare = vi.fn();
+    const session = { id: 'repo', name: 'repo' } as Workspace;
+    const show = (revision: number) => {
+      const workspace = { ...session };
+      continueWorkspace(session, workspace);
+      return (
+        <IndexRevision.Provider value={revision}>
+          <Evolution workspace={workspace} compare={compare} go={vi.fn()} />
+        </IndexRevision.Provider>
+      );
+    };
+    const view = render(show(1));
+    fireEvent.click(await screen.findByLabelText('Previous snapshot'));
+    fireEvent.change(screen.getByLabelText('Heatmap metric'), { target: { value: 'ownership' } });
+    const next = {
+      ...result.commits[1],
+      hash: '3'.repeat(40),
+      parent: head,
+      subject: 'Newest step',
+      files: [],
+    };
+    for (const revision of [2, 3]) {
+      if (revision === 3) current = { ...result, head: next.hash, commits: [...result.commits, next] };
+      view.rerender(show(revision));
+      await screen.findByText('First step');
+      expect(screen.getByLabelText('Heatmap metric')).toHaveValue('ownership');
+      fireEvent.click(screen.getByText('Compare revision'));
+      expect(compare).toHaveBeenLastCalledWith(base, first);
+    }
+    const restored = current;
+    current = { ...current, commits: [], tip: [] };
+    view.rerender(show(4));
+    await screen.findByText('No history to show');
+    current = restored;
+    view.rerender(show(5));
+    await screen.findByText('Newest step');
+    expect(screen.getByLabelText('Heatmap metric')).toHaveValue('ownership');
+    fireEvent.click(screen.getByLabelText('Previous snapshot'));
+    fireEvent.click(screen.getByLabelText('Previous snapshot'));
+    await screen.findByText('First step');
+    current = { ...current, commits: [result.commits[1], next] };
+    view.rerender(show(6));
+    await screen.findByText('Newest step');
+    fireEvent.click(screen.getByText('Compare revision'));
+    expect(compare).toHaveBeenLastCalledWith(head, next.hash);
+    fireEvent.click(screen.getByText('Load revisions'));
+    expect(await screen.findByLabelText('Heatmap metric')).toHaveValue('churn');
+  });
   it('plays snapshots locally, drills into a folder and follows immutable commits', async () => {
     const compare = vi.fn(),
       go = vi.fn(),
@@ -166,6 +219,44 @@ describe('local Cobertura overlays', () => {
       expect(metric).toHaveValue('churn');
       expect(screen.queryByText('Change exposure')).toBeNull();
       expect(query).toHaveBeenCalledTimes(1);
+    } finally {
+      window.yggdrasil = original;
+    }
+  });
+  it('keeps uploaded coverage while the inventory is pinned and drops it when HEAD moves', async () => {
+    const original = window.yggdrasil;
+    let history = result;
+    window.yggdrasil = { query: vi.fn(async () => history) } as unknown as Platform;
+    const session = { id: 'repo', name: 'repo' } as Workspace;
+    const show = (revision: number) => {
+      const workspace = { ...session };
+      continueWorkspace(session, workspace);
+      return (
+        <IndexRevision.Provider value={revision}>
+          <Evolution workspace={workspace} go={vi.fn()} compare={vi.fn()} />
+        </IndexRevision.Provider>
+      );
+    };
+    try {
+      const view = render(show(1));
+      const upload = await screen.findByLabelText('Open Cobertura report');
+      fireEvent.change(upload, { target: { files: [{ size: xml.length, text: async () => xml }] } });
+      await screen.findByText('Replace coverage');
+      view.rerender(show(2));
+      expect(await screen.findByLabelText('Heatmap metric')).toHaveValue('gap');
+      expect(screen.getByText('Replace coverage')).toBeVisible();
+      const next = {
+        ...result.commits[1],
+        hash: '3'.repeat(40),
+        parent: head,
+        subject: 'New head',
+        files: [],
+      };
+      history = { ...result, head: next.hash, commits: [...result.commits, next] };
+      view.rerender(show(3));
+      expect(await screen.findByText('Import coverage')).toBeVisible();
+      expect(screen.getByLabelText('Heatmap metric')).toHaveValue('churn');
+      expect(screen.queryByLabelText('Clear coverage')).toBeNull();
     } finally {
       window.yggdrasil = original;
     }

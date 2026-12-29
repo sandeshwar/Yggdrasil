@@ -46,7 +46,7 @@ The command performs a fresh in-memory scan. It reads the project and policy wit
 | 1 | One or more errors. |
 | 2 | Invalid input, failed scan or incomplete result. An incomplete result takes precedence over errors. |
 
-A completed check prints one JSON report to stdout. Inspect `partial`, `missing`, per-rule counts and `findings`. Missing source, target or exception paths, index warnings and analysis limits mark the result incomplete. Input or execution errors go to stderr.
+A completed check prints one JSON report to stdout. Inspect `partial`, `missing`, per-rule counts and `findings`. Missing source, target or exception paths, index warnings and analysis limits mark the result incomplete. An unreadable source produces an index warning even if the rest of its folder was indexed. Intentionally excluded binary and non-UTF-8 files do not produce warnings. Input or execution errors go to stderr.
 
 The rule pass considers up to one million indexed files, two million resolved imports, 134,217,728 path characters across files and import endpoints, and 16 million applicable rule checks. The first 200 violations are shown in index order. Counts include all inspected links. These budgets apply after indexing. Use a narrower root for very large projects and adjust the policy accordingly.
 

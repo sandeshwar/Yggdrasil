@@ -1,3 +1,4 @@
+import { builtinModules } from 'node:module';
 import { randomBytes } from 'node:crypto';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -30,7 +31,10 @@ export default defineConfig({
   ],
   base: './',
   publicDir: false,
-  define: { __YGGDRASIL_DEMO__: JSON.stringify(readDemo()) },
+  define: {
+    __YGGDRASIL_NODE_BUILTINS__: JSON.stringify(builtinModules),
+    __YGGDRASIL_DEMO__: JSON.stringify(readDemo()),
+  },
   resolve: { alias: { 'node:path': 'path-browserify' } },
   build: { outDir: 'dist', target: 'es2022' },
   optimizeDeps: { exclude: ['mini-semantic-search'], include: ['typescript', 'path-browserify', 'ignore'] },

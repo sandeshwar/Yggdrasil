@@ -741,3 +741,40 @@ describe('package metadata during repair', () => {
     expect(readFileSync(join(library, 'new.js'), 'utf8')).toBe(original.replace('2', '4'));
   });
 });
+
+it.each(['manifest', 'source'])('discards a pending trace across a linked %s update', async (kind) => {
+  repos.reset();
+  const notify = vi.fn();
+  repos = new Repositories(() => active, [], notify);
+  await repos.bind(await active.load());
+  folder('api/shop', { 'src/new.ts': 'export function settle() { return 3; }' });
+  await repos.link(library);
+  const linked = repos.resolve('r1');
+  const query = active.query.bind(active);
+  let release!: () => void;
+  const barrier = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.spyOn(active, 'query').mockImplementationOnce(async (q) => {
+    const result = await query(q);
+    await barrier;
+    return result;
+  });
+  const pending = repos.search('checkout');
+  const entry = kind === 'manifest' ? 'src/new.ts' : 'src/bill.ts';
+  try {
+    if (kind === 'manifest')
+      writeFileSync(join(library, 'package.json'), JSON.stringify({ name: '@org/ledger', main: entry }));
+    else writeFileSync(join(library, 'src/bill.ts'), 'export function settle() {return 99;}');
+    const workspace = await linked.load();
+    notify.mockClear();
+    updates.get('r1')!({ ...linked.status(), workspace });
+    await vi.waitFor(() => expect(notify).toHaveBeenCalled());
+    expect(repos.list()[1].entry).toBe(entry);
+  } finally {
+    release();
+  }
+  await expect(pending).rejects.toThrow(/changed/);
+  const fresh = await repos.search('checkout');
+  expect(fresh.links.find((link) => link.specifier === '@org/ledger')?.target).toBe(entry);
+});

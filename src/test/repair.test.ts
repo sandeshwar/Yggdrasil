@@ -547,3 +547,22 @@ describe('isolated project checks', () => {
       expect(result?.after.status, result?.after.output).toBe('passed');
     }, 60000);
 });
+
+it.each(['Promise.reject("broken");', 'async function init(){throw Error("broken")} init();'])(
+  'never authorizes a proposal with unsupported initialization: %s',
+  async (initializer) => {
+    const { assistant, confirm, path, original } = fixture();
+    const { plan } = await assistant.diagnose({
+      workspace: req.workspace,
+      files: [scope],
+      report: req.report,
+      replacements: [{ index: 0, text: scope.text.replace('q*2', 'q*4') + '\n' + initializer }],
+    });
+    const id = plan!.id;
+    const result = await assistant.verify(id, req.repair!.probe);
+    expect(result).toMatchObject({ before: { status: 'failed' }, after: { status: 'error' } });
+    await expect(assistant.write(id, false)).rejects.toThrow(/regression check/);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(readFileSync(path, 'utf8')).toBe(original);
+  },
+);

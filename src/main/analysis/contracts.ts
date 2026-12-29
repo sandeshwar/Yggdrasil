@@ -69,6 +69,13 @@ function snapshot(path: string, text: string) {
       }
       add(fact);
     }
+    function binding(name: ts.BindingName) {
+      if (ts.isIdentifier(name)) return exported(name.text, name);
+      for (const element of name.elements) {
+        if (limited) break;
+        if (ts.isBindingElement(element)) binding(element.name);
+      }
+    }
     for (const statement of tree.statements) {
       if (values.size >= maxEntries) {
         limited = true;
@@ -89,6 +96,7 @@ function snapshot(path: string, text: string) {
           for (const variable of statement.declarationList.declarations) {
             if (ts.isIdentifier(variable.name))
               exported(variable.name.text, variable.initializer ?? variable);
+            else binding(variable.name);
           }
         } else if (
           ts.isFunctionDeclaration(statement) ||

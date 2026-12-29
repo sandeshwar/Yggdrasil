@@ -1,4 +1,4 @@
-import { workspaceSession } from '../session';
+import { sessionStore } from '../session';
 import { useEffect, useMemo, useState, useRef } from 'react';
 import {
   ArrowLeft,
@@ -39,10 +39,11 @@ type Session = {
   key?: string;
   selected?: string;
   seen?: Set<string>;
+  coverage?: PinnedCoverage;
 };
 // Keep progress while following links to Source. No review content or paths
 // are written to storage. Refreshing the workspace creates a new session.
-const sessions = new WeakMap<Workspace, Session>();
+const sessions = sessionStore<Session>();
 const labels = { A: 'Added', D: 'Deleted', M: 'Modified', R: 'Renamed', T: 'Type changed' };
 const description = (file: ReviewFile) => (file.untracked ? 'Untracked' : labels[file.status]);
 const folder = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/'))) || '.';
@@ -63,7 +64,7 @@ export function Review({
   desktop?: boolean;
 } & Analyze) {
   const local = desktop && workspace.id !== 'demo';
-  const saved = local && !initialRange ? sessions.get(workspaceSession(workspace)) : undefined;
+  const saved = local && !initialRange ? sessions.get(workspace) : undefined;
   const [mode, setMode] = useState<Mode>(saved?.mode ?? 'commits');
   const [folder, editFolder] = useState(saved?.dir ?? '');
   const [dir, scan] = useState(folder);
@@ -71,8 +72,7 @@ export function Review({
   const validFolder = !folder.trim() || validReviewPath(path);
 
   const [initial] = useState(
-    () =>
-      initialRange || sessions.get(workspaceSession(workspace))?.range || { base: 'HEAD~1', head: 'HEAD' },
+    () => initialRange || sessions.get(workspace)?.range || { base: 'HEAD~1', head: 'HEAD' },
   );
   const [inputs, edit] = useState(initial);
   const [range, compare] = useState(initial);
@@ -80,6 +80,7 @@ export function Review({
   const [refs, remember] = useState<string[]>([]);
   const valid = validRef(inputs.base) && validRef(inputs.head);
   function choose(next: Mode) {
+    if (next !== mode) sessions.set(workspace, { mode: next, dir, range });
     setMode(next);
     // A handoff supplies the initial comparison. Back should restore the user's
     // applied range, or the working comparison remembered by this session.
@@ -99,6 +100,13 @@ export function Review({
             if (!validFolder) return;
             scan(path);
           }
+          // Keep the applied controls while the new comparison loads. A
+          // failure or navigation away must not silently revert the range.
+          sessions.set(workspace, {
+            mode,
+            dir: mode === 'commits' ? dir : path,
+            range: mode === 'commits' ? inputs : range,
+          });
           reload((n) => n + 1);
         }}
       >
@@ -237,26 +245,27 @@ function Report({
   onInspect,
 }: { report: ReportData; range: Range; go: Go; workspace: Workspace } & Analyze) {
   const key = 'snapshot' in report ? report.snapshot : report.mergeBase + '..' + report.head;
-  const last = sessions.get(workspaceSession(workspace));
+  const last = sessions.get(workspace);
   const [selected, select] = useState(last?.key === key ? last.selected : undefined);
   const [seen, mark] = useState(() => (last?.key === key && last.seen ? last.seen : new Set<string>()));
   const [filter, search] = useState('');
   const [scope, narrow] = useState('');
   const [kind, change] = useState('all');
   const [limit, show] = useState(75);
-  const [coverage, load] = useState<PinnedCoverage>();
+  const [coverage, load] = useState(last?.key === key ? last.coverage : undefined);
   const committed = workspace.id !== 'demo' && 'head' in report ? report : undefined;
   const pinned = coverage?.commit === committed?.head ? coverage : undefined;
   useEffect(() => {
-    sessions.set(workspaceSession(workspace), {
+    sessions.set(workspace, {
       range,
       key,
       selected,
       seen,
+      coverage: pinned,
       mode: 'scope' in report ? report.scope : 'commits',
       dir: 'dir' in report ? report.dir : undefined,
     });
-  }, [workspace, range, key, selected, seen, report]);
+  }, [workspace, range, key, selected, seen, pinned, report]);
   const files = report.files;
   const file = files.find((item) => item.path === selected);
   const needle = filter.trim().toLowerCase();

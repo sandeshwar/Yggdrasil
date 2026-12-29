@@ -21,7 +21,7 @@ import { price } from 'r1/src/price';
 assert(price(4) === 16);
 ```
 
-- Use synchronous JavaScript or TypeScript with ES modules. The built-in `assert` expects the boolean `true`. Auri reports the first failing assertion by its execution order. If an exception is part of the bug, catch it in the probe and assert the expected outcome.
+- Use synchronous JavaScript or TypeScript with ES modules. The runner rejects async functions, promises and dynamic imports in the probe and in modules it loads, even in unused functions. An immediately rejected promise can otherwise escape detection. The guest also blocks indirect access to the built-in Promise constructor and dynamic code generation through eval or function constructors. Attempting these operations invalidates the run even if the code catches the exception. The built-in `assert` expects the boolean `true`. Auri reports the first failing assertion by its execution order. If an exception is part of the bug, catch it in the probe and assert the expected outcome.
 - Call `assert(condition)` directly. Auri cannot identify a failure through an alias, a callback such as `values.forEach(assert)`, or `assert.call(...)`. Rewrite such failures as direct assertions before verifying.
 - Load every changed file in both runs, directly or through its callers. The verifier checks module loading, so design assertions that actually exercise the changed behavior. Include edge cases, and avoid clock or random values.
 - Source modules can use relative imports within a repository. A unique linked package name can resolve to its selected entry file. Explicit virtual paths like `r1/src/price.ts` also work. A `.js` import can resolve to the corresponding `.ts` source. Use `import type` for type-only dependencies.

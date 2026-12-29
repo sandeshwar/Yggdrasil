@@ -47,7 +47,12 @@ export class AdapterTarget {
   private sequence = 0;
   private threads: Thread[] = [];
   private points: Point[] = [];
-  private earlyStop?: Body;
+  private earlyStop?: { reason: string; preferred?: number };
+  private suspended = new Set<number>();
+  // Until the threads reply arrives, remember any exceptions to an all-stop.
+  private resumedWhileListing?: Set<number>;
+  private allStopped = false;
+  private focus?: number;
   private resolving = false;
   constructor(
     readonly project: Project,
@@ -107,7 +112,7 @@ export class AdapterTarget {
       this.publish({ status: 'attached' });
       const first = this.earlyStop;
       this.earlyStop = undefined;
-      if (first && !this.closed) this.receive('stopped', first);
+      if (first && !this.closed) this.resolveStop(first.reason, first.preferred);
     } catch (error) {
       this.close('Could not attach. Check the trusted local adapter and target.');
       throw error;
@@ -148,35 +153,75 @@ export class AdapterTarget {
         this.publish();
       }
     }
+    // A stopped thread can exit without a continued event. Retire it
+    // before a pending stack or a later partial resume can select it again.
+    if (event === 'thread' && body.reason === 'exited' && validId(body.threadId)) {
+      if (this.suspended.has(body.threadId) || this.resumedWhileListing) this.releaseThread(body.threadId);
+      return;
+    }
     if (event === 'continued') {
-      this.earlyStop = undefined;
-      if (this.state.status !== 'connecting') this.running();
+      if (body.allThreadsContinued === false && validId(body.threadId)) this.releaseThread(body.threadId);
+      else this.running();
     }
     if (event === 'stopped') {
+      const preferred = validId(body.threadId) ? body.threadId : undefined;
+      const reason = label(body.reason, 50) || 'Pause';
+      this.allStopped = body.allThreadsStopped === true;
+      if (this.allStopped) this.resumedWhileListing = new Set();
+      if (preferred !== undefined) {
+        this.resumedWhileListing?.delete(preferred);
+        if (!this.suspended.has(preferred) && this.suspended.size >= 64)
+          this.suspended.delete(this.suspended.values().next().value!);
+        this.suspended.add(preferred);
+      }
       if (this.state.status === 'connecting') {
-        this.earlyStop = {
-          reason: body.reason,
-          threadId: body.threadId,
-          allThreadsStopped: body.allThreadsStopped,
-        };
+        this.earlyStop = { reason, preferred };
         return;
       }
-      const seq = ++this.sequence;
-      this.resolving = true;
-      void this.stopped(body, seq)
-        .catch(() => {
-          if (seq === this.sequence) this.close('Could not read the stopped threads.');
-        })
-        .finally(() => {
-          if (seq === this.sequence) this.resolving = false;
-        });
+      this.resolveStop(reason, preferred);
+    }
+  }
+  private resolveStop(reason: string, preferred?: number, refresh = true) {
+    const seq = ++this.sequence;
+    this.resolving = true;
+    this.focus = undefined;
+    void this.stopped(reason, preferred, seq, refresh)
+      .catch(() => {
+        if (seq === this.sequence) this.close('Could not read the stopped threads.');
+      })
+      .finally(() => {
+        if (seq === this.sequence) this.resolving = false;
+      });
+  }
+  private releaseThread(id: number) {
+    this.allStopped = false;
+    this.suspended.delete(id);
+    if (this.resumedWhileListing) {
+      if (!this.resumedWhileListing.has(id) && this.resumedWhileListing.size >= 1024)
+        return this.close('Too many thread changes while reading the stop.');
+      this.resumedWhileListing.add(id);
+      return;
+    }
+    if (!this.suspended.size) return this.running();
+    if (this.focus === id) {
+      // Invalidate the resumed thread's pending stack, even if it arrives last.
+      this.resolveStop('Paused thread', undefined, false);
+    } else if (!this.resolving && this.state.pause?.threads?.allStopped) {
+      const pause = this.state.pause;
+      this.publish({ pause: { ...pause, threads: { ...pause.threads!, allStopped: false } } });
     }
   }
   private running() {
     this.sequence++;
     this.threads = [];
+    this.suspended.clear();
+    this.resumedWhileListing = undefined;
+    this.earlyStop = undefined;
+    this.focus = undefined;
+    this.allStopped = false;
     this.resolving = false;
-    this.publish({ status: 'attached', pause: undefined, notice: undefined });
+    if (this.state.status !== 'connecting')
+      this.publish({ status: 'attached', pause: undefined, notice: undefined });
   }
   private async list(preferred?: number) {
     const { threads } = await this.socket!.send('threads');
@@ -198,13 +243,23 @@ export class AdapterTarget {
     const reply = await this.socket!.send('stackTrace', { threadId: thread.id, startFrame: 0, levels: 64 });
     return stack(this.project, this.state.adapter!, reply, () => seq === this.sequence);
   }
-  private async stopped(body: Body, seq: number) {
-    const preferred = validId(body.threadId) ? body.threadId : undefined;
-    const threads = await this.list(preferred);
+  private async stopped(reason: string, preferred: number | undefined, seq: number, refresh: boolean) {
+    const threads = refresh ? await this.list(preferred) : this.threads;
     if (seq !== this.sequence) return;
     this.threads = threads;
-    const selected = preferred === undefined ? 0 : threads.findIndex((t) => t.id === preferred);
-    const reason = label(body.reason, 50) || 'Pause';
+    if (this.resumedWhileListing) {
+      const resumed = this.resumedWhileListing;
+      this.suspended = new Set(threads.filter((t) => !resumed.has(t.id)).map((t) => t.id));
+      this.resumedWhileListing = undefined;
+    } else if (preferred === undefined && !this.suspended.size && refresh) {
+      this.suspended.add(threads[0].id);
+    }
+    const selected =
+      preferred !== undefined && this.suspended.has(preferred)
+        ? threads.findIndex((t) => t.id === preferred)
+        : threads.findIndex((t) => this.suspended.has(t.id));
+    if (selected < 0) return this.running();
+    this.focus = threads[selected].id;
     const id = (this.state.stops[this.state.stops.length - 1]?.id ?? 0) + 1;
     let notice: string | undefined;
     const { frames, hidden } = await this.frames(selected, seq).catch(() => {
@@ -221,7 +276,7 @@ export class AdapterTarget {
         reason,
         frames,
         hidden,
-        threads: { selected, names: threads.map((t) => t.name), allStopped: body.allThreadsStopped === true },
+        threads: { selected, names: threads.map((t) => t.name), allStopped: this.allStopped },
       },
       stops: [...this.state.stops.slice(-39), { id, reason, top }],
     });
@@ -250,7 +305,8 @@ export class AdapterTarget {
           )
             throw new Error(stale);
           const next = await this.frames(req.index, seq);
-          if (seq !== this.sequence) throw new Error(stale);
+          if (seq !== this.sequence || !this.allStopped) throw new Error(stale);
+          this.focus = this.threads[req.index].id;
           this.publish({
             notice: undefined,
             pause: { ...pause, ...next, threads: { ...pause.threads, selected: req.index } },
@@ -263,8 +319,11 @@ export class AdapterTarget {
         case 'stepOut': {
           if (!pause?.threads || req.stop !== pause.id) throw new Error(stale);
           const selected = this.threads[pause.threads.selected];
-          await this.socket.send(methods[req.kind], { threadId: selected.id });
-          if (seq === this.sequence) this.running();
+          const result = await this.socket.send(methods[req.kind], { threadId: selected.id });
+          if (seq === this.sequence) {
+            if (result.allThreadsContinued === false) this.releaseThread(selected.id);
+            else this.running();
+          }
           return;
         }
         case 'add':

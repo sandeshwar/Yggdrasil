@@ -141,3 +141,81 @@ it('scrubs from oldest to newest and compares the selected revision against its 
   fireEvent.click(screen.getByText('Compare to latest shown'));
   expect(compare).toHaveBeenCalledWith(parent, hash);
 });
+
+it('tracks the selected timeline hash across saves and new commits until it leaves the window', async () => {
+  const commit = (hash: string, parent: string, subject: string): TimelineCommit => ({
+    hash,
+    parent,
+    subject,
+    author: 'Editor',
+    date: '2026-01-02T00:00:00Z',
+    files: [],
+    additions: 1,
+    deletions: 0,
+  });
+  const newer = 'd'.repeat(40);
+  let commits = [commit(hash, parent, 'Latest'), commit(parent, fork, 'Selected')];
+  vi.stubGlobal('yggdrasil', {
+    query: async () => ({
+      head: commits[0]?.hash ?? newer,
+      commits,
+      skipped: 0,
+      truncated: false,
+      shallow: false,
+    }),
+  });
+  const compare = vi.fn();
+  const session = workspace();
+  const show = (revision: number, project = workspace()) => {
+    continueWorkspace(session, project);
+    return (
+      <IndexRevision.Provider value={revision}>
+        <Timeline workspace={project} compare={compare} go={vi.fn()} />
+      </IndexRevision.Provider>
+    );
+  };
+  const view = render(show(1));
+  fireEvent.click(await screen.findByLabelText('Previous commit'));
+  for (const revision of [2, 3]) {
+    if (revision === 3) commits = [commit(newer, hash, 'New tip'), ...commits];
+    view.rerender(show(revision));
+    await screen.findByText('Selected');
+    fireEvent.click(screen.getByText('Compare revision'));
+    expect(compare).toHaveBeenLastCalledWith(fork, parent);
+  }
+  const restored = commits;
+  commits = [];
+  view.rerender(show(4));
+  await screen.findByText('No comparable changes in this window');
+  commits = restored;
+  view.rerender(show(5));
+  await screen.findByText('New tip');
+  fireEvent.click(screen.getByText('Compare revision'));
+  expect(compare).toHaveBeenLastCalledWith(hash, newer);
+  fireEvent.click(screen.getByLabelText('Previous commit'));
+  fireEvent.click(screen.getByLabelText('Previous commit'));
+  commits = commits.slice(0, 2);
+  view.rerender(show(6));
+  await screen.findByText('New tip');
+  fireEvent.click(screen.getByText('Compare revision'));
+  expect(compare).toHaveBeenLastCalledWith(hash, newer);
+  fireEvent.click(screen.getByLabelText('Previous commit'));
+  view.unmount();
+  render(<Timeline workspace={workspace()} compare={compare} go={vi.fn()} />);
+  expect(await screen.findByText('New tip')).toBeVisible();
+});
+
+it('keeps the applied working range across navigation while a reload is pending', async () => {
+  const project = workspace();
+  const query = vi.fn(async () => new Promise<never>(() => {}));
+  vi.stubGlobal('yggdrasil', { query });
+  const show = () => <Review desktop workspace={project} go={vi.fn()} />;
+  const view = render(show());
+  fireEvent.click(screen.getByText('Unstaged'));
+  fireEvent.change(screen.getByLabelText('Review folder'), { target: { value: 'src/' } });
+  fireEvent.click(screen.getByText('Reload changes'));
+  view.unmount();
+  render(show());
+  expect(screen.getByLabelText('Review folder')).toHaveValue('src');
+  expect(screen.getByText('Unstaged')).toHaveAttribute('aria-pressed', 'true');
+});

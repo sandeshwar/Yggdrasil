@@ -58,8 +58,9 @@ export function describeCatalog(db: DatabaseSync, id: string, read: (path: strin
       };
       const seen = new Set<string>();
       for (const table of [
-        raw.dependencies,
+        // npm lets optional dependencies override a duplicate runtime range.
         raw.optionalDependencies,
+        raw.dependencies,
         raw.peerDependencies,
         raw.devDependencies,
       ]) {

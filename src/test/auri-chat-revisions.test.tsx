@@ -187,3 +187,38 @@ it('previews and sends the pinned line without graph evidence, independently of 
   await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
   expect(ask.mock.calls[1][0]).toMatchObject({ pinnedLine: 47, start: 38, excerpt: 'return 42;' });
 });
+
+it.each(['before', 'after'])(
+  'expires the edit but retains the reply when reindexed %s the provider reply',
+  async (order) => {
+    const { ask, update } = await openChat();
+    let finish!: (answer: Answer) => void;
+    ask.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    fireEvent.click(send());
+    if (order === 'before') update();
+    await act(async () =>
+      finish({
+        answer: 'Suggested change',
+        findings: [],
+        suggestion: {
+          id: 'price',
+          path: pin.path,
+          reason: 'Update amount',
+          diff: { rows: [], additions: 1, deletions: 1, truncated: false },
+        },
+      }),
+    );
+    const apply = await screen.findByText('Apply edit…');
+    if (order === 'after') {
+      expect(apply).toBeEnabled();
+      update();
+    }
+    expect(apply).toBeDisabled();
+    expect(screen.getByText(/Review the current source and ask again/)).toBeVisible();
+    expect(screen.getByText('Suggested change')).toBeInTheDocument();
+  },
+);

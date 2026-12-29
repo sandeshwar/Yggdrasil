@@ -5,6 +5,8 @@ import os from 'node:os';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { validateRequest, parseAnswer, askProvider } from '../main/assistant/provider.js';
 import { commitEdit, prepareEdit } from '../main/assistant/edits.js';
+import { chatGPT } from '../main/assistant/chatgpt.js';
+import { providers } from '../shared/model.js';
 import { AssistantController } from '../main/assistant/controller.js';
 import type { Session } from '../main/session.js';
 import { WorkspaceIndex } from '../main/core/index.js';
@@ -236,4 +238,117 @@ it('finds repeated code with source evidence in both index modes', async () => {
   } finally {
     index.close();
   }
+});
+
+describe('Auri evidence revisions', () => {
+  const attachments = [
+    { path: 'factor.ts', start: 1, text: 'export const factor=2;' },
+    { path: 'unit.ts', start: 1, text: 'export const unit="USD";' },
+  ];
+  function setup(duringRead = false) {
+    const root = temp();
+    const file = path.join(root, req.path);
+    fs.writeFileSync(file, req.excerpt);
+    const session = {
+      project: { id: req.workspace },
+      root,
+      indexRevision: 1,
+      updating: false,
+      status: () => ({ updating: session.updating }),
+      query: async (q: { type: string; path: string }) => {
+        if (q.type === 'detail') return { lines: 1 };
+        if (q.path === attachments[1].path && duringRead) session.indexRevision++;
+        if (q.path === attachments[0].path && session.indexRevision > 1) return ['export const factor=99;'];
+        return [attachments.find((item) => item.path === q.path)?.text ?? req.excerpt];
+      },
+    };
+    const confirm = vi.fn(async () => true);
+    const assistant = new AssistantController(() => session as unknown as Session, confirm);
+    return { assistant, session, confirm, file };
+  }
+  it.each(['chat', 'investigation'])('blocks mixed revisions before sending %s', async (kind) => {
+    const { assistant, confirm } = setup(true);
+    const fetch = mockModel();
+    const request =
+      kind === 'chat'
+        ? assistant.ask({ ...req, attachments })
+        : assistant.inquire({
+            workspace: req.workspace,
+            connection: req,
+            question: 'Explain',
+            excerpts: attachments,
+          });
+    await expect(request).rejects.toThrow(/Evidence changed/);
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(assistant.write('forged', false)).rejects.toThrow(/No matching edit/);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+  it('rechecks after the provider waits for a token and before sending any source', async () => {
+    const { assistant, session } = setup();
+    const fetch = mockModel();
+    const token = vi.spyOn(chatGPT, 'token').mockImplementationOnce(async () => {
+      session.indexRevision++;
+      return 'fixture';
+    });
+    try {
+      await expect(
+        assistant.ask({ ...req, attachments, provider: 'chatgpt', endpoint: providers.chatgpt.endpoint }),
+      ).rejects.toThrow(/Evidence changed/);
+      expect(token).toHaveBeenCalledOnce();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      token.mockRestore();
+    }
+  });
+  it('does not transmit evidence while a reconciliation is still pending after token renewal', async () => {
+    const { assistant, session } = setup();
+    const fetch = mockModel();
+    const token = vi.spyOn(chatGPT, 'token').mockImplementationOnce(async () => {
+      session.updating = true;
+      return 'fixture';
+    });
+    try {
+      await expect(
+        assistant.ask({ ...req, attachments, provider: 'chatgpt', endpoint: providers.chatgpt.endpoint }),
+      ).rejects.toThrow(/indexing/);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      token.mockRestore();
+    }
+  });
+  it('holds a single-file write during an unfinished scan and permits retry after no change', async () => {
+    const { assistant, session, confirm, file } = setup();
+    mockModel();
+    const { suggestion } = await assistant.ask({ ...req, attachments });
+    confirm.mockImplementationOnce(async () => {
+      session.updating = true;
+      return true;
+    });
+    await expect(assistant.write(suggestion!.id, false)).rejects.toThrow(/indexing/);
+    expect(fs.readFileSync(file, 'utf8')).toBe(req.excerpt);
+    session.updating = false;
+    expect(await assistant.write(suggestion!.id, false)).toBe(true);
+  });
+  it('rejects edits returned after the attachments were superseded', async () => {
+    const { assistant, session } = setup();
+    const fetch = mockModel();
+    const respond = fetch.getMockImplementation()!;
+    fetch.mockImplementationOnce(async () => {
+      session.indexRevision++;
+      return respond();
+    });
+    await expect(assistant.ask({ ...req, attachments })).rejects.toThrow(/Evidence changed/);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+  it('preserves the original evidence revision through native approval', async () => {
+    const { assistant, session, confirm, file } = setup();
+    mockModel();
+    const { suggestion } = await assistant.ask({ ...req, attachments });
+    confirm.mockImplementationOnce(async () => {
+      session.indexRevision++;
+      return true;
+    });
+    await expect(assistant.write(suggestion!.id, false)).rejects.toThrow(/Evidence changed/);
+    expect(fs.readFileSync(file, 'utf8')).toBe(req.excerpt);
+  });
 });

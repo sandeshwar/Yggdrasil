@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantBridge } from '../shared/assistant';
 import type { Diagnosis, LabBridge } from '../shared/diagnosis';
 import type { IndexStatus, Workspace } from '../shared/platform';
+import { diagnosisEditor, type Editor } from '../renderer/assistant/diagnosisEditor';
 import { DiagnosisPanel } from '../renderer/assistant/Diagnosis';
 
 const workspace: Workspace = {
@@ -68,9 +69,9 @@ async function panel(previewTarget = query) {
     lastEdit: vi.fn(),
     inquire: vi.fn(),
   } satisfies AssistantBridge;
-  const result = render(
+  const view = (updated: number) => (
     <DiagnosisPanel
-      workspace={workspace}
+      workspace={{ ...workspace, summary: { ...workspace.summary, updated } }}
       initial={{ question: 'Price?', samples: [] }}
       previewTarget={previewTarget}
       lab={lab}
@@ -81,14 +82,19 @@ async function panel(previewTarget = query) {
       line={1}
       back={vi.fn()}
       refresh={vi.fn()}
-    />,
+    />
   );
+  const result = render(view(1));
+  const refreshPrimary = (updated: number) =>
+    act(async () => {
+      result.rerender(view(updated));
+    });
   await screen.findByText('Add excerpt', {}, { timeout: 6000 });
   const update = (alias = 'r1', total = 1, id = workspace.id) =>
     act(async () => {
       notify({ id, enabled: true, limited: false, watching: 2, linked: { alias, total } });
     });
-  return { lab, bridge, update, unsubscribe, unmount: result.unmount };
+  return { lab, bridge, update, refreshPrimary, unsubscribe, unmount: result.unmount };
 }
 function selectDraft() {
   fireEvent.click(allow());
@@ -97,7 +103,7 @@ function selectDraft() {
 }
 
 async function projectPanel() {
-  const { lab, bridge } = await panel({ ...query, repo: 'r0' });
+  const { lab, bridge, refreshPrimary, update } = await panel({ ...query, repo: 'r0' });
   fireEvent.click(allow());
   fireEvent.click(screen.getByText('Add excerpt'));
   lab.diagnose.mockResolvedValue({
@@ -119,8 +125,30 @@ async function projectPanel() {
     act(async () => {
       fireEvent.click(screen.getByText('Review project checks…'));
     });
-  return { lab, bridge, check, apply };
+  return { lab, bridge, check, apply, refreshPrimary, update };
 }
+
+it('expires a passing verdict on a new primary revision without disrupting an idle refresh', async () => {
+  const { apply, refreshPrimary } = await projectPanel();
+  await refreshPrimary(1);
+  expect(apply).toBeEnabled();
+  await refreshPrimary(2);
+  expect(apply).toBeDisabled();
+  expect(screen.getByText('Run isolated check')).toBeDisabled();
+  expect(screen.queryByText(/The check reproduced the bug/)).toBeNull();
+});
+
+it('expires a primary verdict when a linked package mapping changes, even outside the selected files', async () => {
+  const { lab, update, apply } = await projectPanel();
+  lab.list.mockResolvedValueOnce([primary, { ...library, files: 4 }]);
+  await update();
+  expect(apply).toBeEnabled();
+  lab.list.mockResolvedValueOnce([primary, { ...library, packageName: 'prices', entry: 'price.js' }]);
+  await update();
+  expect(apply).toBeDisabled();
+  expect(screen.getByText('Run isolated check')).toBeDisabled();
+  expect(screen.queryByText(/The check reproduced the bug/)).toBeNull();
+});
 
 it('keeps Apply enabled after project preflight errors and declined confirmation', async () => {
   const { lab, check, apply } = await projectPanel();
@@ -282,5 +310,150 @@ describe('Auri linked source updates', () => {
     fireEvent.click(screen.getByText('Revise investigation'));
     expect(draft()).toHaveValue('manual draft');
     expect(bridge.apply).not.toHaveBeenCalled();
+  });
+});
+
+describe('diagnosis editor transitions', () => {
+  it.each(['r0', 'r1'])('protects a handwritten %s revision when replacing the excerpt', async (repo) => {
+    const { lab, update, refreshPrimary } = await panel({ ...query, repo });
+    const revision = () => screen.getByLabelText('Local revision for ' + repo + '/price.ts');
+    fireEvent.click(allow());
+    fireEvent.click(screen.getByText('Add excerpt'));
+    fireEvent.change(revision(), { target: { value: 'price = 400' } });
+    await refreshPrimary(1);
+    expect(screen.queryByText('Compare current lines')).toBeNull();
+    lab.source.mockResolvedValue([updated]);
+    if (repo === 'r0') await refreshPrimary(2);
+    else await update();
+    fireEvent.click(screen.getByText('Compare current lines'));
+    await screen.findByText(/keeps your local revision/);
+    fireEvent.click(allow());
+    fireEvent.click(screen.getByText('Replace excerpt'));
+    expect(revision()).toHaveValue('price = 400');
+    expect(screen.queryByText('Compare current lines')).toBeNull();
+
+    if (repo === 'r0') await refreshPrimary(3);
+    else await update();
+    fireEvent.click(screen.getByText('Compare current lines'));
+    await screen.findByText('Current source');
+    fireEvent.change(screen.getByLabelText('Start'), { target: { value: 2 } });
+    lab.source.mockResolvedValue(['another line']);
+    fireEvent.click(screen.getByText('Reload'));
+    const discard = await screen.findByLabelText(/Discard my local revision/);
+    const replace = screen.getByText('Replace excerpt');
+    expect(replace).toBeDisabled();
+    fireEvent.click(discard);
+    expect(replace).toBeEnabled();
+    fireEvent.change(revision(), { target: { value: 'newer draft' } });
+    expect(replace).toBeDisabled();
+    expect(revision()).toHaveValue('newer draft');
+    fireEvent.click(discard);
+    fireEvent.click(allow());
+    fireEvent.click(replace);
+    expect(revision()).toHaveValue('another line');
+  });
+
+  it.each(['r0', 'r1'])(
+    'ties baseline outcomes to the selected %s revision, including late replies',
+    async (repo) => {
+      const { lab, update, refreshPrimary } = await panel({ ...query, repo });
+      fireEvent.click(screen.getByText('Add excerpt'));
+      fireEvent.change(screen.getByLabelText('Regression probe'), { target: { value: 'assert(false)' } });
+      const baseline: Diagnosis = {
+        summary: '',
+        evidence: [],
+        checks: [],
+        baseline: { status: 'failed', message: 'Original probe failed', diagnostics: [] },
+      };
+      lab.diagnose.mockResolvedValueOnce(baseline);
+      fireEvent.click(screen.getByText('Test original locally'));
+      await screen.findByText('Original probe failed');
+      const refresh = (revision: number) => (repo === 'r0' ? refreshPrimary(revision) : update());
+      await refresh(2);
+      expect(screen.queryByText('Original probe failed')).toBeNull();
+      let finish!: (data: Diagnosis) => void;
+      lab.diagnose.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      fireEvent.click(screen.getByText('Test original locally'));
+      await refresh(3);
+      await act(async () => finish(baseline));
+      expect(screen.queryByText('Original probe failed')).toBeNull();
+    },
+  );
+
+  it('clears verification on edit and ignores late verdicts for the previous plan', () => {
+    const file = { repo: 'r0', path: 'price.ts', start: 1, text: initial, editable: true, index: 1 };
+    const result: Diagnosis = {
+      summary: 'price',
+      evidence: [],
+      checks: [],
+      plan: {
+        id: 'one',
+        changes: [
+          {
+            path: 'r0/price.ts',
+            reason: 'price',
+            revision: updated,
+            diff: { rows: [], additions: 1, deletions: 1, truncated: false },
+          },
+        ],
+      },
+    };
+    const results = {
+      before: { status: 'failed' as const, message: '', diagnostics: [] },
+      after: { status: 'passed' as const, message: '', diagnostics: [] },
+    };
+    const state: Editor = { drafts: [file], result, results, project: 'interrupted' };
+    const edited = diagnosisEditor(state, { type: 'proposalEdited' });
+    expect(edited).toEqual({ drafts: [{ ...file, revision: updated }] });
+    const second = diagnosisEditor(edited, {
+      type: 'proposalReceived',
+      result: { ...result, plan: { id: 'two', changes: [] } },
+      revision: 'new',
+    });
+    expect(diagnosisEditor(second, { type: 'verificationFinished', id: 'one', results })).toBe(second);
+    expect(diagnosisEditor(second, { type: 'projectFinished', id: 'one', project: 'interrupted' })).toBe(
+      second,
+    );
+    expect(diagnosisEditor(second, { type: 'verificationFinished', id: 'two', results }).results).toBe(
+      results,
+    );
+  });
+
+  it('removes obsolete trace destinations and ignores a delayed result after refresh', async () => {
+    const { lab, update, refreshPrimary } = await panel();
+    const trace = (target: string) => ({
+      results: [],
+      partial: false,
+      links: [{ from: 'r0', path: 'order.js', line: 1, specifier: 'billing', to: 'r1', target }],
+    });
+    lab.search.mockResolvedValue(trace('old.js'));
+    const search = screen.getByText('Trace locally');
+    fireEvent.click(search);
+    await screen.findByText('r1/old.js');
+    await refreshPrimary(2);
+    expect(screen.queryByText('r1/old.js')).toBeNull();
+    let release!: (value: ReturnType<typeof trace>) => void;
+    lab.search.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    fireEvent.click(search);
+    await update();
+    await act(async () => release(trace('old.js')));
+    expect(screen.queryByText('r1/old.js')).toBeNull();
+    lab.search.mockResolvedValue(trace('current.js'));
+    fireEvent.click(search);
+    fireEvent.click(await screen.findByText('r1/current.js'));
+    await act(async () => {});
+    expect(lab.source).toHaveBeenLastCalledWith('shop', 'r1', 'current.js', 1, 60);
+    await update();
+    expect(screen.queryByRole('button', { name: 'r1/current.js' })).toBeNull();
   });
 });

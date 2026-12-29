@@ -1,3 +1,4 @@
+import { readFailure } from '../../shared/discovery.js';
 import { posix as path } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ChangeSet, Progress, Summary } from '../../shared/platform.js';
@@ -71,9 +72,21 @@ function folders(db: DatabaseSync, paths: readonly string[]) {
   }
 }
 
+// Some language plugins read their first manifest long after the resolver
+// was built. Bind their reads to the transaction currently doing the work.
+class ScanResolver {
+  read?: (path: string) => string | undefined;
+  readonly resolve: ReturnType<typeof createResolver>;
+  constructor(paths: string[]) {
+    this.resolve = createResolver(paths, (file) =>
+      configName.test(path.basename(file)) ? this.read?.(file) : undefined,
+    );
+  }
+}
+
 export type IncrementalState = {
   changes?: ChangeSet;
-  resolver?: ReturnType<typeof createResolver>;
+  resolver?: ScanResolver;
   generation?: number;
   watch?: (directory: string) => void;
   begin?: () => void;
@@ -200,7 +213,9 @@ export function scan(
         let source: string;
         try {
           source = readText(root, file.path, file.stamp);
-        } catch {
+        } catch (error) {
+          const warning = readFailure(file.path, error);
+          if (warning) warn(stats, warning);
           stats.skipped++;
           continue;
         }
@@ -270,9 +285,9 @@ export function scan(
       );
     }
     if (topologyChanged || changed) {
-      const resolve = (resolver ??= createResolver(paths, (file) =>
-        configName.test(path.basename(file)) ? readManifest(file) : undefined,
-      ));
+      resolver ??= new ScanResolver(paths);
+      resolver.read = readManifest;
+      const { resolve } = resolver;
       const update = db.prepare('UPDATE dependencies SET target=? WHERE rowid=?');
       const all = topologyChanged || configChanged;
       const select = db.prepare(
@@ -338,11 +353,14 @@ export function scan(
     db.prepare('UPDATE metadata SET summary=?').run(JSON.stringify(summary));
     db.exec('COMMIT');
     state.changes = changes.total ? changes : undefined;
+    if (resolver) resolver.read = undefined;
     state.resolver = resolver;
     state.generation = summary.updated;
     if (!patch) state.end?.();
     return summary;
   } catch (error) {
+    // A lazy plugin may have initialized from an uncommitted manifest.
+    state.resolver = undefined;
     db.exec('ROLLBACK');
     throw error;
   }

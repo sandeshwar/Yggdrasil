@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { PAGE_SIZE, type Entry } from '../../shared/platform.js';
 import { suites, type Suite, type ProjectChecks, type ProjectRun } from '../../shared/projectChecks.js';
 import type { Session } from '../session.js';
+import { pinRevision } from './snapshot.js';
 import type { Change } from './edits.js';
 
 const fileLimit = 4000;
@@ -35,12 +36,19 @@ export function eligible(path: string) {
 type Version = [string, string][];
 // Ask the existing worker for indexed, stamp-checked text. Neither test
 // containers nor the model can name paths or request additional files.
-export async function projectSnapshot(session: Session, changes: Change[], signal: AbortSignal) {
-  const revision = session.indexRevision;
-  const checkRevision = () => {
-    if (session.indexRevision !== revision)
-      throw new Error('The project index changed while collecting files. Retry the project check.');
-  };
+function pinProject(session: Session) {
+  return pinRevision(
+    session,
+    undefined,
+    'The project index changed. Review the proposal and retry the project check.',
+  );
+}
+export async function projectSnapshot(
+  session: Session,
+  changes: Change[],
+  signal: AbortSignal,
+  checkRevision = pinProject(session),
+) {
   const folders = [''];
   const before: Version = [],
     after: Version = [];
@@ -241,7 +249,8 @@ export async function projectChecks(
   );
   if (!binary || !existsSync('/var/run/docker.sock'))
     throw new Error('Start a local Docker daemon and install the Docker CLI.');
-  const { before, after } = await projectSnapshot(session, changes, signal);
+  const checkRevision = pinProject(session);
+  const { before, after } = await projectSnapshot(session, changes, signal, checkRevision);
   signal.throwIfAborted();
   const config = await mkdtemp(join(tmpdir(), 'auri-docker-'));
   try {
@@ -272,8 +281,10 @@ export async function projectChecks(
         ' indexed JS, TS and JSON files from the current project. Tests may read these files and print sensitive data. Use trusted images and projects only.',
       'No host mounts or external network. Logs stay local. No edits will be saved.',
     ].join('\n\n');
+    checkRevision();
     if (!(await confirm(detail))) return null;
     const run = async (source: Version) => {
+      checkRevision();
       signal.throwIfAborted();
       const name = 'auri-' + randomUUID();
       try {
@@ -287,6 +298,7 @@ export async function projectChecks(
     };
     const original = await run(before);
     const proposed = await run(after);
+    checkRevision();
     return { image: id, suite, count: before.length, before: original, after: proposed };
   } finally {
     await rm(config, { recursive: true, force: true });

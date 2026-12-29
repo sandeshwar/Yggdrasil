@@ -64,6 +64,9 @@ function hasAsync(node: ts.Node): boolean {
     node.kind === ts.SyntaxKind.AsyncKeyword ||
     node.kind === ts.SyntaxKind.ImportKeyword ||
     (ts.isIdentifier(node) && node.text === 'Promise') ||
+    (ts.isElementAccessExpression(node) &&
+      ts.isStringLiteralLike(node.argumentExpression) &&
+      node.argumentExpression.text === 'Promise') ||
     !!ts.forEachChild(node, hasAsync)
   );
 }
@@ -110,6 +113,26 @@ function __auriAt(fn, site) {
 export { __auriCount, __auriFailure, __auriSite, __auriVisit };
 `;
 
+// QuickJS needs its own Promise intrinsic to evaluate ES modules. Hide the
+// guest-facing constructor before any imports run. Also block dynamic code
+// compilation, which would bypass the syntax checks on loaded modules.
+// Keep this flag in a guest closure so catching a denial cannot turn it into
+// a pass. No host callbacks, error details or guest objects cross the boundary.
+const synchronousOnly = `
+(() => {
+  let blocked = 0;
+  const deny = () => { blocked = 1; throw null; };
+  Object.defineProperty(globalThis, 'Promise', { get: deny, configurable: false });
+  globalThis.eval = deny;
+  for (const proto of [Function.prototype, Object.getPrototypeOf(function*(){})]) {
+    const guarded = new Proxy(proto.constructor, { apply: deny, construct: deny });
+    Object.defineProperty(proto, 'constructor', { value: guarded });
+    if (proto === Function.prototype) globalThis.Function = guarded;
+  }
+  return () => blocked;
+})()
+`;
+
 async function execute(
   input: VerificationInput,
   modules: Map<string, string>,
@@ -133,6 +156,13 @@ async function execute(
       (name) => {
         const code = modules.get(name);
         if (code === undefined) return { error: new Error('Missing import') };
+        // A discarded, already rejected promise leaves neither a pending
+        // job nor a rejected module namespace. Enforce the synchronous subset
+        // for every loaded implementation, including transitive imports.
+        if (hasAsync(ts.createSourceFile(name, code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS))) {
+          importError = 'Use synchronous modules without async functions, promises or dynamic imports.';
+          return { error: new Error('Unsupported asynchronous module') };
+        }
         unseen.delete(name);
         if (input.baselineTargets?.includes(name)) loadedEditable = true;
         return code || 'export {}';
@@ -151,10 +181,22 @@ async function execute(
       },
     );
     const coverage = '\nexport const __auriReached = __auriVisits[' + (target?.site ?? 0) + '] || 0;';
+    const guard = vm.evalCode(synchronousOnly, ':setup:', { type: 'global' });
+    if (guard.error) {
+      guard.dispose();
+      return error('Could not initialize isolated verification.');
+    }
     const result = vm.evalCode(harness + probe + coverage, ':probe:', { type: 'module' });
     try {
       if (timedOut || performance.now() >= deadline) return error('The isolated run exceeded 350 ms.');
       if (importError) return error(importError);
+      const blocked = vm.callFunction(guard.value, vm.undefined);
+      try {
+        if (blocked.error || vm.getNumber(blocked.value) !== 0)
+          return error('Use synchronous modules without promises or dynamic code generation.');
+      } finally {
+        blocked.dispose();
+      }
       if (result.error)
         return error(
           'The module or probe threw an exception, used unsupported syntax or exceeded a runtime limit.',
@@ -214,6 +256,7 @@ async function execute(
       };
     } finally {
       result.dispose();
+      guard.dispose();
     }
   } finally {
     vm.dispose();

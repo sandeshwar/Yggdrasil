@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { File, CodeXml, Brain, Search, Terminal, TextSearch, ArrowDownLeft } from 'lucide-react';
 import type { Hit, SearchMode } from '../shared/platform';
 import { RESULT_LIMIT } from '../shared/platform';
-import { api, message, Modal, base, Pending, useQuery, FileMark } from './ui';
+import { api, useIndexRead, Modal, base, Pending, useQuery, FileMark } from './ui';
 
 export function parseFrames(text: string) {
   const frames: { file: string; line: number }[] = [];
@@ -83,8 +83,8 @@ export function Finder({
   const [index, pick] = useState(0);
   const active = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  const [frames, update] = useState<{ result: Hit[]; missing: number; error?: string }>();
   const stack = mode === 'stack';
+  const { data: frames, error: frameError } = useIndexRead(stack ? input : null, resolveFrames, 260);
   const suffix = mode === 'files' ? input.match(/:(\d+)(?::\d+)?$/) : null;
   const query = suffix ? input.slice(0, -suffix[0].length) : input;
   const meaning = mode === 'semantic';
@@ -106,26 +106,6 @@ export function Finder({
         ? semantic.data?.hits
         : []
       : data;
-  useEffect(() => {
-    if (!stack) return;
-    let live = true;
-    const timer = setTimeout(
-      () =>
-        resolveFrames(input, () => live).then(
-          (r) => {
-            if (live) update(r);
-          },
-          (e) => {
-            if (live) update({ result: [], missing: 0, error: message(e) });
-          },
-        ),
-      260,
-    );
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [input, stack]);
   useEffect(() => {
     active.current?.scrollIntoView?.({ block: 'nearest' });
   }, [index, hits]);
@@ -171,7 +151,6 @@ export function Finder({
                     pick(0);
                     if (m === 'stack' || stack) {
                       set(m === 'stack' ? stackText : '');
-                      update(undefined);
                     }
                   }}
                 >
@@ -195,7 +174,6 @@ export function Finder({
             onChange={(e) => {
               saveStack(e.target.value);
               set(e.target.value);
-              update(undefined);
               pick(0);
             }}
           />
@@ -226,13 +204,12 @@ export function Finder({
         )}
         <div className="hits scroll">
           {!hits ? (
-            <Pending error={meaning ? semantic.error : error} />
+            <Pending error={stack ? frameError : meaning ? semantic.error : error} />
           ) : hits.length === 0 ? (
             <div className="empty">
               {(meaning &&
                 (!phrase || /^in:/.test(phrase)) &&
                 'Search file names and definitions by meaning. Try “in:src login sessions” to narrow the results.') ||
-                (stack && frames?.error) ||
                 (stack
                   ? 'No matching frames yet'
                   : mode === 'text' && query.length < 3

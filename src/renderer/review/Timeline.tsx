@@ -1,3 +1,4 @@
+import { sessionStore } from '../session';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ChevronLeft, ChevronRight, History } from 'lucide-react';
 import { validRef } from '../../shared/review';
@@ -10,7 +11,7 @@ import './timeline.css';
 type Controls = { go: Go; compare: (base: string, head: string) => void };
 const stamp = (commit: TimelineCommit) => commit.date.slice(0, 10);
 const title = (commit: TimelineCommit) => stamp(commit) + ' · ' + commit.author + ' · ' + commit.subject;
-const ranges = new WeakMap<Workspace, { head: string; limit: number; hash?: string }>();
+const ranges = sessionStore<{ head: string; limit: number; hash?: string }>();
 
 export function Timeline({ workspace, go, compare }: Controls & { workspace: Workspace }) {
   const [inputs, edit] = useState(() => ranges.get(workspace) ?? { head: 'HEAD', limit: 40 });
@@ -80,6 +81,9 @@ function HistoryWindow({
   compare,
 }: Controls & { workspace: Workspace; head: string; limit: number }) {
   const { data, error } = useQuery({ type: 'timeline', head, limit });
+  useEffect(() => {
+    if (data && !data.commits.length) ranges.set(workspace, { head, limit });
+  }, [data, workspace, head, limit]);
   if (!data) return <Pending error={error} />;
   if (!data.commits.length)
     return (

@@ -2,11 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { createServer } from 'node:http';
+import { createServer, request } from 'node:http';
 import { AgentFeed } from '../main/feed';
 import type { FeedAction } from '../shared/live';
 import { summarize, parseActivity, encodeActivity } from '../shared/activity';
 let feed: AgentFeed;
+let elapsed: number;
 const action = (op: FeedAction) => feed.request({ workspace: 'repo', ...op });
 const key = async (actor: string) => (await action({ kind: 'issue', actor })).credential!.token;
 const snapshot = () => action({ kind: 'snapshot' });
@@ -22,7 +23,8 @@ async function send(token: string, event: unknown = sample, headers: Record<stri
   ).status;
 }
 beforeEach(async () => {
-  feed = new AgentFeed(vi.fn());
+  elapsed = 0;
+  feed = new AgentFeed(vi.fn(), () => elapsed);
   url = (await action({ kind: 'start' })).endpoint!;
 });
 afterEach(() => feed.close());
@@ -53,6 +55,21 @@ describe('local agent stream', () => {
       }
     },
   );
+  it('keeps an expired credential revoked when the clock is corrected before the next status read', async () => {
+    const token = await key('Before');
+    const { expires } = await snapshot();
+    const date = vi.spyOn(Date, 'now').mockReturnValue(expires!);
+    try {
+      expect(await send(token)).toBe(401);
+    } finally {
+      date.mockRestore();
+    }
+    expect(await send(token)).toBe(401);
+    expect(await snapshot()).toMatchObject({ endpoint: undefined, total: 0, agents: [{ enabled: false }] });
+    url = (await action({ kind: 'start' })).endpoint!;
+    expect(await send(await key('After'))).toBe(204);
+  });
+
   it('isolates agent identity, exposes overlapping edits and exports a replayable snapshot', async () => {
     expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1\/events$/);
     const a = await key('Checkout'),
@@ -150,7 +167,51 @@ describe('local agent stream', () => {
       proxy.close();
     }
   });
-  it('limits bursts per agent without blocking other senders', async () => {
+  it('keeps fixed-length uploads mandatory and ignores an interrupted upload after restart', async () => {
+    const token = await key('Writer');
+    const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
+    const chunked = request(url, { method: 'POST', headers });
+    const response = once(chunked, 'response');
+    chunked.write(JSON.stringify(sample));
+    chunked.end();
+    const [result] = await response;
+    result.resume();
+    expect(result.statusCode).toBe(413);
+    const body = JSON.stringify(sample);
+    const pending = request(url, {
+      method: 'POST',
+      headers: { ...headers, Expect: '100-continue', 'Content-Length': Buffer.byteLength(body) },
+    });
+    pending.on('error', () => {});
+    const ready = once(pending, 'continue');
+    pending.flushHeaders();
+    await ready;
+    pending.write(body.slice(0, 8));
+    await action({ kind: 'stop' });
+    url = (await action({ kind: 'start' })).endpoint!;
+    pending.end(body.slice(8));
+    expect(await send(token)).toBe(401);
+    expect(await send(await key('New'))).toBe(204);
+    expect((await snapshot()).events.map((e) => e.actor)).toEqual(['New']);
+  });
+  it('ignores a delayed expiry callback from a replaced listener', async () => {
+    await action({ kind: 'stop' });
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    let expire: unknown;
+    try {
+      await action({ kind: 'start' });
+      expire = timers.mock.calls.find(([, ms]) => ms === 4 * 60 * 60 * 1000)?.[0];
+    } finally {
+      timers.mockRestore();
+    }
+    await action({ kind: 'stop' });
+    url = (await action({ kind: 'start' })).endpoint!;
+    const token = await key('New');
+    expect(expire).toBeTypeOf('function');
+    (expire as () => void)();
+    expect(await send(token)).toBe(204);
+  });
+  it('limits bursts independently and recovers after a wall-clock rollback', async () => {
     const a = await key('Build'),
       b = await key('Review');
     const fixed = Date.now();
@@ -159,7 +220,10 @@ describe('local agent stream', () => {
       for (let i = 0; i < 30; i++) expect(await send(a)).toBe(204);
       expect(await send(a)).toBe(429);
       expect(await send(b)).toBe(204);
-      now.mockReturnValue(fixed + 2000);
+      now.mockReturnValue(fixed - 60000);
+      elapsed = 999;
+      expect(await send(a)).toBe(429);
+      elapsed = 1000;
       expect(await send(a)).toBe(204);
     } finally {
       now.mockRestore();

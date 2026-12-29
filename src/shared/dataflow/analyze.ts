@@ -1,9 +1,9 @@
 import ts from 'typescript';
-import { createProgram } from '../knowledge/bind.js';
+import { createProgram, runtimeSymbol } from '../scriptCompiler.js';
 import type { Detail } from '../platform.js';
 import type { DataflowResult, Position, ValueEdge, ValueNode } from '../dataflow.js';
 
-type Binding = { id: number; name?: string };
+type Binding = { id: number; name?: string; restStart?: number; excluded?: Set<string> };
 type Signature = { name: string; parameters: Binding[][]; rest: boolean; results: number[] };
 type Callable = ts.FunctionLikeDeclaration;
 const LIMIT = 2400;
@@ -39,16 +39,6 @@ function literalLabel(n: ts.Expression) {
   if (ts.isStringLiteralLike(n)) return 'String';
   if (ts.isRegularExpressionLiteral(n)) return 'Pattern';
 }
-function erased(symbol: ts.Symbol | undefined) {
-  return symbol?.declarations?.some(
-    (d) =>
-      (ts.isImportSpecifier(d) && (d.isTypeOnly || d.parent.parent.isTypeOnly)) ||
-      (ts.isImportClause(d) && d.isTypeOnly) ||
-      (ts.isNamespaceImport(d) && d.parent.isTypeOnly) ||
-      (ts.isExportSpecifier(d) && (d.isTypeOnly || d.parent.parent.isTypeOnly)),
-  );
-}
-
 // Two passes keep lexical identity and exact call sites. Node IDs are indexes
 // into one immutable response. Source snippets and literal values stay local.
 export function analyze(files: Map<string, Detail>, sources: Map<string, string>, result: DataflowResult) {
@@ -110,18 +100,8 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
     const local = lookup.get(n);
     if (local !== undefined) return local;
     if (!ts.isIdentifier(n) && !ts.isPropertyAccessExpression(n)) return;
-    if (
-      ts.isPropertyAccessExpression(n) &&
-      ts.isIdentifier(n.expression) &&
-      erased(checker.getSymbolAtLocation(n.expression))
-    )
-      return;
-    const symbol =
-      ts.isShorthandPropertyAssignment(n.parent) && n.parent.name === n
-        ? checker.getShorthandAssignmentValueSymbol(n.parent)
-        : checker.getSymbolAtLocation(ts.isPropertyAccessExpression(n) ? n.name : n);
-    if (!symbol || erased(symbol)) return;
-    const bound = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    const bound = runtimeSymbol(n, checker);
+    if (!bound) return;
     let found: T | undefined;
     for (const decl of bound.declarations ?? []) {
       tick();
@@ -154,7 +134,14 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
             : ts.isObjectBindingPattern(pattern)
               ? identifier(item.propertyName ?? item.name)
               : String(index));
-        entries.push(...declare(item, kind, prop));
+        const bindings = declare(item, kind, prop);
+        if (item.dotDotDotToken && ts.isIdentifier(item.name) && name === undefined) {
+          // Rest creates a new array starting at zero or a new object
+          // without the keys already consumed by the preceding bindings.
+          if (ts.isArrayBindingPattern(pattern)) bindings[0].restStart = index;
+          else bindings[0].excluded = new Set(entries.flatMap((entry) => entry.name ?? []));
+        }
+        entries.push(...bindings);
       }
     }
     if (initializer) {
@@ -297,8 +284,19 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
           result.truncated = true;
           continue;
         }
-        for (const param of fn.parameters[slot] ?? [])
-          link(source, param.id, 'argument', arg, id, field('take', param.name));
+        const rest = fn.rest && slot === fn.parameters.length - 1;
+        for (const param of fn.parameters[slot] ?? []) {
+          if (!rest) link(source, param.id, 'argument', arg, id, field('take', param.name));
+          else {
+            // Only positions before the first spread are known. A destructured
+            // rest parameter consumes its corresponding slot directly.
+            const offset = i - slot - (param.restStart ?? 0);
+            if (!spread && offset < 0) continue;
+            const position = spread ? undefined : String(offset);
+            if (position && param.name && param.name !== position) continue;
+            link(source, param.id, 'argument', arg, id, param.name ? undefined : field('put', position));
+          }
+        }
       }
     }
     for (const ret of fn?.results ?? []) link(ret, id, 'result', expr, id);
@@ -325,7 +323,13 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
       }
       for (const binding of fn.parameters[0] ?? []) {
         tick();
-        if (!name || !binding.name || name === binding.name) link(source, binding.id, 'argument', at, id);
+        if (name && (binding.excluded?.has(name) || (binding.name && name !== binding.name))) continue;
+        const projection = binding.name
+          ? !name
+            ? field('take', binding.name)
+            : undefined
+          : field('put', name);
+        link(source, binding.id, 'argument', at, id, projection);
       }
     }
     for (const attr of tag?.attributes.properties ?? []) {

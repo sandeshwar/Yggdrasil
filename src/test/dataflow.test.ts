@@ -1,10 +1,5 @@
-import { File as NodeFile } from 'node:buffer';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { desktopProject, browserProject as browser } from './indexFixtures.js';
 import { describe, it, expect, vi } from 'vitest';
-import { WorkspaceIndex } from '../main/core/index.js';
-import { MemoryIndex } from '../renderer/browser/memory.js';
 import { dataflow, isDataflowQuery, type DataflowResult } from '../shared/dataflow.js';
 import { traceValues } from '../shared/dataflow/trace.js';
 import type { Detail } from '../shared/platform.js';
@@ -23,15 +18,6 @@ const app = {
   'public.ts': "export {price as subtotal} from './price';",
   'price.ts': 'export const price = (quantity:number) => quantity * 4;',
 };
-function browser(files: Record<string, string>) {
-  return MemoryIndex.build({
-    name: 'demo',
-    skipped: 0,
-    files: new Map(
-      Object.entries(files).map(([path, text]) => [path, new NodeFile([text], path) as unknown as File]),
-    ),
-  });
-}
 async function analyze(files: Record<string, string>, path = 'entry.ts', line = 1) {
   return (await browser(files)).execute({ ...query, path, line }) as DataflowResult;
 }
@@ -63,16 +49,9 @@ describe('data flow', () => {
       ['entry.ts', 5, 21],
     ]);
     expect(new Set(data.edges.flatMap((e) => [e.from, e.to])).size).toBeLessThanOrEqual(data.nodes.length);
-    const dir = mkdtempSync(join(tmpdir(), 'flow-'));
-    const db = new WorkspaceIndex(dir, ':memory:');
-    try {
-      for (const [path, text] of Object.entries(app)) writeFileSync(join(dir, path), text);
-      db.refresh();
+    desktopProject(app, (db) => {
       expect(dataflow(db, { ...query, line: 4 })).toEqual(data);
-    } finally {
-      db.close();
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
   it('keeps opaque calls bounded by default, supports explicit crossing and skips literals in exports', async () => {
     const data = await analyze({
@@ -125,7 +104,7 @@ describe('data flow', () => {
     const data = await analyze({
       'entry.ts':
         "import sum from './util'; class Store{get(price:number){return sum(1,price)}} const store=new Store(); const amount=4;const total=store.get(amount);",
-      'util.ts': 'export default function sum(...nums:number[]){return nums[0]||sum(1)}',
+      'util.ts': 'export default function sum(...nums:number[]){return nums[1]||sum(1)}',
     });
     const amount = find(data, 'amount');
     expect(labels(data, amount)).toEqual(expect.arrayContaining(['nums', 'price', 'total']));
@@ -218,4 +197,35 @@ it('keeps constructor and setter parameters local to each body', async () => {
   expect(data.nodes[second].owner).toBe('set value');
   expect(labels(data, second)).toContain('this.count ←');
   expect(labels(data, first)).not.toContain('raised');
+});
+
+it.each([
+  ['jsx', 'function Card(props){return <b>{props.title}</b>}', '<Card title={heading} secret={hidden}/>'],
+  ['rest', 'function first(...args){return args[0]}', 'first(heading,hidden)'],
+  ['offset rest', 'function first(prefix,...args){return args[0]}', 'first(0,heading,hidden)'],
+  ['rest tail', 'function first(...[head,...tail]){return tail[0]}', 'first(hidden,heading)'],
+  [
+    'JSX rest exclusion',
+    'function Card({secret,...other}){return <b>{other.secret}{other.title}</b>}',
+    '<Card title={heading} secret={hidden}/>',
+  ],
+  ['destructured rest', 'function first(...[a,b]){return a}', 'first(heading,hidden)'],
+])('keeps unrelated %s arguments out of return paths in both directions', async (_, fn, call) => {
+  const graph = await analyze(
+    { 'entry.tsx': fn + '\nconst heading="x",hidden="y";const view=' + call },
+    'entry.tsx',
+  );
+  expect(graph.truncated).toBe(false);
+  expect(labels(graph, find(graph, 'heading'))).toContain('view');
+  expect(labels(graph, find(graph, 'hidden'))).not.toContain('view');
+  const inputs = labels(graph, find(graph, 'view'));
+  expect(inputs).toContain('heading');
+  expect(inputs).not.toContain('hidden');
+});
+
+it('keeps a possible path from an unknown spread into rest parameters', async () => {
+  const graph = await analyze({
+    'entry.ts': 'function first(...args){return args[0]} const input=get(); const view=first(...input);',
+  });
+  expect(labels(graph, find(graph, 'view'))).toContain('input');
 });

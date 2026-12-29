@@ -1,6 +1,6 @@
 import { configured, completionBody } from '../../shared/model';
 import type { Handoff } from './Investigation';
-import { useState, useEffect, useRef, type ReactNode } from 'react';
+import { useState, useEffect, useReducer, useRef, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, FolderPlus, Play, X } from 'lucide-react';
 import type { AssistantBridge, Connection } from '../../shared/assistant';
 import {
@@ -18,7 +18,7 @@ import type { RepoInfo, RepoSearch } from '../../shared/repositories';
 import { probeLimit, type VerificationOutcome, type VerificationResult } from '../../shared/verification';
 import { api, message, download, number } from '../ui';
 import { record } from './recording';
-import type { ProjectChecks } from '../../shared/projectChecks';
+import { diagnosisEditor, sameRange, type Draft } from './diagnosisEditor';
 import { RepairForm, RepairHistory, ProjectCheckPanel } from './Repair';
 import './diagnosis.css';
 
@@ -35,8 +35,7 @@ type Props = {
   refresh: () => void;
   back: () => void;
 };
-type Draft = Scope & { revision?: string; index?: number };
-type Preview = Scope & { index: number; unavailable?: boolean; refreshed?: boolean };
+type Preview = Scope & { index: number; unavailable?: boolean; refreshed?: boolean; discard?: Draft };
 function numbered(text: string, start: number) {
   return text
     .split('\n')
@@ -123,35 +122,58 @@ export function DiagnosisPanel({
   back,
 }: Props) {
   const id = workspace.id;
-  const [repos, list] = useState<RepoInfo[]>([]);
+  const [{ repos, mappingRevision }, publish] = useState<{ repos: RepoInfo[]; mappingRevision: number }>({
+    repos: [],
+    mappingRevision: 0,
+  });
+  // A checkout outside the draft can change package resolution. File counts
+  // alone do not affect the mapping. The first list establishes our baseline.
+  function list(items: RepoInfo[]) {
+    publish((previous) => {
+      const changed =
+        previous.repos.length > 0 &&
+        (previous.repos.length !== items.length ||
+          previous.repos.some(({ alias, packageName, entry }) => {
+            const current = items.find((repo) => repo.alias === alias);
+            return !current || current.packageName !== packageName || current.entry !== entry;
+          }));
+      return { repos: items, mappingRevision: previous.mappingRevision + Number(changed) };
+    });
+  }
   const [report, describe] = useState(initial?.question ?? '');
   const [query, search] = useState('');
-  const [trace, found] = useState<RepoSearch>();
+  const [traced, found] = useState<{ data: RepoSearch; primary: number; linked: Record<string, number> }>();
   const [preview, show] = useState<Preview>();
   // Index stamps stay in the panel. Only the reviewed Scope crosses the
   // diagnosis bridge, never replacement text from a background refresh.
   const [indexes, stamp] = useState<Record<string, number>>({});
+  const primary = workspace.summary.updated;
+  // Keep the revisions from the start of the search, even if the IPC reply
+  // arrives after a refresh event has already invalidated its destinations.
+  const trace = traced?.primary === primary && traced.linked === indexes ? traced.data : undefined;
   const events = useRef(0);
   const metadata = useRef(0);
   function currentIndex(repo: string) {
-    return repo === 'r0' ? 0 : (indexes[repo] ?? indexes[''] ?? 0);
+    return repo === 'r0' ? primary : (indexes[repo] ?? indexes[''] ?? 0);
   }
   const [first, startAt] = useState(1);
   const [length, count] = useState(60);
   const [loadedLength, markLoaded] = useState(60);
-  const [drafts, select] = useState<Draft[]>(
-    () => initial?.samples.map((sample) => ({ ...sample, repo: 'r0', editable: false })) ?? [],
+  const [{ drafts, result, results, project, proposalRevision }, dispatch] = useReducer(
+    diagnosisEditor,
+    initial,
+    (handoff) => ({
+      drafts:
+        handoff?.samples.map((sample) => ({ ...sample, repo: 'r0', editable: false, index: primary })) ?? [],
+    }),
   );
-  const [result, review] = useState<Diagnosis>();
   const [probe, setProbe] = useState('');
   const [repairProbe, setRepairProbe] = useState('');
   const [guard, setGuard] = useState('');
-  const [original, setOriginal] = useState<VerificationOutcome>();
+  const [baseline, setBaseline] = useState<{ outcome: VerificationOutcome; revision: string }>();
   useEffect(() => {
-    setOriginal(undefined);
-  }, [workspace, drafts, repairProbe]);
-  const [project, showProject] = useState<ProjectChecks | 'interrupted'>();
-  const [results, outcomes] = useState<VerificationResult>();
+    setBaseline(undefined);
+  }, [drafts, repairProbe]);
   const [error, fail] = useState('');
   const [busy, setBusy] = useState('');
   const scroll = useRef<HTMLDivElement>(null);
@@ -165,7 +187,7 @@ export function DiagnosisPanel({
       setRepairProbe('');
       setGuard('');
       setProbe('');
-      select([]);
+      dispatch({ type: 'reset' });
       show(undefined);
     }
   }, [destination]);
@@ -198,7 +220,7 @@ export function DiagnosisPanel({
   }, [id, lab]);
 
   const previewIndex = preview ? currentIndex(preview.repo) : 0;
-  const reloading = preview && preview.index < previewIndex;
+  const reloading = preview && preview.index !== previewIndex;
   useEffect(() => {
     if (!preview || !reloading || result) return;
     let active = true;
@@ -237,7 +259,7 @@ export function DiagnosisPanel({
     loadedLength,
     result,
   ]);
-  const stale = drafts.filter((file) => (file.index ?? 0) < currentIndex(file.repo));
+  const stale = drafts.filter((file) => file.index !== currentIndex(file.repo));
   const files = drafts.map(({ repo, path, start, text, editable }) => ({
     repo,
     path,
@@ -250,8 +272,14 @@ export function DiagnosisPanel({
   );
   const ready = !!report.trim() && files.length > 0;
   const plan = result?.plan;
+  const revision = JSON.stringify([
+    primary,
+    mappingRevision,
+    ...drafts.map((file) => currentIndex(file.repo)),
+  ]);
+  const expired = !!plan && proposalRevision !== revision;
   const projectFailed = project === 'interrupted' || project?.after.status === 'failed';
-  const verified = results?.before.status === 'failed' && results.after.status === 'passed';
+  const verified = !expired && results?.before.status === 'failed' && results.after.status === 'passed';
   const term = query.trim() || report.trim().replace(/\s+/g, ' ').slice(0, 256);
   function top() {
     scroll.current?.scrollTo(0, 0);
@@ -310,7 +338,7 @@ export function DiagnosisPanel({
         }
         found(undefined);
         show(undefined);
-        if (alias) select(drafts.filter((f) => f.repo !== alias));
+        if (alias) dispatch({ type: 'repositoryRemoved', alias });
       },
     );
   }
@@ -329,40 +357,37 @@ export function DiagnosisPanel({
         }),
       (data) => {
         record(workspace, data.plan ? 'suggested' : 'answered', '');
-        review(data);
+        dispatch({ type: 'proposalReceived', result: data, revision });
         if (data.repair || repairProbe) setProbe(repairProbe);
-        outcomes(data.repair?.verified);
-        showProject(undefined);
         top();
       },
     );
   }
-  function revise() {
+  function revise(editProposal = false) {
     bridge.cancel();
-    review(undefined);
-    showProject(undefined);
-    outcomes(undefined);
+    dispatch({ type: editProposal ? 'proposalEdited' : 'proposalClosed' });
     fail('');
     top();
   }
-  function add({ repo, path, start, text, editable, index }: Preview) {
-    const file = { repo, path, start, text, editable, index };
-    const keep = drafts.filter((f) => scopeKey(f) !== scopeKey(file));
-    select([...keep, { ...file, revision: keepRevision ? already?.revision : undefined }]);
+  function traceLocally() {
+    found(undefined);
+    run(
+      'Tracing',
+      () => lab.search(id, term),
+      (data) => found({ data, primary, linked: indexes }),
+    );
+  }
+  function add({ repo, path, start, text, editable, index, discard }: Preview) {
+    dispatch({ type: 'excerptReplaced', file: { repo, path, start, text, editable, index }, discard });
     show(undefined);
   }
   const already = preview && drafts.find((f) => scopeKey(f) === scopeKey(preview));
-  // Never transplant a user-written replacement onto a different range.
-  const keepRevision =
-    preview &&
-    already &&
-    stale.includes(already) &&
-    preview.start === already.start &&
-    preview.text.split('\n').length === already.text.split('\n').length;
+  const discardRequired = preview && already?.revision !== undefined && !sameRange(already, preview);
+  const previewKind = preview?.repo === 'r0' ? 'primary' : 'linked';
   return (
     <div className="auri scroll lab" ref={scroll}>
       <div className="lab-bar">
-        <button className="auri-link" disabled={!!busy} onClick={result ? revise : back}>
+        <button className="auri-link" disabled={!!busy} onClick={result ? () => revise() : back}>
           <ArrowLeft size={14} />
           {result ? 'Revise investigation' : 'Back to Auri'}
         </button>
@@ -387,8 +412,8 @@ export function DiagnosisPanel({
         )}
         {!!stale.length && (
           <span role="status" className="warning wrap">
-            Linked source may have changed for {stale.map(scopeKey).join(', ')}. Selected excerpts and drafts
-            are unchanged.{' '}
+            {stale.some((f) => f.repo === 'r0') ? 'Selected' : 'Linked'} source may have changed for{' '}
+            {stale.map(scopeKey).join(', ')}. Selected excerpts and drafts are unchanged.{' '}
             {result
               ? 'Revise the investigation to compare current lines.'
               : 'Compare current lines before continuing.'}
@@ -406,19 +431,7 @@ export function DiagnosisPanel({
             {result.repair && <RepairHistory log={result.repair} />}
             <Review result={result} files={files} />
             {plan && (
-              <button
-                className="small"
-                disabled={!!busy}
-                onClick={() => {
-                  select(
-                    drafts.map((file) => {
-                      const edit = plan.changes.find((change) => change.path === scopeKey(file));
-                      return { ...file, revision: edit?.revision };
-                    }),
-                  );
-                  revise();
-                }}
-              >
+              <button className="small" disabled={!!busy} onClick={() => revise(true)}>
                 Edit proposal locally
               </button>
             )}
@@ -465,7 +478,7 @@ export function DiagnosisPanel({
                     value={probe}
                     onChange={(e) => {
                       setProbe(e.target.value);
-                      outcomes(undefined);
+                      dispatch({ type: 'verificationCleared' });
                     }}
                   />
                 </label>
@@ -479,20 +492,26 @@ export function DiagnosisPanel({
                 </p>
                 <button
                   className="small"
-                  disabled={!!busy}
+                  disabled={!!busy || expired}
                   onClick={() => {
-                    outcomes(undefined);
-                    run('Verifying', () => lab.verify(plan.id, probe), outcomes);
+                    dispatch({ type: 'verificationCleared' });
+                    run(
+                      'Verifying',
+                      () => lab.verify(plan.id, probe),
+                      (results) => dispatch({ type: 'verificationFinished', id: plan.id, results }),
+                    );
                   }}
                 >
                   <Play size={13} />
                   Run isolated check
                 </button>
-                {results && <Outcomes results={results} />}
+                {!expired && results && <Outcomes results={results} />}
                 <p>
-                  {verified
-                    ? 'The check reproduced the bug and passed on the proposal. Review every diff before saving. Run your full project tests separately.'
-                    : 'To enable saving, an assertion must fail on the original and pass on the proposal.'}
+                  {expired
+                    ? 'The index changed. Revise the investigation and verify a new proposal.'
+                    : verified
+                      ? 'The check reproduced the bug and passed on the proposal. Review every diff before saving. Run your full project tests separately.'
+                      : 'To enable saving, an assertion must fail on the original and pass on the proposal.'}
                 </p>
                 {verified && files.every((f) => f.repo === 'r0') && (
                   <ProjectCheckPanel
@@ -504,10 +523,12 @@ export function DiagnosisPanel({
                         () => lab.checkProject(plan.id, image, suite),
                         (data) => {
                           if (!data) return;
-                          if ('interrupted' in data) {
-                            showProject('interrupted');
-                            fail(data.interrupted);
-                          } else showProject(data);
+                          dispatch({
+                            type: 'projectFinished',
+                            id: plan.id,
+                            project: 'interrupted' in data ? 'interrupted' : data,
+                          });
+                          if ('interrupted' in data) fail(data.interrupted);
                         },
                       )
                     }
@@ -605,22 +626,21 @@ export function DiagnosisPanel({
                   placeholder="Use the bug report"
                   onChange={(e) => search(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && term) run('Tracing', () => lab.search(id, term), found);
+                    if (e.key === 'Enter' && term) traceLocally();
                   }}
                 />
               </label>
               <div className="spread">
-                <button
-                  className="small"
-                  disabled={!term}
-                  onClick={() => run('Tracing', () => lab.search(id, term), found)}
-                >
+                <button className="small" disabled={!term} onClick={traceLocally}>
                   Trace locally <ArrowRight size={14} />
                 </button>
                 <button className="auri-link" onClick={() => inspect('r0', path, line)}>
                   Inspect pinned file
                 </button>
               </div>
+              {traced && !trace && (
+                <p role="status">The index changed. Trace again to see current results.</p>
+              )}
               {trace && (
                 <div>
                   {trace.partial && <p>Showing a limited sample. Narrow the search to focus the trace.</p>}
@@ -702,16 +722,16 @@ export function DiagnosisPanel({
                     <p role="status">Reload to preview this range.</p>
                   )}
                   {reloading ? (
-                    <p role="status">Checking the linked preview…</p>
+                    <p role="status">Checking the {previewKind} preview…</p>
                   ) : preview.unavailable ? (
                     <p className="warning" role="status">
-                      Linked preview unavailable. These are the last loaded lines. Reload or choose another
-                      file.
+                      {preview.repo === 'r0' ? 'Primary' : 'Linked'} preview unavailable. These are the last
+                      loaded lines. Reload or choose another file.
                     </p>
                   ) : (
                     preview.refreshed && (
                       <p role="status">
-                        The linked preview changed. Review the new lines before allowing edits.
+                        The {previewKind} preview changed. Review the new lines before allowing edits.
                       </p>
                     )
                   )}
@@ -724,12 +744,27 @@ export function DiagnosisPanel({
                       {already.start === preview.start && already.text === preview.text
                         ? 'The current lines match the selected excerpt.'
                         : 'The current range differs from the selected excerpt.'}
-                      {already.revision !== undefined &&
-                        (keepRevision
-                          ? ' Replacing the excerpt keeps your local revision. Check it against the new lines.'
-                          : ' Replacing with a different range discards the local revision. Copy it first.')}
                     </p>
                   )}
+                  {already?.revision !== undefined &&
+                    !reloading &&
+                    !preview.unavailable &&
+                    (discardRequired ? (
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={preview.discard === already}
+                          onChange={(e) =>
+                            show({ ...preview, discard: e.target.checked ? already : undefined })
+                          }
+                        />
+                        Discard my local revision and replace it with this different range
+                      </label>
+                    ) : (
+                      <p role="status">
+                        Replacing the excerpt keeps your local revision. Check it against the new lines.
+                      </p>
+                    ))}
                   {preview.text.length > scopeLength && (
                     <p className="warning">Reduce the excerpt to 8,000 characters and reload.</p>
                   )}
@@ -750,6 +785,7 @@ export function DiagnosisPanel({
                       disabled={
                         reloading ||
                         preview.unavailable ||
+                        (discardRequired && preview.discard !== already) ||
                         first !== preview.start ||
                         loadedLength !== length ||
                         !preview.text.trim() ||
@@ -774,18 +810,18 @@ export function DiagnosisPanel({
               Review up to five changes together. Saving requires a local JS or TS regression check.
             </p>
             <fieldset disabled={!!busy}>
-              {drafts.map((file, i) => {
+              {drafts.map((file) => {
                 const key = scopeKey(file);
                 const comparing = !!preview && scopeKey(preview) === key && stale.includes(file);
-                const update = (changes: Partial<Draft>) =>
-                  select(drafts.map((f, index) => (i === index ? { ...file, ...changes } : f)));
+                const update = (changes: { editable: boolean } | { revision: string }) =>
+                  dispatch({ type: 'excerptEdited', file, changes });
                 return (
                   <div key={key}>
                     <div className="spread">
                       <strong className="wrap">{key}</strong>
                       <button
                         aria-label={'Remove ' + key}
-                        onClick={() => select(drafts.filter((f) => f !== file))}
+                        onClick={() => dispatch({ type: 'excerptRemoved', file })}
                       >
                         <X size={15} />
                       </button>
@@ -884,9 +920,9 @@ export function DiagnosisPanel({
                   setRepairProbe(value);
                   setProbe(value);
                 }}
-                original={original}
+                original={baseline?.revision === revision ? baseline.outcome : undefined}
                 test={() => {
-                  setOriginal(undefined);
+                  setBaseline(undefined);
                   run(
                     'Testing original',
                     () =>
@@ -896,7 +932,9 @@ export function DiagnosisPanel({
                         report: report.trim() || 'Check the original behavior locally.',
                         baselineProbe: repairProbe,
                       }),
-                    (data) => setOriginal(data.baseline),
+                    (data) => {
+                      if (data.baseline) setBaseline({ outcome: data.baseline, revision });
+                    },
                   );
                 }}
                 connection={connection}

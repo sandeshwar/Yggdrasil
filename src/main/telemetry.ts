@@ -1,4 +1,5 @@
-import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { Server, IncomingMessage, ServerResponse } from 'node:http';
+import { LoopbackListener, RateWindow } from './loopback.js';
 import { randomBytes } from 'node:crypto';
 import { parseOTLP } from '../shared/otlp.js';
 import type { TraceRequest, TraceSnapshot } from '../shared/telemetry.js';
@@ -13,19 +14,26 @@ const newToken = () => randomBytes(32).toString('hex');
 // the request. Headers, raw exports, and credentials never enter event logs.
 export class TraceReceiver {
   private workspace = '';
-  private server?: Server;
-  private host = '';
+  private listener = new LoopbackListener({
+    name: 'local trace receiver',
+    connections: 12,
+    lifetime,
+    receive: (server, req, res) => this.receive(server, req, res),
+    expired: () => {
+      this.stop();
+      this.emit();
+    },
+  });
   private token?: string;
-  private expires?: number;
-  private timer?: NodeJS.Timeout;
   private notify?: NodeJS.Timeout;
   private rejected = 0;
   private buffer = new TraceBuffer();
-  private window = 0;
-  private count = 0;
-  private bytes = 0;
+  private rate = new RateWindow();
 
-  constructor(private changed: (workspace: string) => void) {}
+  constructor(
+    private changed: (workspace: string) => void,
+    private clock?: () => number,
+  ) {}
 
   private emit() {
     this.notify ??= setTimeout(() => {
@@ -35,14 +43,8 @@ export class TraceReceiver {
   }
 
   private stop() {
-    clearTimeout(this.timer);
-    this.host = '';
+    this.listener.stop();
     this.token = undefined;
-    this.expires = undefined;
-    const server = this.server;
-    this.server = undefined;
-    server?.close();
-    server?.closeAllConnections();
   }
   close() {
     this.stop();
@@ -52,62 +54,10 @@ export class TraceReceiver {
     this.rejected = 0;
     this.buffer = new TraceBuffer();
   }
-  private async start() {
-    if (this.server) throw new Error('The local trace receiver is already running.');
-    const server = createServer(
-      {
-        headersTimeout: 5000,
-        requestTimeout: 5000,
-        keepAliveTimeout: 1000,
-        maxHeaderSize: 4096,
-        connectionsCheckingInterval: 1000,
-      },
-      (req, res) => this.receive(server, req, res),
-    );
-    this.server = server;
-    server.maxConnections = 12;
-    server.maxRequestsPerSocket = 1;
-    server.setTimeout(5000, (socket) => socket.destroy());
-    try {
-      await new Promise<void>((resolve, reject) => {
-        server.once('close', () => reject(new Error('Trace receiver closed.')));
-        server.on('error', (error) => {
-          if (server === this.server) {
-            this.stop();
-            this.emit();
-          }
-          reject(error);
-        });
-        server.listen(0, '127.0.0.1', resolve);
-      });
-      const address = server.address();
-      if (!address || typeof address === 'string' || server !== this.server)
-        throw new Error('Trace receiver closed.');
-      this.host = '127.0.0.1:' + address.port;
-      this.window = 0;
-      this.token = newToken();
-      this.expires = Date.now() + lifetime;
-      this.timer = setTimeout(() => {
-        if (server === this.server) {
-          this.stop();
-          this.emit();
-        }
-      }, lifetime);
-    } catch {
-      if (server === this.server) this.stop();
-      server.close();
-      throw new Error('Unable to start the local trace receiver.');
-    }
-  }
-
   private receive(server: Server, req: IncomingMessage, res: ServerResponse) {
     const { headers } = req;
     const auth = headers.authorization;
-    const allowed = () =>
-      server === this.server &&
-      !!this.token &&
-      auth === 'Bearer ' + this.token &&
-      Date.now() < (this.expires ?? 0);
+    const allowed = () => this.listener.current(server) && !!this.token && auth === 'Bearer ' + this.token;
     const finish = (code: number) => {
       if (res.writableEnded || res.destroyed) return;
       if (code >= 400 && allowed()) {
@@ -124,8 +74,8 @@ export class TraceReceiver {
     };
     req.on('error', () => finish(400));
     if (
-      !this.host ||
-      headers.host !== this.host ||
+      !this.listener.host ||
+      headers.host !== this.listener.host ||
       req.headersDistinct.host?.length !== 1 ||
       headers.origin !== undefined ||
       headers['sec-fetch-site'] !== undefined ||
@@ -143,16 +93,7 @@ export class TraceReceiver {
       return finish(415);
     const length = Number(headers['content-length'] ?? maxBytes);
     if (!Number.isSafeInteger(length) || length < 1 || length > maxBytes) return finish(413);
-    const rate = () => {
-      const now = Date.now();
-      if (now - this.window >= 1000 || now < this.window) {
-        this.window = now;
-        this.count = 0;
-        this.bytes = 0;
-      }
-    };
-    rate();
-    if (++this.count > 12) return finish(429);
+    if (this.rate.request() > 12) return finish(429);
     // A stream can arrive in many tiny chunks. Bound retained memory by
     // payload size rather than keeping a separate Buffer object per chunk.
     const body = Buffer.alloc(length);
@@ -160,10 +101,9 @@ export class TraceReceiver {
     req.on('data', (chunk: Buffer) => {
       if (res.writableEnded || res.destroyed) return;
       if (!allowed()) return finish(401);
-      rate();
-      this.bytes += chunk.length;
+      const bytes = this.rate.addBytes(chunk.length);
       if (received + chunk.length > body.length) return finish(413);
-      if (this.bytes > 2 * 1024 * 1024) return finish(429);
+      if (bytes > 2 * 1024 * 1024) return finish(429);
       received += chunk.copy(body, received);
     });
     req.on('end', () => {
@@ -191,23 +131,23 @@ export class TraceReceiver {
     )
       throw new Error('Open the original local workspace.');
     this.workspace = req.workspace;
-    if (this.expires !== undefined && Date.now() >= this.expires) {
-      this.stop();
-      this.emit();
-    }
+    this.listener.checkExpiry();
     const snapshot = (): TraceSnapshot => ({
-      endpoint: this.host ? 'http://' + this.host + route : undefined,
-      expires: this.expires,
+      endpoint: this.listener.host ? 'http://' + this.listener.host + route : undefined,
+      expires: this.listener.expires,
       rejected: this.rejected,
       ...this.buffer.counts(),
     });
     switch (req.kind) {
       case 'start':
-        await this.start();
-        if (this.workspace !== req.workspace || !this.token) throw new Error('Trace receiver closed.');
+        await this.listener.start();
+        if (this.workspace !== req.workspace || !this.listener.host)
+          throw new Error('Trace receiver closed.');
+        this.rate = new RateWindow(this.clock);
+        this.token = newToken();
         break;
       case 'rotate':
-        if (!this.host) throw new Error('Start the trace receiver first.');
+        if (!this.listener.host) throw new Error('Start the trace receiver first.');
         this.token = newToken();
         break;
       case 'stop':

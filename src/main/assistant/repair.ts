@@ -133,8 +133,9 @@ export async function repair(
   const seen = new Set<string>();
   for (let attempt = 1; attempt <= attempts; attempt++) {
     signal.throwIfAborted();
-    unchanged(repos, prepared);
-    const raw = await completion(url, connection, repairMessages(report, files, probe, retry), signal);
+    const raw = await completion(url, connection, repairMessages(report, files, probe, retry), signal, () =>
+      unchanged(repos, prepared),
+    );
     signal.throwIfAborted();
     const { response, edits } = parseDiagnosis(raw, files);
     response.repair = log;

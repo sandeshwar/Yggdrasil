@@ -205,7 +205,7 @@ function git(root: string, args: string[]) {
     'git',
     [
       '--no-pager',
-      '--literal-pathspecs',
+      '--noglob-pathspecs',
       '--no-optional-locks',
       '--no-replace-objects',
       '-C',
@@ -247,12 +247,17 @@ export function history(root: string, file: string): Change[] {
       '-n',
       '40',
       '--format=%x00%H%x00%P%x00%an%x00%aI%x00%s',
+      '--root',
+      '--diff-merges=first-parent',
       '--name-status',
       '--no-renames',
       '--relative',
       '-z',
       '--',
-      file,
+      // A literal pathspec alone includes descendants. Exclude the directory
+      // before Git applies -n so child-only commits cannot crowd out the file.
+      ':(literal)' + file,
+      ':(exclude,literal)' + file + '/',
     ]);
     // A deletion is a valid snapshot with no blob. Keep the path literal
     // and distinguish it from an unavailable object or a binary revision.
@@ -266,12 +271,14 @@ export function history(root: string, file: string): Change[] {
         author = tokens[i++],
         date = tokens[i++],
         subject = tokens[i++];
-      let deleted = false;
+      let exactStatus: string | undefined;
       while (i < tokens.length - 1 && tokens[i] !== '') {
         const status = tokens[i++].trim();
         const name = tokens[i++];
-        if (status === 'D' && name === file) deleted = true;
+        if (name === file) exactStatus = status;
       }
+      // A file replaced by a directory still has an exact D entry.
+      if (!exactStatus) continue;
       // Git treats a shallow boundary as a root and can list unrelated files.
       if (shallow === 'true' && !parents) {
         changes.push({ hash, author: '', date, subject: '', shallowSnapshot: true });
@@ -281,7 +288,7 @@ export function history(root: string, file: string): Change[] {
           author,
           date,
           subject: subject.slice(0, 400),
-          ...(deleted ? { deleted: true } : {}),
+          ...(exactStatus === 'D' ? { deleted: true } : {}),
         });
       }
     }

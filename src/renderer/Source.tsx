@@ -42,6 +42,32 @@ const sourceColors = HighlightStyle.define([
   { tag: tags.invalid, textDecoration: 'underline wavy var(--negative)' },
 ]);
 
+// The index provides line numbers only. On a shared line, follow a
+// literal only when it identifies one target. A dual package can have two.
+function importTarget(
+  imports: Detail['imports'],
+  line: number,
+  text: string,
+  column: number,
+): string | undefined {
+  const candidates = imports.filter((entry) => entry.line === line);
+  if (!candidates.length) return;
+  // A line may also contain ordinary string literals (including examples
+  // of the same module path). Do not assign a module to an unrelated string.
+  const counts = new Map(candidates.map((entry) => [entry.specifier, 0]));
+  let clicked: string | undefined;
+  for (const token of text.matchAll(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g)) {
+    const value = token[0].slice(1, -1);
+    if (counts.has(value)) counts.set(value, counts.get(value)! + 1);
+    if (column >= token.index! && column < token.index! + token[0].length) clicked = value;
+  }
+  if (clicked === undefined) return candidates.length === 1 ? candidates[0].target : undefined;
+  const matches = candidates.filter((entry) => entry.specifier === clicked);
+  if (!matches.length || counts.get(clicked) !== matches.length) return;
+  const target = matches[0].target;
+  return matches.every((entry) => entry.target === target) ? target : undefined;
+}
+
 const block = 500;
 function Code({
   lines,
@@ -97,8 +123,8 @@ function Code({
             if (!event.ctrlKey && !event.metaKey) return;
             const pos = view.posAtCoords(event);
             if (pos === null) return;
-            const line = view.state.doc.lineAt(pos).number + start - 1;
-            const target = detail.imports.find((i) => i.line === line && i.target)?.target;
+            const line = view.state.doc.lineAt(pos);
+            const target = importTarget(detail.imports, line.number + start - 1, line.text, pos - line.from);
             if (target) {
               actions.current.go(target, 'Source');
               return true;

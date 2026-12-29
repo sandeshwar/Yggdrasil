@@ -126,6 +126,39 @@ describe('Auri isolated verification', () => {
     expect(after.status).toBe('error');
     expect(after.message).not.toContain('secret');
   });
+  it.each([
+    'Promise.reject("private error");',
+    'async function initialize(){throw Error("private error")} initialize();',
+    'globalThis["Promise"].reject("private error");',
+    'const {"Promise": Task} = globalThis; Task.reject("private error");',
+    'Reflect.get(globalThis, "Prom"+"ise").reject("private error");',
+    'try { globalThis["Prom"+"ise"].reject("private error"); } catch {}',
+    'Function("return (async () => {throw 1})()")();',
+    'eval("(async () => {throw 1})()");',
+  ])('refuses rejected initialization with a synchronous passing probe: %s', async (initializer) => {
+    const { before, after } = await compareVersions({
+      files: [{ ...file, after: file.after + initializer }],
+      probe,
+      packages: {},
+    });
+    expect(before.status).toBe('failed');
+    expect(after.status).toBe('error');
+    expect(after.message).toMatch(/synchronous modules/);
+    expect(after.message).not.toContain('private error');
+  });
+  it('checks async syntax only in loaded modules and permits synchronous initialization', async () => {
+    const unused = 'Promise.reject("unused");';
+    const { before, after } = await compareVersions({
+      files: [
+        { ...file, after: file.after + 'function initialize(){} initialize();' },
+        { path: 'r1/unused.js', before: unused, after: unused },
+      ],
+      probe,
+      packages: {},
+    });
+    expect(before.status).toBe('failed');
+    expect(after.status).toBe('passed');
+  });
   it('rejects a pending module even when no promise jobs are queued', async () => {
     const result = await compareVersions({
       files: [{ ...file, after: file.after + 'await new Promise(()=>{});' }],

@@ -37,7 +37,7 @@ export const go: LanguagePlugin = {
       const dir = path.dirname(file) === '.' ? '' : path.dirname(file);
       if (path.basename(file) === 'go.mod') {
         const moduleName = /^\s*module\s+"?([^\s"]+)/m.exec(readConfig(file) ?? '')?.[1];
-        if (moduleName) modules.set(dir, moduleName);
+        modules.set(dir, moduleName ?? '');
       } else if (file.endsWith('.go') && !file.endsWith('_test.go')) {
         const prev = entries.get(dir);
         // A Go package can span many files. Choose a stable navigation entry.
@@ -45,16 +45,19 @@ export const go: LanguagePlugin = {
         if (!prev || file === primary || (prev !== primary && file < prev)) entries.set(dir, file);
       }
     }
+    function owner(file: string) {
+      for (const dir of ancestors(file)) if (modules.has(dir)) return dir;
+    }
     return (from, specifier) => {
-      for (const dir of ancestors(from)) {
+      const dir = owner(from);
+      let target: string | undefined;
+      if (dir === undefined) target = entries.get(specifier);
+      else {
         const name = modules.get(dir);
-        if (!name) continue;
-        if (name === specifier || specifier.startsWith(name + '/')) {
-          return entries.get(path.join(dir, specifier.slice(name.length + 1)).replace(/^\.$/, ''));
-        }
-        break;
+        if (!name || (specifier !== name && !specifier.startsWith(name + '/'))) return;
+        target = entries.get(path.join(dir, specifier.slice(name.length + 1)).replace(/^\.$/, ''));
       }
-      return entries.get(specifier);
+      return target && owner(target) === dir ? target : undefined;
     };
   },
 };

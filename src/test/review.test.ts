@@ -1,3 +1,7 @@
+import { history, revisionText } from '../main/analysis/gitAnalysis';
+import { HistoryReader } from '../main/analysis/historyReader';
+import { evolution } from '../main/analysis/evolution';
+import { lineCoverage } from '../renderer/review/Coverage';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -91,6 +95,117 @@ describe('committed PR review', () => {
     write('other.ts', 'export const outer = true;\n');
     commit('fork');
   });
+  it('compares a file deleted only during a merge against an empty snapshot', () => {
+    const file = 'pkg/service.ts';
+    git('switch', '-q', '-c', 'side');
+    write('side.ts', 'side');
+    commit('side');
+    git('switch', '-q', 'main');
+    write('main.ts', 'main');
+    commit('main');
+    git('merge', '--no-ff', '--no-commit', 'side');
+    git('rm', file);
+    const merge = commit('remove in merge');
+    write(file, 'restored');
+    commit('restore');
+    const log = history(root, file);
+    expect(log.map((x) => x.subject)).toEqual(['restore', 'remove in merge', 'fork']);
+    expect(log[1]).toMatchObject({ hash: merge, deleted: true });
+    expect(revisionText(root, file, merge)).toBe('');
+    expect(revisionText(root, file, log[2].hash)).toContain('before');
+  });
+
+  it('keeps both file transitions and excludes child-only edits at a reused path', () => {
+    const file = 'pkg/service.ts';
+    git('rm', file);
+    write(file + '/first.js', 'one');
+    const deletion = commit('now a directory');
+    write(file + '/first.js', 'two');
+    const child = commit('change child');
+    git('rm', '-r', file);
+    write(file, 'again');
+    const restored = commit('file again');
+    const sub = path.join(root, 'pkg');
+    const log = history(sub, 'service.ts');
+    expect(log.map((x) => x.subject)).toEqual(['file again', 'now a directory', 'fork']);
+    expect(revisionText(sub, 'service.ts', deletion)).toBe('');
+    expect(revisionText(sub, 'service.ts', restored)).toBe('again');
+    expect(() => revisionText(sub, 'service.ts', child)).toThrow(/listed/);
+    fs.writeFileSync(path.join(root, '.git', 'shallow'), child + '\n');
+    expect(history(sub, 'service.ts').map((x) => x.hash)).toEqual([restored]);
+  });
+
+  it('excludes descendant commits before the file history limit and keeps a literal subfolder path', () => {
+    const sub = path.join(root, 'pkg');
+    const file = 'service[1].ts';
+    write('pkg/' + file, 'original');
+    const original = commit('literal file');
+    fs.unlinkSync(path.join(sub, file));
+    write('pkg/' + file + '/child', 'child');
+    const deletion = commit('directory');
+    // Populate the log in a single Git process, without 39 checkout cycles.
+    const edits = Array.from({ length: 39 }, (_, i) =>
+      [
+        'commit refs/heads/main',
+        'committer Test <test@example.com> 1700000000 +0000',
+        'data 5',
+        'child',
+        ...(i === 0 ? ['from ' + deletion] : []),
+        'M 100644 inline pkg/' + file + '/child',
+        'data ' + String(i).length,
+        String(i),
+        '',
+      ].join('\n'),
+    ).join('\n');
+    execFileSync('git', ['-C', root, 'fast-import', '--quiet'], { input: edits });
+    fs.rmSync(path.join(sub, file), { recursive: true });
+    write('pkg/' + file, 'restored');
+    const restored = commit('restored');
+    write('pkg/service1.ts', 'lookalike');
+    commit('different file');
+    expect(history(sub, file).map((c) => c.hash)).toEqual([restored, deletion, original]);
+    expect(revisionText(sub, file, deletion)).toBe('');
+    expect(revisionText(sub, file, original)).toBe('original');
+  });
+
+  it.each([
+    ['CR', '\r', '\r'],
+    ['mixed', '\r', '\n'],
+    ['CRLF', '\r\n', '\r\n'],
+    ['LF', '\n', '\n'],
+  ])('aligns %s patch rows with Source and coverage', (_, first, second) => {
+    const file = 'pkg/service.ts';
+    const prefix = 'const a=1;' + first + 'const b=2;' + second;
+    write(file, prefix + 'const c=3;\n');
+    commit('initial lines');
+    write(file, prefix + 'const c=4;\n');
+    const head = commit('third line');
+    index.refresh();
+    const patch = review(root, index, { type: 'review', path: file }).patch!;
+    expect(patch.matchesWorkspace).toBe(true);
+    const add = patch.rows.find((row) => row.type === 'add')!;
+    expect(add.after).toBe(3);
+    expect(index.source(file, add.after!, 1)).toEqual([add.text]);
+    expect(patch.rows.find((row) => row.type === 'remove')?.before).toBe(3);
+    const files = new Map([
+      [
+        file,
+        {
+          complexity: null,
+          lines: new Map([
+            [2, true],
+            [3, false],
+          ]),
+        },
+      ],
+    ]);
+    expect(lineCoverage(patch, { commit: head, files, skipped: 0, origin: 'report' })).toEqual({
+      hits: 0,
+      unknown: 0,
+      gaps: new Set([3]),
+    });
+  });
+
   function feature() {
     const fork = git('rev-parse', 'HEAD');
     git('branch', 'feature');
@@ -250,6 +365,14 @@ describe('workspace timeline', () => {
     const merged = timeline(root, { type: 'timeline' });
     expect(merged.commits.map((c) => c.subject)).toEqual(['merge', 'rename', 'add']);
     expect(merged.commits[0]).toMatchObject({ parent: head, additions: 1 });
+    const changes = evolution(root, { type: 'evolution' });
+    expect(
+      changes.commits.map(({ files, ...header }) => ({
+        ...header,
+        additions: files.reduce((n, f) => n + f.additions, 0),
+        deletions: files.reduce((n, f) => n + f.deletions, 0),
+      })),
+    ).toEqual([...merged.commits].reverse().map(({ files, ...header }) => header));
   });
   it('never attributes a shallow snapshot to a contributor', () => {
     git('init', '-q', '-b', 'main');
@@ -259,6 +382,8 @@ describe('workspace timeline', () => {
     const head = commit('second');
     fs.writeFileSync(path.join(root, '.git', 'shallow'), head + '\n');
     expect(timeline(root, { type: 'timeline' })).toMatchObject({ shallow: true, commits: [] });
+    expect(evolution(root, { type: 'evolution' })).toMatchObject({ shallow: true, commits: [] });
+    expect(history(root, 'file.ts')).toMatchObject([{ hash: head, shallowSnapshot: true }]);
   });
 });
 
@@ -286,6 +411,29 @@ describe('Git paths crossing an exclusion', () => {
     const history = timeline(root, { type: 'timeline' });
     expect(history.commits).toMatchObject([{ files: [{ path: visible, boundary: status }] }]);
     expect(history.skipped).toBe(1);
+    expect(evolution(root, { type: 'evolution' })).toMatchObject({
+      skipped: 1,
+      commits: [{ files: [{ path: visible, status, kind: 'boundary', additions: 0, deletions: 0 }] }],
+    });
     expect(JSON.stringify(history)).not.toContain('vendor/');
   });
+});
+
+it('rejects truncated headers, malformed parents, bad dates and incomplete numstats', () => {
+  const hash = 'a'.repeat(40);
+  const header = ['', hash, hash + ' ' + hash, 'Author', '2025-05-01T12:34:56Z', 'Subject', ''].join('\0');
+  for (const raw of [
+    header.slice(0, -1),
+    header.replace(hash, 'bad'),
+    header.replace(' ' + hash, ' bad'),
+    header.replace('2025', 'never'),
+    header.slice(0, header.indexOf('Subject')),
+  ]) {
+    expect(() => new HistoryReader(raw, 5, 'invalid').header()).toThrow('invalid');
+  }
+  for (const stats of ['1\t-\tfile\0', '1\t2\t\0old\0', '99999999999999999\t2\tfile\0', '1\t2\t\0\0new\0']) {
+    const reader = new HistoryReader(header + stats, 5, 'invalid');
+    expect(reader.header()?.parent).toBe(hash);
+    expect(() => reader.numstat()).toThrow('invalid');
+  }
 });

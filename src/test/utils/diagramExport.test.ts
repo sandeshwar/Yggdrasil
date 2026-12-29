@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import type { GraphNodeType } from '@shared/types';
 import {
+  exportSubgraph,
   exportToMermaid,
   exportToPlantUML,
   DiagramExportOptions,
   MermaidDirection,
-  PlantUMLArrowStyle
+  PlantUMLArrowStyle,
 } from '@main/analysis/diagramExport';
 
 describe('Diagram Export', () => {
@@ -16,8 +17,8 @@ describe('Diagram Export', () => {
       path: 'src/App.tsx',
       imports: ['header', 'sidebar', 'content'],
       importedBy: [],
-      preview: "",
-      lines: 50
+      preview: '',
+      lines: 50,
     },
     {
       id: 'header',
@@ -25,8 +26,8 @@ describe('Diagram Export', () => {
       path: 'src/components/Header.tsx',
       imports: ['logo', 'nav'],
       importedBy: ['app'],
-      preview: "",
-      lines: 30
+      preview: '',
+      lines: 30,
     },
     {
       id: 'sidebar',
@@ -34,8 +35,8 @@ describe('Diagram Export', () => {
       path: 'src/components/Sidebar.tsx',
       imports: [],
       importedBy: ['app'],
-      preview: "",
-      lines: 40
+      preview: '',
+      lines: 40,
     },
     {
       id: 'content',
@@ -43,8 +44,8 @@ describe('Diagram Export', () => {
       path: 'src/components/Content.tsx',
       imports: ['article'],
       importedBy: ['app'],
-      preview: "",
-      lines: 25
+      preview: '',
+      lines: 25,
     },
     {
       id: 'article',
@@ -52,8 +53,8 @@ describe('Diagram Export', () => {
       path: 'src/components/Article.tsx',
       imports: [],
       importedBy: ['content'],
-      preview: "",
-      lines: 60
+      preview: '',
+      lines: 60,
     },
     {
       id: 'logo',
@@ -61,8 +62,8 @@ describe('Diagram Export', () => {
       path: 'src/components/Logo.tsx',
       imports: [],
       importedBy: ['header'],
-      preview: "",
-      lines: 15
+      preview: '',
+      lines: 15,
     },
     {
       id: 'nav',
@@ -70,9 +71,9 @@ describe('Diagram Export', () => {
       path: 'src/components/Nav.tsx',
       imports: [],
       importedBy: ['header'],
-      preview: "",
-      lines: 35
-    }
+      preview: '',
+      lines: 35,
+    },
   ];
 
   describe('exportToMermaid', () => {
@@ -103,8 +104,8 @@ describe('Diagram Export', () => {
       const options: DiagramExportOptions = {
         includeNodeTypes: true,
         typeStyles: {
-          component: { shape: 'rounded', color: '#4CAF50' }
-        }
+          component: { shape: 'rounded', color: '#4CAF50' },
+        },
       };
       const result = exportToMermaid(mockNodes, options);
 
@@ -113,7 +114,7 @@ describe('Diagram Export', () => {
 
     it('should filter nodes by path pattern', () => {
       const options: DiagramExportOptions = {
-        includeFilter: { pathPattern: 'components' }
+        includeFilter: { pathPattern: 'components' },
       };
       const result = exportToMermaid(mockNodes, options);
 
@@ -142,7 +143,7 @@ describe('Diagram Export', () => {
 
     it('should support different arrow styles', () => {
       const options: DiagramExportOptions = {
-        plantUMLArrowStyle: 'dashed'
+        plantUMLArrowStyle: 'dashed',
       };
       const result = exportToPlantUML(mockNodes, options);
 
@@ -152,7 +153,7 @@ describe('Diagram Export', () => {
     it('should support skinparam styling', () => {
       const options: DiagramExportOptions = {
         theme: 'light',
-        useSkinparams: true
+        useSkinparams: true,
       };
       const result = exportToPlantUML(mockNodes, options);
 
@@ -161,7 +162,7 @@ describe('Diagram Export', () => {
 
     it('should add node metadata as notes', () => {
       const options: DiagramExportOptions = {
-        includeMetadata: true
+        includeMetadata: true,
       };
       const result = exportToPlantUML(mockNodes, options);
 
@@ -173,7 +174,7 @@ describe('Diagram Export', () => {
   describe('DiagramExportOptions', () => {
     it('should limit depth when maxDepth is set', () => {
       const options: DiagramExportOptions = {
-        maxDepth: 1
+        maxDepth: 1,
       };
       const result = exportToMermaid(mockNodes, options);
 
@@ -185,7 +186,7 @@ describe('Diagram Export', () => {
 
     it('should only include specified nodes', () => {
       const options: DiagramExportOptions = {
-        includeOnly: ['app', 'header', 'logo']
+        includeOnly: ['app', 'header', 'logo'],
       };
       const result = exportToMermaid(mockNodes, options);
 
@@ -195,4 +196,76 @@ describe('Diagram Export', () => {
       expect(result).not.toContain('sidebar');
     });
   });
+});
+
+describe('shared diagram projection', () => {
+  const graph = [
+    ['a', ['b', 'b'], []],
+    ['b', ['c'], ['a']],
+    ['c', [], ['b']],
+    ['x', ['y'], ['y']],
+    ['y', ['x'], ['x']],
+  ].map(([id, imports, importedBy]) => ({
+    id,
+    label: id,
+    path: id + '.ts',
+    imports,
+    importedBy,
+    lines: 2,
+    preview: '',
+  })) as GraphNodeType[];
+  it.each([exportToMermaid, exportToPlantUML])(
+    'deduplicates edges and respects depth, filters and cycles in %s',
+    (format) => {
+      const filtered = format(graph, { includeOnly: ['a', 'b', 'c'], maxDepth: 1 });
+      expect(filtered.match(/\w --> \w/g)).toEqual(['a --> b']);
+      expect(filtered).not.toMatch(/c\[c|as c\b/);
+      const all = format(graph);
+      expect(all.match(/\w --> \w/g)).toEqual(['a --> b', 'b --> c', 'x --> y', 'y --> x']);
+      expect(format(graph, { includeFilter: { pathPattern: '^[abc]' } })).not.toContain('x --> y');
+    },
+  );
+});
+
+it.each(['mermaid', 'plantuml'] as const)(
+  'uses the requested root in a %s cycle and keeps distinct node ids',
+  (format) => {
+    const graph = ['a/b', 'a_b'].map((id, i, ids) => ({
+      id,
+      label: i ? 'second' : 'first',
+      path: id,
+      imports: [ids[1 - i]],
+      importedBy: [ids[1 - i]],
+      lines: 1,
+      preview: '',
+    }));
+    const root = exportSubgraph(graph, 'a_b', format, { maxDepth: 0 });
+    expect(root).toContain('second');
+    expect(root).not.toContain('first');
+    const both = exportSubgraph(graph, 'a_b', format);
+    const edges = Array.from(both.matchAll(/(\w+) --> (\w+)/g), (match) => match.slice(1));
+    expect(edges).toHaveLength(2);
+    expect(edges[0][0]).not.toBe(edges[0][1]);
+    expect(edges[1]).toEqual([...edges[0]].reverse());
+  },
+);
+
+it('escapes diagram labels and assigns styles only to exported node aliases', () => {
+  const node = {
+    id: 'src/card.ts',
+    label: 'Card["brief"]\nnext',
+    path: 'src/card.ts',
+    imports: [],
+    importedBy: [],
+    lines: 12,
+    preview: '',
+  };
+  const mermaid = exportToMermaid([node], {
+    includeNodeTypes: true,
+    typeStyles: { 'src/card.ts': { color: '#fff' }, removed: { color: '#eee' } },
+  });
+  expect(mermaid).toContain('src_card_ts["Card[#quot;brief#quot;] next"]');
+  expect(mermaid).toContain('class src_card_ts style_1');
+  expect(mermaid).not.toContain('class removed');
+  expect(exportToPlantUML([node])).toContain('class "Card[<U+0022>brief<U+0022>] next" as src_card_ts');
 });

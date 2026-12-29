@@ -1,3 +1,4 @@
+import { useLiveStatus } from '../useLiveStatus';
 import { useEffect, useState, useRef } from 'react';
 import { KeyRound, Radio, ShieldOff, ArrowUpRight } from 'lucide-react';
 import { api, number, message, type Go } from '../ui';
@@ -7,35 +8,11 @@ import './activity.css';
 import './live.css';
 
 export function FeedIndicator({ id, open }: { id: string; open: () => void }) {
-  const [count, set] = useState<number>();
-  useEffect(() => {
-    const bridge = api().feed;
-    if (!bridge) return;
-    let sequence = 0;
-    const refresh = () => {
-      const current = ++sequence;
-      bridge.request({ workspace: id, kind: 'status' }).then(
-        (data) => {
-          if (current === sequence) set(data.endpoint ? data.total : undefined);
-        },
-        () => {
-          if (current === sequence) set(undefined);
-        },
-      );
-    };
-    refresh();
-    const off = bridge.onChange((key) => {
-      if (key === id) refresh();
-    });
-    return () => {
-      sequence++;
-      off();
-    };
-  }, [id]);
-  if (count === undefined) return null;
+  const { status } = useLiveStatus(id, api().feed);
+  if (status?.failed || !status?.data?.endpoint) return null;
   return (
     <button onClick={open} title="Manage live agent feed">
-      <Radio size={14} /> Live · {number(count)}
+      <Radio size={14} /> Live · {number(status.data.total)}
     </button>
   );
 }

@@ -136,6 +136,8 @@ function Conversation({
   const [saving, setSaving] = useState(false);
   const [error, fail] = useState('');
   const [answer, show] = useState<Answer>();
+  const [answerRevision, setAnswerRevision] = useState<number>();
+  const expiredEdit = answerRevision !== workspace.summary.updated;
   const [generation, setGeneration] = useState(0);
   const [asked, setAsked] = useState('');
   const [undo, last] = useState<string>();
@@ -293,6 +295,9 @@ function Conversation({
       replies.set(session, updated);
       setHistory(updated);
       setGeneration((n) => n + 1);
+      // Keep the reply readable, but bind its edit to the revision at send,
+      // even when the monitor event arrives before the IPC response.
+      setAnswerRevision(workspace.summary.updated);
       show(result);
       setAsked(question);
       includePrevious(false);
@@ -308,7 +313,7 @@ function Conversation({
     }
   }
   async function save(revert: boolean) {
-    if (!bridge || busy || saving) return;
+    if (!bridge || busy || saving || (!revert && expiredEdit)) return;
     const file = revert ? (undo ?? path) : path;
     setSaving(true);
     fail('');
@@ -694,9 +699,16 @@ function Conversation({
                       ))}
                     </pre>
                     <p className="wrap">
-                      Review the diff for {path}. Applying it changes your working copy. Tests have not run.
+                      {expiredEdit ? (
+                        'The index changed. Review the current source and ask again.'
+                      ) : (
+                        <>
+                          Review the diff for {path}. Applying it changes your working copy. Tests have not
+                          run.
+                        </>
+                      )}
                     </p>
-                    <button className="primary" disabled={locked} onClick={() => save(false)}>
+                    <button className="primary" disabled={locked || expiredEdit} onClick={() => save(false)}>
                       Apply edit…
                     </button>
                   </div>

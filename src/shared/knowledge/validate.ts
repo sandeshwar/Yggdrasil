@@ -1,3 +1,4 @@
+import { validIndexedPath, optionalLine } from '../indexValidation.js';
 import type { KnowledgeQuery } from '../knowledge.js';
 
 export function isKnowledgeQuery(value: unknown): value is KnowledgeQuery {
@@ -7,11 +8,8 @@ export function isKnowledgeQuery(value: unknown): value is KnowledgeQuery {
     n === undefined || (Number.isSafeInteger(n) && n >= 1 && n <= max);
   return (
     q.type === 'knowledge' &&
-    typeof q.path === 'string' &&
-    q.path.length <= 4096 &&
-    !/[\x00-\x1f\\:]/.test(q.path) &&
-    q.path.split('/').every((part) => part && part !== '.' && part !== '..') &&
-    within(q.line, 2_000_000) &&
+    validIndexedPath(q.path) &&
+    optionalLine(q.line) &&
     within(q.depth, 4) &&
     (q.semantic === undefined || typeof q.semantic === 'boolean') &&
     (q.direction === undefined || q.direction === 'in' || q.direction === 'out') &&

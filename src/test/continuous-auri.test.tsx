@@ -1,3 +1,4 @@
+import { Investigation } from '../renderer/assistant/Investigation';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { Changes } from '../renderer/assistant/Changes';
@@ -311,3 +312,52 @@ describe('local regression generator', () => {
     expect(screen.queryByText('Use regression probe')).toBeNull();
   });
 });
+
+it.each(['Memory title', 'Repository note'])(
+  'pins handwritten memory at the first %s edit',
+  async (first) => {
+    const query = vi.fn(async () => []);
+    vi.stubGlobal('yggdrasil', { query, assistant: { cancel: vi.fn() } });
+    function view(updated: number, line: number) {
+      return (
+        <Investigation
+          workspace={{ ...ws, summary: { ...ws.summary, updated } }}
+          pin={{ path: 'price.ts', line }}
+          go={vi.fn()}
+          back={vi.fn()}
+          settings={null}
+          connection={{ endpoint: '', key: '', model: '' }}
+        />
+      );
+    }
+    const result = render(view(1, 1));
+    const input = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    input(first, 'Price');
+    await act(async () => result.rerender(view(1, 1)));
+    expect(screen.getByLabelText(first)).toHaveValue('Price');
+    expect(screen.queryByText(/older index/)).toBeNull();
+    // A declaration above price moves the pinned source to the second line.
+    await act(async () => result.rerender(view(2, 2)));
+    input(first === 'Memory title' ? 'Repository note' : 'Memory title', 'Proposal');
+    const save = screen.getByText('Save memory');
+    expect(save).toBeDisabled();
+    expect(screen.getByText(/older index/)).toBeInTheDocument();
+    expect(query).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'save' }));
+    fireEvent.click(screen.getByText(/Use pinned line instead/));
+    expect(save).toBeEnabled();
+    await act(async () => result.rerender(view(3, 2)));
+    expect(save).toBeDisabled();
+    fireEvent.click(screen.getByText(/Use pinned line instead/));
+    await act(async () => {
+      fireEvent.click(save);
+    });
+    expect(query).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'save',
+        generation: 3,
+        draft: expect.objectContaining({ refs: [{ path: 'price.ts', line: 2 }] }),
+      }),
+    );
+  },
+);

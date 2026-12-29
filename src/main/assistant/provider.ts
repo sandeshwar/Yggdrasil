@@ -126,7 +126,7 @@ export function parseAnswer(content: string): {
     return { answer, findings, ...extra, note: 'An incomplete or unsafe suggestion was discarded.' };
   return { answer, findings, ...extra, edit: { before, after, reason: reason.slice(0, 1000) } };
 }
-export async function askProvider(req: ModelRequest, signal: AbortSignal) {
+export async function askProvider(req: ModelRequest, signal: AbortSignal, beforeSend?: () => void) {
   const url = validateRequest(req);
   const messages = [
     { role: 'system', content: systemPrompt },
@@ -145,5 +145,5 @@ export async function askProvider(req: ModelRequest, signal: AbortSignal) {
       }),
     },
   ];
-  return parseAnswer(await completion(url, req, messages, signal));
+  return parseAnswer(await completion(url, req, messages, signal, beforeSend));
 }

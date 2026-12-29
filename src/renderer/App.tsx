@@ -57,6 +57,13 @@ export function App({ desktop }: { desktop: boolean }) {
   const [restore, remember] = useState<Snapshot>();
   const selected = useRef<Snapshot>();
   const inFlight = useRef(false);
+  // Both completion paths publish synchronously here, even when React batches
+  // a monitor event and the last detail lookup of a refresh into one render.
+  const latest = useRef<Workspace>();
+  function publish(next: Workspace) {
+    latest.current = next;
+    setWorkspace(next);
+  }
   async function open(id: string) {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -101,11 +108,19 @@ export function App({ desktop }: { desktop: boolean }) {
           /* File deleted. Start at the next available file. */
         }
       }
-      if (desktop && id === 'refresh' && workspace) transferRecording(workspace, next);
+      const live = latest.current;
+      // A refresh starts a fresh session. If a monitor update overtook the
+      // lookup, copy its snapshot without inheriting the old session key.
+      const result =
+        desktop && id === 'refresh' && live?.id === next.id && live.summary.updated > next.summary.updated
+          ? { ...live }
+          : next;
+      if (desktop && id === 'refresh' && workspace) transferRecording(workspace, result);
+      if (keep && result !== next) keep.current.validate = true;
       remember(keep);
-      setWorkspace(next);
+      publish(result);
       revise((n) => n + 1);
-      document.title = next.name + ' · Yggdrasil';
+      document.title = result.name + ' · Yggdrasil';
     } catch (e) {
       const detail = message(e);
       if (!/cancelled/i.test(detail)) fail(detail);
@@ -119,13 +134,11 @@ export function App({ desktop }: { desktop: boolean }) {
       api().monitor?.subscribe((status) => {
         const next = status.workspace;
         if (!next) return;
-        setWorkspace((previous) => {
-          if (!previous || previous.id !== next.id || previous.summary.updated >= next.summary.updated)
-            return previous;
-          continueWorkspace(previous, next);
-          transferCapture(previous, next);
-          return next;
-        });
+        const previous = latest.current;
+        if (!previous || previous.id !== next.id || previous.summary.updated >= next.summary.updated) return;
+        continueWorkspace(previous, next);
+        transferCapture(previous, next);
+        publish(next);
       }),
     [],
   );

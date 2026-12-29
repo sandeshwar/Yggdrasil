@@ -233,7 +233,17 @@ export function Investigation({
     });
   }
   const [anchors, anchor] = useState<{ refs: Reference[]; generation: number }>();
+  const reference = anchors?.refs[0] ?? pin;
   const staleDraft = !!anchors && anchors.generation !== workspace.summary.updated;
+  function pinnedEvidence() {
+    return { refs: [pin], generation: workspace.summary.updated };
+  }
+  function editMemory(nextTitle: string, nextNote: string) {
+    if (!nextTitle && !nextNote) anchor(undefined);
+    else if (!anchors) anchor(pinnedEvidence());
+    name(nextTitle);
+    edit(nextNote);
+  }
   async function update(request: RecallQuery) {
     if (busy) return;
     save(true);
@@ -692,7 +702,7 @@ export function Investigation({
                     value={title}
                     maxLength={140}
                     placeholder="Why the cache lives here"
-                    onChange={(e) => name(e.target.value)}
+                    onChange={(e) => editMemory(e.target.value, note)}
                   />
                 </label>
                 <label>
@@ -702,32 +712,35 @@ export function Investigation({
                     value={note}
                     maxLength={8000}
                     placeholder="Decision, evidence and follow-up"
-                    onChange={(e) => edit(e.target.value)}
+                    onChange={(e) => editMemory(title, e.target.value)}
                   />
                 </label>
                 <small className="wrap">
-                  {anchors ? anchors.refs.length + ' evidence links' : pin.path + ' · L' + pin.line}
+                  {anchors && anchors.refs.length > 1
+                    ? anchors.refs.length + ' evidence links'
+                    : reference.path + ' · L' + reference.line}
                 </small>
                 {staleDraft && (
                   <p role="status" className="warning wrap">
                     The draft cites an older index. Review the text and replace the old links or discard this
                     draft.{' '}
-                    <button className="small" onClick={() => anchor(undefined)}>
-                      Use pinned line instead
+                    <button className="small" onClick={() => anchor(pinnedEvidence())}>
+                      Use pinned line instead · {pin.path} L{pin.line}
                     </button>
                   </p>
                 )}
                 <div className="auri-options">
                   <button
                     className="small"
-                    disabled={staleDraft || !title.trim() || !note.trim()}
+                    disabled={!anchors || staleDraft || !title.trim() || !note.trim()}
                     onClick={() =>
+                      anchors &&
                       update({
                         workspace: id,
                         type: 'recall',
                         action: 'save',
-                        generation: workspace.summary.updated,
-                        draft: { title, note, refs: anchors?.refs ?? [pin] },
+                        generation: anchors.generation,
+                        draft: { title, note, refs: anchors.refs },
                       })
                     }
                   >

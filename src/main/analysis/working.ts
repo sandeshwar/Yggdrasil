@@ -34,6 +34,7 @@ function staged(git: ReadGit, q: WorkingQuery): Scan {
     [
       'diff',
       '--cached',
+      '--ita-invisible-in-index',
       '--raw',
       '--numstat',
       '-z',
@@ -135,6 +136,35 @@ function observe(root: string, index: WorkspaceIndex, record: PathRecord, budget
   return { status: previous ? ('M' as const) : ('A' as const), current, modeChanged, text };
 }
 
+// Intent-to-add entries share the empty blob ID with tracked empty files.
+// Ask Git for the paths it would actually stage against the empty tree.
+// --cached keeps this independent of working-tree filters, including on
+// unborn branches. Only run the extra inventory for an empty-blob candidate.
+function stagedPaths(git: ReadGit, q: WorkingQuery, hashLength: number) {
+  const emptyTree = createHash(hashLength === 40 ? 'sha1' : 'sha256')
+    .update('tree 0\0')
+    .digest('hex');
+  return new Set(
+    git(
+      [
+        'diff',
+        '--cached',
+        '--ita-invisible-in-index',
+        '--name-only',
+        '--no-renames',
+        '--no-ext-diff',
+        '--no-textconv',
+        '--relative',
+        '-z',
+        emptyTree,
+        '--',
+        scope(q),
+      ],
+      'Cannot distinguish intent-to-add files. Choose a smaller folder.',
+    ).split('\0'),
+  );
+}
+
 function unstaged(git: ReadGit, root: string, index: WorkspaceIndex, q: WorkingQuery): Scan {
   const rows = git(
     ['ls-files', '--stage', '--others', '--exclude-standard', '-v', '-z', '--', scope(q)],
@@ -144,6 +174,8 @@ function unstaged(git: ReadGit, root: string, index: WorkspaceIndex, q: WorkingQ
   const conflicts = new Set<string>();
   const budget = { bytes: 0 };
   const deadline = performance.now() + 3500;
+  let stagedFiles: Set<string> | undefined;
+  let emptyBlob: string | undefined;
   let skipped = 0,
     truncated = false,
     selectedText: string | undefined;
@@ -154,7 +186,7 @@ function unstaged(git: ReadGit, root: string, index: WorkspaceIndex, q: WorkingQ
       break;
     }
     const record = parseRecord(row);
-    const { path, previous } = record;
+    const { path } = record;
     if (record.conflict) {
       conflicts.add(path);
       continue;
@@ -163,6 +195,21 @@ function unstaged(git: ReadGit, root: string, index: WorkspaceIndex, q: WorkingQ
       skipped++;
       continue;
     }
+    const untracked = !record.previous;
+    // An intent entry that disappeared from disk is still a deletion of
+    // the empty index blob. Only a present file needs the addition override.
+    if (
+      !untracked &&
+      record.previous === (emptyBlob ??= objectId('', record.previous)) &&
+      index.contains(path)
+    ) {
+      stagedFiles ??= stagedPaths(git, q, record.previous.length);
+      if (!stagedFiles.has(path)) {
+        record.previous = '';
+        record.mode = '';
+      }
+    }
+    const { previous } = record;
     let observed;
     try {
       observed = observe(root, index, record, budget);
@@ -181,7 +228,7 @@ function unstaged(git: ReadGit, root: string, index: WorkspaceIndex, q: WorkingQ
       indexed: false,
       modeChanged,
       countPending: true,
-      ...(!previous ? { untracked: true } : {}),
+      ...(untracked ? { untracked: true } : {}),
     };
     entries.push({ file, previous, current, allowed: true });
     if (q.path) {
@@ -206,7 +253,7 @@ function unstaged(git: ReadGit, root: string, index: WorkspaceIndex, q: WorkingQ
 }
 
 function identity({ file, previous, current }: Entry) {
-  return [file.path, file.status, previous, current, file.modeChanged];
+  return [file.path, file.status, previous, current, file.modeChanged, !!file.untracked];
 }
 
 export function working(root: string, index: WorkspaceIndex, q: WorkingQuery): WorkingResult {

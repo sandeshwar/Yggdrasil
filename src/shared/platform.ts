@@ -58,7 +58,7 @@ export interface Detail {
   lines: number;
   bytes: number;
   symbols: { name: string; kind: string; line: number }[];
-  imports: { specifier: string; line: number; target?: string; typeOnly?: boolean }[];
+  imports: { specifier: string; line: number; target?: string; typeOnly?: boolean; loader?: 'require' }[];
   dependents: { path: string; line: number }[];
   truncated?: boolean;
 }

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import ignore, { type Ignore } from 'ignore';
+import { decodeSource, DirectoryRules } from '../../shared/discovery.js';
 import { reader } from '../analysis/gitReader.js';
 
 import { MAX_BYTES, EXCLUDED_DIRS, EXCLUDED_FILE } from '../../shared/exclusions.js';
@@ -56,28 +56,16 @@ export function readText(root: string, relative: string, expected?: string): str
       offset += bytesRead;
     }
     if (signature(fs.fstatSync(fd)) !== signature(stat)) throw new Error('File changed during read.');
-    if (buffer.includes(0)) throw new Error('Binary file.');
-    return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+    return decodeSource(buffer);
   } finally {
     fs.closeSync(fd);
   }
 }
 
-type Rule = { dir: string; matcher: Ignore };
 type Candidate = { path: string; stamp: string; bytes: number };
 export type ScanStats = { skipped: number; warnings: string[] };
 export function warn(stats: ScanStats, message: string) {
   if (stats.warnings.length < 10) stats.warnings.push(message.slice(0, 300));
-}
-
-/** Directory-local gitignore rules override matching ancestor rules. Do not enter excluded directories. */
-function ignored(rules: Rule[], file: string) {
-  for (let i = rules.length - 1; i >= 0; i--) {
-    const rule = rules[i];
-    const match = rule.matcher.test(file.slice(rule.dir.length));
-    if (match.ignored || match.unignored) return match.ignored;
-  }
-  return false;
 }
 
 function ignoreCaseFor(root: string, dir: string) {
@@ -100,7 +88,7 @@ export function* discover(
   check: () => void,
   visit?: (directory: string) => void,
 ): Generator<Candidate> {
-  const stack: { dir: string; rules: Rule[] }[] = [{ dir: '', rules: [] }];
+  const stack: { dir: string; rules: DirectoryRules }[] = [{ dir: '', rules: new DirectoryRules() }];
   let ignoreCase: boolean | undefined;
   while (stack.length) {
     check();
@@ -120,7 +108,7 @@ export function* discover(
       try {
         const config = readText(root, dir + '.gitignore');
         ignoreCase ??= ignoreCaseFor(root, dir);
-        rules = [...rules, { dir, matcher: ignore({ ignoreCase }).add(config) }];
+        rules = rules.extend(dir, config, ignoreCase);
       } catch {
         // Fail closed. A broken ignore file must not accidentally expose ignored material.
         stats.skipped++;
@@ -139,13 +127,15 @@ export function* discover(
         /[\x00-\x1f\\:\uFFFD]/.test(name) ||
         file.length > 4096 ||
         (directory ? EXCLUDED_DIRS.has(name) : !entry.isFile() || EXCLUDED_FILE.test(name)) ||
-        ignored(rules, file + (directory ? '/' : ''))
+        (!directory && rules.excludes(file))
       ) {
         stats.skipped++;
         continue;
       }
       if (directory) {
-        stack.push({ dir: file + '/', rules });
+        const nested = rules.descend(file + '/');
+        if (nested) stack.push({ dir: file + '/', rules: nested });
+        else stats.skipped++;
         continue;
       }
       let stat: fs.Stats;

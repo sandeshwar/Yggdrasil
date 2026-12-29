@@ -47,6 +47,16 @@ describe('local browser index', () => {
     );
   });
 
+  it('rejects undecodable path components before reading browser sources, like desktop', () => {
+    const input = select([
+      fixture('src/\uFFFD.ts', ''),
+      fixture('src/\uFFFD/entry.ts', ''),
+      fixture('src/café.ts', ''),
+    ]);
+    expect([...input.files.keys()]).toEqual(['src/café.ts']);
+    expect(input.skipped).toBe(2);
+  });
+
   it('ranks exact symbol case and source before tests like desktop', async () => {
     const index = await MemoryIndex.build(
       select([

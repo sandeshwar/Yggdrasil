@@ -10,12 +10,14 @@ import {
 } from '../../shared/inquiry.js';
 import type { Session } from '../session.js';
 import { completion, parseAnswer, validateRequest } from './provider.js';
+import { pinRevision } from './snapshot.js';
 import { validate } from '../validation.js';
 
 export async function inquire(
   session: Session,
   req: InquiryRequest,
   signal: AbortSignal,
+  checkRevision = pinRevision(session),
 ): Promise<InquiryAnswer> {
   if (
     !req ||
@@ -63,6 +65,7 @@ export async function inquire(
         throw new Error('Evidence changed. Refresh and restart the investigation.');
     }
     signal.throwIfAborted();
+    checkRevision();
   };
   const visited = new Set<number>();
   const steps: number[][] = [];
@@ -88,8 +91,10 @@ export async function inquire(
         { role: 'user', content: JSON.stringify(body) },
       ],
       signal,
+      checkRevision,
     );
     signal.throwIfAborted();
+    checkRevision();
     if (raw.length > 64000) throw new Error('The model reply was too large.');
     let request: unknown;
     try {

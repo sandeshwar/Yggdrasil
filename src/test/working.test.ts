@@ -182,6 +182,82 @@ describe('working changes', { timeout: 20000 }, () => {
     }
   });
 
+  it('rechecks intent transitions on an unborn branch even if the saved text is unchanged', () => {
+    save('empty.ts', '');
+    index.refresh();
+    const initial = summary('unstaged');
+    expect(initial.files).toMatchObject([{ status: 'A', untracked: true }]);
+    git('add', '-N', 'empty.ts');
+    expect(() => patch(initial, 'empty.ts')).toThrow(/Reload/);
+    expect(summary('staged').files).toEqual([]);
+    const intent = summary('unstaged');
+    expect(intent.files).toMatchObject([{ status: 'A', path: 'empty.ts' }]);
+    expect(intent.snapshot).not.toBe(initial.snapshot);
+    expect(intent.files[0].untracked).toBeUndefined();
+    git('add', 'empty.ts');
+    expect(() => patch(intent, 'empty.ts')).toThrow(/Reload/);
+    expect(summary('unstaged').files).toEqual([]);
+    expect(summary('staged').files).toMatchObject([{ path: 'empty.ts', status: 'A' }]);
+  });
+
+  it('reports an intent-to-add file removed from disk as an unstaged deletion', () => {
+    save('src/new.ts', 'temporary');
+    git('add', '-N', 'src/new.ts');
+    unlinkSync(join(root, 'src/new.ts'));
+    index.refresh();
+    expect(git('diff', '--name-status')).toBe('D\tsrc/new.ts');
+    expect(summary('staged').files).toEqual([]);
+    const result = summary('unstaged');
+    expect(result).toMatchObject({ skipped: 0, files: [{ path: 'src/new.ts', status: 'D' }] });
+    expect(patch(result, 'src/new.ts')).toMatchObject({ rows: [], matchesWorkspace: false });
+  });
+
+  it('distinguishes intent-to-add entries from tracked empty files without running clean filters', () => {
+    save('src/empty.ts', '');
+    save('src/tracked.ts', '');
+    commit();
+    save('src/tracked.ts', 'changed\n');
+    save('src/new.ts', 'new\n');
+    save('src/blank.ts', '');
+    git('add', '-N', 'src/new.ts', 'src/blank.ts');
+    save('.gitattributes', '*.ts filter=mark\n');
+    git('config', 'filter.mark.clean', 'echo invoked > ran.txt && cat');
+    index.refresh();
+    expect(summary('staged', 'src').files).toEqual([]);
+    const result = summary('unstaged', 'src');
+    expect(result.files.map((f) => [f.path, f.status, !!f.untracked])).toEqual([
+      ['src/blank.ts', 'A', false],
+      ['src/new.ts', 'A', false],
+      ['src/tracked.ts', 'M', false],
+    ]);
+    expect(patch(result, 'src/blank.ts')).toMatchObject({ matchesWorkspace: true, rows: [] });
+    expect(patch(result, 'src/new.ts')).toMatchObject({ additions: 1, deletions: 0 });
+    expect(patch(result, 'src/tracked.ts')).toMatchObject({ additions: 1, deletions: 0 });
+    expect(existsSync(join(root, 'ran.txt'))).toBe(false);
+  });
+
+  it('recognizes exported bindings through nested destructuring and reports genuine removals', () => {
+    const path = 'orders.ts';
+    save(path, 'export const total=10, value=1, first=0, rest=[], gone=1;');
+    commit();
+    save(
+      path,
+      [
+        'const stats = {total:10, nested:{count:1}, list:[0,1]};',
+        'export const {total, nested: {count: value}, list: [first, , ...rest]} = stats;',
+        'export const [added] = stats.list;',
+      ].join('\n'),
+    );
+    commit();
+    index.refresh();
+    const patch = review(root, index, { type: 'review', path }).patch!;
+    expect(patch.contractsLimited).toBe(false);
+    expect(patch.contracts).toEqual([
+      { kind: 'Export', name: 'gone', change: 'removed', line: 1 },
+      { kind: 'Export', name: 'added', change: 'added', line: 3 },
+    ]);
+  });
+
   it('supports an unborn branch and rejects stale, absent and mismatched selections', () => {
     save('file.ts', 'original');
     git('add', 'file.ts');

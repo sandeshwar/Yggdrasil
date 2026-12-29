@@ -2,12 +2,21 @@ import { structuredPatch } from 'diff';
 import type { Comparison } from '../../shared/platform.js';
 
 export function compare(previous: string, current: string): Comparison {
-  const patch = structuredPatch('revision', 'workspace', previous, current, undefined, undefined, {
-    context: 3,
-    timeout: 1000,
-    maxEditLength: 5000,
-    stripTrailingCr: true,
-  });
+  // Source, navigation and coverage count bare CR as a line break too.
+  const lines = (text: string) => text.replace(/\r\n?/g, '\n');
+  const patch = structuredPatch(
+    'revision',
+    'workspace',
+    lines(previous),
+    lines(current),
+    undefined,
+    undefined,
+    {
+      context: 3,
+      timeout: 1000,
+      maxEditLength: 5000,
+    },
+  );
   if (!patch) throw new Error('Change too large for inline comparison.');
   let additions = 0,
     deletions = 0;

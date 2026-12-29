@@ -1,4 +1,5 @@
-import ignore, { type Ignore } from 'ignore';
+import { validIndexedPath } from '../../shared/indexValidation.js';
+import { decodeSource, DirectoryRules, readFailure } from '../../shared/discovery.js';
 import { EXCLUDED_DIRS, EXCLUDED_FILE, MAX_BYTES } from '../../shared/exclusions.js';
 
 export const MAX_FILES = 10_000;
@@ -12,18 +13,9 @@ export interface Selection {
 }
 
 function permitted(path: string, size: number) {
+  if (size > MAX_BYTES || !validIndexedPath(path)) return false;
   const parts = path.split('/');
-  const name = parts.pop();
-  return (
-    size <= MAX_BYTES &&
-    name &&
-    !EXCLUDED_FILE.test(name) &&
-    path.length <= 4096 &&
-    !/[\x00-\x1f\\:]/.test(path) &&
-    name !== '.' &&
-    name !== '..' &&
-    parts.every((dir) => dir && dir !== '.' && dir !== '..' && !EXCLUDED_DIRS.has(dir))
-  );
+  return !EXCLUDED_FILE.test(parts.pop()!) && parts.every((dir) => !EXCLUDED_DIRS.has(dir));
 }
 
 /** Discard generated directories and sensitive paths before cloning any file handles. */
@@ -49,37 +41,25 @@ export function select(input: FileList | File[]): Selection {
   return { name, files, skipped: input.length - files.size };
 }
 
-const decoder = new TextDecoder('utf-8', { fatal: true });
 async function read(file: Blob) {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  if (bytes.includes(0)) throw new Error('Binary data');
-  return decoder.decode(bytes);
+  return decodeSource(new Uint8Array(await file.arrayBuffer()));
 }
 
-type Rule = { dir: string; matcher: Ignore };
-function ignored(path: string, rules: Rule[]) {
-  for (let i = rules.length - 1; i >= 0; i--) {
-    const { dir, matcher } = rules[i];
-    const match = matcher.test(path.slice(dir.length));
-    if (match.ignored || match.unignored) return match.ignored;
-  }
-  return false;
-}
-
-/** Resolve nested ignore rules before reading source. Rules cannot resurrect excluded directories. */
-export async function* sources({ files }: Selection) {
-  const directories = new Map<string, Rule[] | null>();
+/** Resolve nested ignore rules before reading source. Only an entered directory may supply new rules. */
+export async function* sources({ files }: Selection, warn: (message: string) => void) {
+  const directories = new Map<string, DirectoryRules | null>();
   let total = 0;
   let count = 0;
   for (const path of [...files.keys()].sort()) {
     const segments = path.split('/');
     segments.pop();
     let dir = '';
-    let rules: Rule[] | null = [];
+    let rules: DirectoryRules | null = new DirectoryRules();
     for (const part of ['', ...segments]) {
       dir += part ? part + '/' : '';
       if (!directories.has(dir)) {
-        if (dir && ignored(dir, rules)) {
+        if (dir) rules = rules.descend(dir);
+        if (!rules) {
           directories.set(dir, null);
         } else {
           const config = files.get(dir + '.gitignore');
@@ -88,7 +68,7 @@ export async function* sources({ files }: Selection) {
             if (total > MAX_TOTAL) throw new Error('Workspace exceeds 32 MiB. ' + advice);
             try {
               // The picker exposes exact relative names, without Git or volume settings.
-              rules = [...rules, { dir, matcher: ignore({ ignoreCase: false }).add(await read(config)) }];
+              rules = rules.extend(dir, await read(config));
             } catch {
               throw new Error('Cannot read ' + dir + '.gitignore. Check folder permissions and encoding.');
             }
@@ -99,7 +79,7 @@ export async function* sources({ files }: Selection) {
       rules = directories.get(dir)!;
       if (!rules) break;
     }
-    if (!rules || ignored(path, rules)) continue;
+    if (!rules || rules.excludes(path)) continue;
     const file = files.get(path)!;
     if (path !== dir + '.gitignore') total += file.size;
     if (total > MAX_TOTAL || ++count > MAX_FILES) {
@@ -108,8 +88,9 @@ export async function* sources({ files }: Selection) {
     let body: string;
     try {
       body = await read(file);
-    } catch {
-      // Binary, non-UTF-8, missing and no longer accessible files.
+    } catch (error) {
+      const warning = readFailure(path, error);
+      if (warning) warn(warning);
       continue;
     }
     yield { path, body, bytes: file.size };

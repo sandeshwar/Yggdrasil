@@ -176,10 +176,25 @@ export function Repositories(props: Props) {
     select(undefined);
     edit('');
   }
-  const matches = data?.kind === 'matches' ? data.hits.filter((hit) => !filter || hit.repo === filter) : [];
+  // Another panel may unlink a checkout without remounting this search.
+  const available = (alias: string) => repos.some((repo) => repo.alias === alias);
+  const validFilter = filter && available(filter) ? filter : '';
+  const missingFolder = request.kind === 'browse' && request.alias !== 'r0' && !available(request.alias);
+  const missingSelection = !!selection && !available(selection.repo);
+  useEffect(() => {
+    if (filter !== validFilter) scope('');
+    if (missingSelection) select(undefined);
+    if (missingFolder) set({ kind: 'browse', alias: 'r0', dir: '', offset: 0 });
+  }, [filter, validFilter, missingSelection, missingFolder]);
+  const matches =
+    data?.kind === 'matches'
+      ? data.hits.filter((hit) => available(hit.repo) && (!validFilter || hit.repo === validFilter))
+      : [];
   const active =
     request.kind === 'browse'
-      ? selection
+      ? missingSelection
+        ? undefined
+        : selection
       : (matches.find(
           (hit) =>
             hit.path === selection?.path &&
@@ -310,7 +325,7 @@ export function Repositories(props: Props) {
               <header className="sys-bar">
                 <select
                   aria-label="Filter repository results"
-                  value={filter}
+                  value={validFilter}
                   onChange={(e) => {
                     scope(e.target.value);
                     select(undefined);

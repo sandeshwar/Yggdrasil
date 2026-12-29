@@ -1,4 +1,5 @@
 import type { EditJournal } from './journal.js';
+import { pinRevision } from './snapshot.js';
 import { inquire } from './inquiry.js';
 import type { InquiryRequest } from '../../shared/inquiry.js';
 import type { Session } from '../session.js';
@@ -73,8 +74,9 @@ export class AssistantController {
     const controller = (this.running = new AbortController());
     const timer = setTimeout(() => controller.abort(), 90000);
     try {
-      const result = await inquire(session, request, controller.signal);
-      if (session !== this.active()) throw new Error('Workspace changed. Start a new investigation.');
+      const checkRevision = pinRevision(session, this.active);
+      const result = await inquire(session, request, controller.signal, checkRevision);
+      checkRevision();
       return result;
     } catch (error) {
       if (controller.signal.aborted) throw new Error('Investigation cancelled or timed out.');
@@ -214,9 +216,10 @@ export class AssistantController {
     this.pending = undefined;
     const controller = (this.running = new AbortController());
     const timeout = setTimeout(() => controller.abort(), 90000);
+    const checkRevision = pinRevision(session, this.active);
     const check = () => {
-      if (this.active() !== session || controller.signal.aborted)
-        throw new Error('Request cancelled or timed out.');
+      if (controller.signal.aborted) throw new Error('Request cancelled or timed out.');
+      checkRevision();
     };
     try {
       await session.query({ type: 'detail', path: req.path });
@@ -244,7 +247,7 @@ export class AssistantController {
         original = readText(session.root, req.path);
       }
       check();
-      const { edit, ...result } = await askProvider(req, controller.signal);
+      const { edit, ...result } = await askProvider(req, controller.signal, check);
       check();
       const answer: Answer = { ...result, findings: [] };
       for (const finding of result.findings) {
@@ -269,7 +272,13 @@ export class AssistantController {
               edit,
               original,
             );
-            this.pending = { id: change.id, changes: [change], aliases: [], sessionRoot: session.root };
+            this.pending = {
+              id: change.id,
+              changes: [change],
+              aliases: [],
+              sessionRoot: session.root,
+              checkRevision,
+            };
             answer.suggestion = suggestion;
           } catch (e) {
             answer.note = e instanceof Error ? e.message : 'Could not validate the edit.';
@@ -307,7 +316,7 @@ export class AssistantController {
           if (edit.suiteFailed)
             throw new Error('The project check failed or did not finish. Rerun it or revise the proposal.');
           trialFiles(this.repositories, edit);
-        }
+        } else edit.checkRevision?.();
         for (const [i, alias] of edit.aliases.entries()) {
           if (this.repositories?.resolve(alias).root !== edit.changes[i].root)
             throw new Error('Repository changed. Reopen the investigation.');

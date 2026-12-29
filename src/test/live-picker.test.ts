@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { expect, it, vi } from 'vitest';
+import { beforeAll, afterAll, expect, it, vi } from 'vitest';
 import type { Project } from '../shared/platform';
 import type { FeedSnapshot } from '../shared/live';
 import type { TraceSnapshot } from '../shared/telemetry';
@@ -13,6 +13,8 @@ import type { TraceSnapshot } from '../shared/telemetry';
 // Only the native window, folder chooser and indexing worker are simulated.
 const frame = { url: pathToFileURL(join(process.cwd(), 'dist', 'index.html')).href };
 const handlers = new Map<string, (event: unknown, arg: unknown) => unknown>();
+const listeners = new Map<string, (event: unknown, arg: unknown) => void>();
+const theme = { on: vi.fn(), themeSource: 'system' };
 const send = vi.fn();
 const pick = vi.fn<() => Promise<{ canceled: boolean; filePaths: string[] }>>();
 const profile = mkdtempSync(join(tmpdir(), 'live-picker-'));
@@ -26,11 +28,11 @@ vi.mock('electron', () => ({
     whenReady: () => Promise.resolve(),
     on: vi.fn(),
   },
-  ipcMain: { on: vi.fn(), handle: handlers.set.bind(handlers) },
+  ipcMain: { on: listeners.set.bind(listeners), handle: handlers.set.bind(handlers) },
   session: { defaultSession: { setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn() } },
   Menu: { setApplicationMenu: vi.fn() },
   safeStorage: { isEncryptionAvailable: () => false },
-  nativeTheme: { on: vi.fn() },
+  nativeTheme: theme,
   dialog: { showOpenDialog: pick },
   BrowserWindow: class {
     webContents = {
@@ -69,6 +71,71 @@ vi.mock('../main/session.js', () => ({
 async function invoke<T>(channel: string, arg: unknown) {
   return (await handlers.get(channel)!({ senderFrame: frame }, arg)) as T;
 }
+beforeAll(async () => {
+  for (const folder of ['data', 'first', 'second']) mkdirSync(join(profile, folder), { mode: 0o700 });
+  await import('../main/main.js');
+  await vi.waitFor(() => expect(ready).toHaveBeenCalled(), { timeout: 5000 });
+}, 25000);
+afterAll(() => rmSync(profile, { recursive: true, force: true }));
+
+it('registers exactly the named preload channels and rejects other frames before reading arguments', () => {
+  const bridge = readFileSync('src/preload/index.ts', 'utf8');
+  const invoked = new Set(Array.from(bridge.matchAll(/ipcRenderer\.invoke\(['"]([^'"]+)/g), (m) => m[1]));
+  const sent = new Set(Array.from(bridge.matchAll(/ipcRenderer\.send\(['"]([^'"]+)/g), (m) => m[1]));
+  expect(new Set(handlers.keys())).toEqual(invoked);
+  expect(new Set(listeners.keys())).toEqual(sent);
+  const foreign = { senderFrame: { ...frame } };
+  for (const handle of handlers.values())
+    expect(() => handle(foreign, undefined)).toThrow(/Unknown renderer/);
+  listeners.get('app:theme')!(foreign, 'dark');
+  expect(theme.themeSource).toBe('system');
+  listeners.get('app:theme')!({ senderFrame: frame }, 'dark');
+  expect(theme.themeSource).toBe('dark');
+});
+
+it('permits demo feed status but guards local-only actions and stale workspace requests', async () => {
+  pick.mockClear();
+  await invoke('project:open', 'demo');
+  await expect(invoke('feed:request', { workspace: 'demo', kind: 'status' })).resolves.toMatchObject({
+    total: 0,
+  });
+  await expect(invoke('telemetry:request', { workspace: 'demo', kind: 'status' })).rejects.toThrow(
+    /local workspace/,
+  );
+  await expect(invoke('lab:link', 'demo')).rejects.toThrow(/Cannot link/);
+  await expect(invoke('catalog:open', 'demo')).rejects.toThrow(/Open a workspace/);
+  await expect(invoke('hub:request', { workspace: 'demo', kind: 'connect' })).rejects.toThrow(
+    /local checkout/,
+  );
+  await expect(invoke('lab:list', 'old')).rejects.toThrow(/Reopen/);
+  for (const channel of ['github', 'debug', 'feed', 'telemetry', 'board', 'hub', 'fleet'])
+    await expect(invoke(channel + ':request', { workspace: 'old' })).rejects.toThrow(/Reopen/);
+  expect(pick).not.toHaveBeenCalled();
+});
+
+it.each(['refresh', 'pick'] as const)(
+  'rejects a pending link picker when %s replaces the workspace session',
+  async (kind) => {
+    pick.mockResolvedValueOnce({ canceled: false, filePaths: [join(profile, 'first')] });
+    const { id } = await invoke<Project>('project:open', 'pick');
+    let finish!: (choice: Awaited<ReturnType<typeof pick>>) => void;
+    pick.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const pending = invoke('lab:link', id);
+    if (kind === 'pick')
+      pick.mockResolvedValueOnce({ canceled: false, filePaths: [join(profile, 'second')] });
+    const next = await invoke<Project>('project:open', kind);
+    expect(next.id === id).toBe(kind === 'refresh');
+    finish({ canceled: false, filePaths: [join(profile, 'second')] });
+    await expect(pending).rejects.toThrow(kind === 'refresh' ? /Retry/ : /Reopen/);
+    expect(await invoke('lab:list', next.id)).toHaveLength(1);
+  },
+);
+
 it(
   'refreshes live subscribers on picker cancellation and isolates them on a real switch',
   { timeout: 25000 },
@@ -87,9 +154,6 @@ it(
         })
       ).status;
     try {
-      for (const folder of ['data', 'first', 'second']) mkdirSync(join(profile, folder), { mode: 0o700 });
-      await import('../main/main.js');
-      await vi.waitFor(() => expect(ready).toHaveBeenCalled(), { timeout: 5000 });
       pick.mockResolvedValueOnce(choose('first'));
       workspace = (await open())!.id;
       const { endpoint } = await feed('start');
@@ -147,7 +211,6 @@ it(
       }
     } finally {
       if (workspace) await Promise.allSettled([feed('clear'), trace('clear')]);
-      rmSync(profile, { recursive: true, force: true });
     }
   },
 );

@@ -356,3 +356,100 @@ it.each([
     close();
   }
 });
+
+const partial = (threadId: number) => event('continued', { threadId, allThreadsContinued: false });
+
+it('keeps the selected worker controllable when only the other thread continues', async () => {
+  const { run, port, last, send, commands, close } = await fixture();
+  try {
+    await run({ kind: 'adapter', adapter: 'go', port });
+    send(stopped);
+    await vi.waitFor(() => expect(last().status).toBe('paused'));
+    const stop = last().pause!.id;
+    await run({ kind: 'thread', stop, index: 0 });
+    send(partial(22));
+    await vi.waitFor(() => expect(last().pause?.threads).toMatchObject({ selected: 0, allStopped: false }));
+    expect(last().pause?.frames[0].name).toBe('tax');
+    await expect(run({ kind: 'thread', stop, index: 1 })).rejects.toThrow();
+    await run({ kind: 'resume', stop });
+    expect(commands.find((c) => c.command === 'continue')?.arguments).toEqual({ threadId: 11 });
+    expect(last().status).toBe('attached');
+  } finally {
+    close();
+  }
+});
+
+it.each(['threads', 'stackTrace', 'continue'] as const)(
+  'selects the remaining paused worker on partial continuation during %s',
+  async (stage) => {
+    let late: (() => void) | undefined;
+    const { run, port, last, commands, states, send, close } = await fixture((socket, packet) => {
+      if (packet.command === 'attach') {
+        socket.write(Buffer.concat([reply(packet), event('initialized')]));
+      } else if (packet.command === 'threads') {
+        if (stage === 'threads') socket.write(partial(22));
+        socket.write(
+          reply(packet, {
+            threads: [
+              { id: 11, name: 'worker' },
+              { id: 22, name: 'main' },
+            ],
+          }),
+        );
+      } else if (packet.command === 'stackTrace') {
+        const answer = () => socket.write(reply(packet, { stackFrames: [] }));
+        if (stage === 'stackTrace' && packet.arguments.threadId === 22) {
+          late = answer;
+          socket.write(partial(22));
+        } else answer();
+      } else if (packet.command === 'continue') {
+        socket.write(reply(packet, { allThreadsContinued: false }));
+      } else if (packet.command !== 'disconnect') socket.write(reply(packet));
+    });
+    try {
+      await run({ kind: 'adapter', adapter: 'go', port });
+      send(stopped);
+      if (stage === 'continue') {
+        await vi.waitFor(() => expect(last().pause?.threads?.selected).toBe(1));
+        await run({ kind: 'resume', stop: last().pause!.id });
+      }
+      await vi.waitFor(() => expect(last().pause?.threads).toMatchObject({ selected: 0, allStopped: false }));
+      expect(commands.filter((c) => c.command === 'stackTrace').map((c) => c.arguments.threadId)).toEqual(
+        stage === 'threads' ? [11] : [22, 11],
+      );
+      if (stage === 'stackTrace') {
+        expect(late).toBeDefined();
+        late!();
+      }
+      if (stage === 'continue') {
+        await run({ kind: 'resume', stop: last().pause!.id });
+        expect(commands.filter((c) => c.command === 'continue').map((c) => c.arguments.threadId)).toEqual([
+          22, 11,
+        ]);
+      } else send(event('continued', { threadId: 11, allThreadsContinued: true }));
+      await vi.waitFor(() => expect(last().status).toBe('attached'));
+      expect(last().pause).toBeUndefined();
+      if (stage !== 'continue') expect(states.some((s) => s.pause?.threads?.selected === 1)).toBe(false);
+    } finally {
+      close();
+    }
+  },
+);
+
+it('moves focus off an exited thread and drops the pause after the last suspended thread exits', async () => {
+  const { run, port, last, send, commands, close } = await fixture();
+  try {
+    await run({ kind: 'adapter', adapter: 'go', port });
+    send(stopped);
+    await vi.waitFor(() => expect(last().pause?.threads?.selected).toBe(1));
+    const prior = last().pause!.id;
+    send(event('thread', { reason: 'exited', threadId: 22 }));
+    await vi.waitFor(() => expect(last().pause?.frames[0]?.name).toBe('tax'));
+    await expect(run({ kind: 'resume', stop: prior })).rejects.toThrow();
+    send(event('thread', { reason: 'exited', threadId: 11 }));
+    await vi.waitFor(() => expect(last().status).toBe('attached'));
+    expect(commands.some((c) => c.command === 'continue')).toBe(false);
+  } finally {
+    close();
+  }
+});
