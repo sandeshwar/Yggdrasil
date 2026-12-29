@@ -36,7 +36,8 @@ export async function testOriginal(
     probe.length > probeLimit
   )
     throw new Error('Choose just a local regression probe.');
-  const { snapshots, packages } = await prepareDiagnosis(repos, { ...request, replacements: [] }, signal);
+  const prepared = await prepareDiagnosis(repos, { ...request, replacements: [] }, signal);
+  const { snapshots, packages } = prepared;
   const files = snapshots.map(({ scope, original }) => ({
     path: scopeKey(scope),
     before: original,
@@ -50,7 +51,7 @@ export async function testOriginal(
     files.map((f) => f.path),
   );
   signal.throwIfAborted();
-  unchanged(repos, snapshots);
+  unchanged(repos, prepared);
   return { response: { summary: outcome.message, evidence: [], checks: [], baseline: outcome } };
 }
 
@@ -95,7 +96,7 @@ export async function repair(
   }));
   const original = await baseline(originals, probe, signal, packages, editable);
   signal.throwIfAborted();
-  unchanged(repos, snapshots);
+  unchanged(repos, prepared);
   const log: RepairLog = { baseline: original, attempts: [] };
   if (original.status !== 'failed')
     return {
@@ -113,7 +114,7 @@ export async function repair(
   if (guard) {
     const control = await baseline(originals, guard, signal, packages, editable);
     signal.throwIfAborted();
-    unchanged(repos, snapshots);
+    unchanged(repos, prepared);
     log.guard = { original: control.status };
     if (control.status !== 'passed') {
       return {
@@ -132,7 +133,7 @@ export async function repair(
   const seen = new Set<string>();
   for (let attempt = 1; attempt <= attempts; attempt++) {
     signal.throwIfAborted();
-    unchanged(repos, snapshots);
+    unchanged(repos, prepared);
     const raw = await completion(url, connection, repairMessages(report, files, probe, retry), signal);
     signal.throwIfAborted();
     const { response, edits } = parseDiagnosis(raw, files);
@@ -171,6 +172,11 @@ export async function repair(
       return { response };
     }
     log.attempts.push({ files: targets, outcome: result.after });
+    if (result.after.coverageLost) {
+      delete response.plan;
+      response.notice = result.after.message;
+      return { response };
+    }
     if (result.after.status === 'passed') {
       // The holdout gets a fresh guest. Do not send its input, diagnostics,
       // or a retry signal to a provider after a failed private check.

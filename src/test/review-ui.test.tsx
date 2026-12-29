@@ -1,5 +1,7 @@
+import { continueWorkspace } from '../renderer/session';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { IndexRevision } from '../renderer/ui';
 import { Review } from '../renderer/review/Review';
 import { Timeline } from '../renderer/review/Timeline';
 import type { Workspace } from '../shared/platform';
@@ -81,6 +83,30 @@ it('pins review patches, remembers progress and offers model and source actions 
   expect(await screen.findByText(/Snapshot only/)).toBeVisible();
   expect(screen.queryByText('Ask Auri')).toBeNull();
   expect(screen.queryByTitle('Go to line 10')).toBeNull();
+});
+
+it('retains review marks across reindexing only for an unchanged comparison', async () => {
+  let snapshot = report;
+  vi.stubGlobal('yggdrasil', { query: async () => snapshot });
+  const initial = workspace(),
+    next = workspace(),
+    changed = workspace();
+  continueWorkspace(initial, next);
+  continueWorkspace(next, changed);
+  const show = (project: Workspace, revision: number) => (
+    <IndexRevision.Provider value={revision}>
+      <Review desktop workspace={project} go={vi.fn()} />
+    </IndexRevision.Provider>
+  );
+  const view = render(show(initial, 1));
+  fireEvent.click(await screen.findByText('app.ts'));
+  fireEvent.click(await screen.findByText('Mark reviewed'));
+  view.rerender(show(next, 2));
+  expect(await screen.findByText('1 reviewed')).toBeVisible();
+  expect(screen.getByText('Reviewed')).toBeVisible();
+  snapshot = { ...report, head: 'd'.repeat(40) };
+  view.rerender(show(changed, 3));
+  expect(await screen.findByText('0 reviewed')).toBeVisible();
 });
 
 it('scrubs from oldest to newest and compares the selected revision against its first parent', async () => {

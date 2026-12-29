@@ -1,3 +1,4 @@
+import { workspaceSession } from '../session';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, FileUp, MessageSquareText, Pause, Play } from 'lucide-react';
 import {
@@ -22,7 +23,7 @@ const sessions = new WeakMap<Workspace, Session>();
 type Result = { log: ActivityLog } | { error: string };
 
 export function stageReplay(workspace: Workspace, log: ActivityLog) {
-  sessions.set(workspace, { log, index: 0, filters: allEvents });
+  sessions.set(workspaceSession(workspace), { log, index: 0, filters: allEvents });
 }
 
 export function Activity({
@@ -36,15 +37,15 @@ export function Activity({
   recorded?: ActivityLog;
   onClearRecording?: () => void;
 }) {
-  const [session, setSession] = useState(() => sessions.get(workspace));
+  const [session, setSession] = useState(() => sessions.get(workspaceSession(workspace)));
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
   const [playing, play] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const job = useRef<{ worker: Worker; timer: number }>();
   function save(next?: Session) {
-    if (next) sessions.set(workspace, next);
-    else sessions.delete(workspace);
+    if (next) sessions.set(workspaceSession(workspace), next);
+    else sessions.delete(workspaceSession(workspace));
     setSession(next);
   }
   function stop() {

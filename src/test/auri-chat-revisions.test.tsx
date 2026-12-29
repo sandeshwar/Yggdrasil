@@ -1,0 +1,189 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { AuriDock, useAuri } from '../renderer/assistant/Dock';
+import { clearRecording, transferRecording, useRecording } from '../renderer/assistant/recording';
+import { continueWorkspace } from '../renderer/session';
+import { IndexRevision } from '../renderer/ui';
+import type { Answer, AssistantBridge } from '../shared/assistant';
+import type { Detail, Query, Workspace } from '../shared/platform';
+
+const pin = { path: 'cart.ts', line: 47 };
+const selection = { path: 'order.ts', line: 2 };
+const detail: Detail = {
+  path: pin.path,
+  language: 'TypeScript',
+  lines: 90,
+  bytes: 500,
+  imports: [],
+  dependents: [],
+  symbols: [{ name: 'total', kind: 'function', line: pin.line }],
+};
+function snapshot(updated: number): Workspace {
+  return {
+    id: 'shop',
+    name: 'Shop',
+    location: 'repo',
+    entry: pin.path,
+    summary: { updated, files: 2, edges: 0, skipped: 0, symbols: 1, languages: [] },
+  };
+}
+function Editor({ workspace }: { workspace: Workspace }) {
+  const state = useAuri(selection, pin, workspace);
+  const recording = useRecording(workspace);
+  return (
+    <IndexRevision.Provider value={workspace.summary.updated}>
+      <AuriDock state={state} workspace={workspace} go={vi.fn()} refresh={vi.fn()} stackText="" />
+      <output aria-label="Activity count">{recording?.events.length ?? 0}</output>
+    </IndexRevision.Provider>
+  );
+}
+
+const send = () => screen.getByLabelText('Send to model');
+const compose = (value: string) => fireEvent.change(screen.getByLabelText('Ask Auri'), { target: { value } });
+async function openChat() {
+  const load = vi.fn(async (path: string): Promise<Detail> => ({ ...detail, path }));
+  const ask = vi.fn<AssistantBridge['ask']>().mockResolvedValue({ answer: 'First reply', findings: [] });
+  const query = vi.fn(async (q: Query) => {
+    if (q.type === 'detail') return load(q.path);
+    if (q.type === 'inspect')
+      return { issues: [], duplicates: [], cycle: [], tests: [], direct: 0, reachable: 0, filesChecked: 0 };
+    if (q.type === 'knowledge') return { nodes: [], edges: [], steps: [] };
+    if (q.type === 'source') return ['return 42;'];
+  });
+  vi.stubGlobal('yggdrasil', {
+    query,
+    assistant: {
+      ask,
+      lastEdit: async () => undefined,
+      cancel: vi.fn(),
+      loadConnection: async () => ({
+        connection: { model: 'test', endpoint: 'http://localhost:11434/v1/chat/completions', key: '' },
+        warning: '',
+      }),
+    },
+  });
+  let workspace = snapshot(1);
+  const view = render(<Editor workspace={workspace} />);
+  await screen.findByLabelText('Ask Auri', {}, { timeout: 14000 });
+  compose('Explain this line');
+  await waitFor(() => expect(send()).toBeEnabled());
+  function update() {
+    const next = snapshot(workspace.summary.updated + 1);
+    continueWorkspace(workspace, next);
+    workspace = next;
+    view.rerender(<Editor workspace={workspace} />);
+    return workspace;
+  }
+  return { ...view, ask, load, query, update };
+}
+afterEach(() => vi.unstubAllGlobals());
+
+it('keeps drafts editable but cannot send or preview old details during a reload or after rejection', async () => {
+  const { ask, load, query, update, container } = await openChat();
+  let resolve!: (value: Detail) => void;
+  const pending = new Promise<Detail>((done) => {
+    resolve = done;
+  });
+  load.mockReturnValueOnce(pending);
+  update();
+  await waitFor(() => expect(query.mock.calls.filter(([q]) => q.type === 'knowledge')).toHaveLength(2));
+  await screen.findByText('0 direct · 0 flagged');
+  compose('Updated draft');
+  expect(send()).toBeDisabled();
+  fireEvent.keyDown(screen.getByLabelText('Ask Auri'), { key: 'Enter' });
+  expect(ask).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Preview request'));
+  expect(container.querySelector('.auri-preview pre')).not.toHaveTextContent('total');
+  fireEvent.click(screen.getByLabelText('Close preview'));
+  const renamed = { ...detail, symbols: [{ ...detail.symbols[0], name: 'subtotal' }] };
+  await act(async () => resolve(renamed));
+  await waitFor(() => expect(send()).toBeEnabled());
+  fireEvent.click(send());
+  await screen.findByText('First reply');
+  expect(ask.mock.calls[0][0].prompt).toBe('Updated draft');
+  expect(JSON.parse(ask.mock.calls[0][0].evidence).definitions).toEqual(renamed.symbols);
+
+  load.mockRejectedValueOnce(new Error('File removed'));
+  compose('Keep this draft');
+  update();
+  await screen.findByText(/Pinned file unavailable/);
+  await screen.findByText('0 direct · 0 flagged');
+  expect(screen.getByLabelText('Ask Auri')).toHaveValue('Keep this draft');
+  expect(send()).toBeDisabled();
+  fireEvent.keyDown(screen.getByLabelText('Ask Auri'), { key: 'Enter' });
+  expect(ask).toHaveBeenCalledOnce();
+});
+
+it('preserves replies and late Activity events across revisions and repinning', async () => {
+  const { ask, update, rerender } = await openChat();
+  fireEvent.click(send());
+  await screen.findByText('First reply');
+  update();
+  compose('Second question');
+  await waitFor(() => expect(send()).toBeEnabled());
+  let finish!: (answer: Answer) => void;
+  ask.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  fireEvent.click(send());
+  const current = update();
+  await act(async () => finish({ answer: 'Late reply', findings: [] }));
+  expect(screen.getByLabelText('Activity count')).toHaveTextContent('2');
+  fireEvent.click(screen.getByText('Use selection'));
+  await screen.findByTitle('Open order.ts at line 2');
+  await screen.findByText('Late reply');
+  expect(screen.getByText('First reply')).toBeInTheDocument();
+  expect(screen.getByLabelText('Previous answer')).not.toBeChecked();
+
+  const refreshed = snapshot(4);
+  transferRecording(current, refreshed);
+  rerender(<Editor key="manual" workspace={refreshed} />);
+  await screen.findByLabelText('Ask Auri');
+  expect(screen.queryByLabelText('Previous answer')).toBeNull();
+  expect(screen.getByLabelText('Activity count')).toHaveTextContent('2');
+  rerender(<Editor key="reopened" workspace={snapshot(5)} />);
+  await screen.findByLabelText('Ask Auri');
+  expect(screen.queryByText('First reply')).toBeNull();
+  expect(screen.getByLabelText('Activity count')).toHaveTextContent('0');
+});
+
+it('keeps a completed reply after a save and clears the thread and Activity independently', async () => {
+  const { update } = await openChat();
+  fireEvent.click(send());
+  await screen.findByText('First reply');
+  const current = update();
+  fireEvent.click(screen.getByText('Use selection'));
+  await screen.findByTitle('Open order.ts at line 2');
+  await screen.findByText('First reply');
+  expect(screen.getByLabelText('Previous answer')).not.toBeChecked();
+  fireEvent.click(screen.getByText('New chat'));
+  fireEvent.click(screen.getByText('Start new chat'));
+  expect(screen.queryByText('First reply')).toBeNull();
+  expect(screen.queryByLabelText('Previous answer')).toBeNull();
+  expect(screen.getByLabelText('Activity count')).toHaveTextContent('1');
+  act(() => clearRecording(current));
+  expect(screen.getByLabelText('Activity count')).toHaveTextContent('0');
+});
+
+it('previews and sends the pinned line without graph evidence, independently of the excerpt range', async () => {
+  const { ask, container } = await openChat();
+  fireEvent.click(screen.getByLabelText('Remove Graph and checks'));
+  fireEvent.click(screen.getByText('Preview request'));
+  const preview = JSON.parse(container.querySelector('.auri-preview pre')!.textContent!);
+  expect(preview).toMatchObject({ pinnedLine: 47, startLine: 1, evidence: {}, excerpt: '' });
+  fireEvent.click(screen.getByLabelText('Close preview'));
+  fireEvent.click(send());
+  await screen.findByText('First reply');
+  expect(ask.mock.calls[0][0]).toMatchObject({ pinnedLine: 47, start: 1, evidence: '{}', excerpt: '' });
+
+  fireEvent.click(screen.getByText('Context'));
+  fireEvent.click(screen.getByLabelText('Source excerpt'));
+  fireEvent.change(screen.getByLabelText('First line'), { target: { value: '38' } });
+  compose('Review this excerpt');
+  await waitFor(() => expect(send()).toBeEnabled());
+  fireEvent.click(send());
+  await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+  expect(ask.mock.calls[1][0]).toMatchObject({ pinnedLine: 47, start: 38, excerpt: 'return 42;' });
+});

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { commitBatch, prepareEdit, verifyChanges, type Change } from '../main/assistant/edits.js';
+import { EditJournal } from '../main/assistant/journal.js';
 
 const roots: string[] = [];
 
@@ -178,6 +179,44 @@ describe('coordinated edits', () => {
     if (process.platform !== 'win32') expect(fs.statSync(recovery).mode & 0o777).toBe(0o600);
     assertFiles([last], 'before');
   });
+
+  it.each([true, false])(
+    'protects pending destinations from single-file Apply and Undo (restore = %s)',
+    (restore) => {
+      const first = fixture();
+      const [undo] = commitBatch([fixture()]);
+      const unrelated = fixture();
+      const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'auri-journal-'));
+      roots.push(profile);
+      const journal = new EditJournal(profile);
+      const original = fs.renameSync;
+      const rename = vi
+        .spyOn(fs, 'renameSync')
+        .mockImplementationOnce(original)
+        .mockImplementation(() => {
+          throw new Error('filesystem locked');
+        });
+      expect(() => commitBatch([first, undo], journal)).toThrow(/Rollback incomplete/);
+      rename.mockRestore();
+      const edit = prepareEdit(
+        first.root,
+        first.file,
+        'const x = 2;',
+        1,
+        { before: 'x = 2', after: 'x = 3', reason: 'Change x' },
+        first.after.slice(1),
+      ).change;
+      expect(() => commitBatch([edit], journal)).toThrow(/awaits recovery/);
+      expect(() => commitBatch([undo], journal)).toThrow(/awaits recovery/);
+      const reverse = commitBatch([unrelated], journal);
+      commitBatch(reverse, journal);
+      assertFiles([unrelated], 'before');
+      journal.recover(restore);
+      expect(journal.read()).toBeUndefined();
+      assertFiles([first], restore ? 'before' : 'after');
+      assertFiles([undo], 'before');
+    },
+  );
 
   it('keeps an outside edit, reports the recovery file and continues other rollbacks', () => {
     const first = fixture(),

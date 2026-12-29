@@ -11,6 +11,40 @@ const run = (probe: string) => compareVersions({ files: [file], probe, packages:
 const probe = "import {price} from 'r1/src/price'; assert(price(4) === 16);";
 
 describe('Auri isolated verification', () => {
+  it.each([
+    'if (n === 8) assert(n === 16); else assert(n > 0);',
+    'for (const value of n === 8 ? [0, n] : [0]) assert(value === 0); assert(n > 0);',
+    'const ok = assert; if (n === 8) assert(false); else ok(true);',
+  ])('flags a skipped failing assertion even if other checks pass: %s', async (checks) => {
+    const result = await run("import {price} from 'r1/src/price'; const n = price(4); " + checks);
+    expect(result.before.status).toBe('failed');
+    expect(result.after).toMatchObject({ status: 'error', coverageLost: true });
+    expect(result.after.message).toMatch(/skipped the failing assertion/);
+  });
+  it.each(['const ok = assert; ok(false)', '[false].forEach(assert)', 'assert.call(null, false)'])(
+    'cannot match a failing indirect call to another indirect assertion: %s',
+    async (indirect) => {
+      const result = await run(
+        "import {price} from 'r1/src/price'; if(price(4)===8) {" +
+          indirect +
+          '} else {assert.call(null, true)}',
+      );
+      expect(result.before.status).toBe('error');
+      expect(result.before.message).toMatch(/directly/);
+    },
+  );
+  it('keeps internal assertion locations out of both verdicts', async () => {
+    const result = await run("import {price} from 'r1/src/price'; assert(price(4)===0);");
+    const failed = { status: 'failed', message: 'Assertion 1 failed.', diagnostics: [] };
+    expect(result).toEqual({ before: failed, after: failed });
+  });
+  it('allows fewer unrelated checks when the failing assertion still runs', async () => {
+    const result = await run(
+      "import {price} from 'r1/src/price'; const n=price(4); if(n===8) assert(n>0); assert(n===16);",
+    );
+    expect(result.before.message).toBe('Assertion 2 failed.');
+    expect(result.after).toMatchObject({ status: 'passed', message: '1 assertion passed.' });
+  });
   it('reproduces the failure through a caller and two unchanged modules', async () => {
     const caller = "import {price} from '@acme/lib'; export function total(qty:number){return price(qty)+1}";
     const entry = "export {price} from './price.js';";

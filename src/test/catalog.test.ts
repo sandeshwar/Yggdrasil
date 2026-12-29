@@ -103,3 +103,40 @@ it('resolves hundreds of independent repository shards and bounds cyclic work', 
   expect(result.paths).toHaveLength(499);
   expect(result.paths[result.paths.length - 1]?.depth).toEqual(499);
 });
+
+it('keeps explicit workspace ranges local and checks local versions after export', () => {
+  const consumers = {
+    'a/package.json': { name: 'a', dependencies: { lib: 'workspace:^1.0.0' } },
+    'b/package.json': { name: 'b', dependencies: { lib: 'workspace:>=2' } },
+  };
+  const provider = { 'package.json': { name: 'lib', version: '1.0.1' } };
+  const external = dependencyMap([
+    snapshot('source', provider),
+    validateShard(snapshot('elsewhere', consumers)),
+  ]);
+  const lib = external.modules.find((m) => m.name === 'lib')!;
+  expect(external.dependents(lib).map((d) => d.status)).toEqual(['unknown', 'unknown']);
+  expect(external.impact(lib).paths).toEqual([]);
+  const internal = dependencyMap([validateShard(snapshot('together', { ...provider, ...consumers }))]);
+  expect(internal.dependents(internal.modules.find((m) => m.name === 'lib')!).map((d) => d.status)).toEqual([
+    'compatible',
+    'mismatch',
+  ]);
+});
+
+it('marks a catalog partial when discovery skips an unreadable ignore file', () => {
+  const catalog = snapshot('skipped', {
+    'package.json': { name: 'root' },
+    'nested/.gitignore': '\0',
+    'nested/package.json': { name: 'missing' },
+  });
+  expect(catalog.packages.map((p) => p.name)).toEqual(['root']);
+  expect(validateShard(catalog).partial).toBe(true);
+});
+
+it.each([160, 161, 256])('round trips a valid %i character package version', (length) => {
+  const version = '1.0.1-'.padEnd(length, 'a');
+  const shard = snapshot('long', { 'package.json': { name: 'long', version } });
+  writeFileSync(join(dir, 'long.ygg.json'), JSON.stringify(shard));
+  expect(readCatalog(dir)[0].packages[0].version).toBe(version);
+});

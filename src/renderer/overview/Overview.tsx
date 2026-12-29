@@ -1,4 +1,5 @@
 import { Board } from './Board';
+import { workspaceSession } from '../session';
 import { useEffect, useState, useMemo } from 'react';
 import {
   ArrowUpRight,
@@ -170,6 +171,7 @@ export default function Overview({ workspace, go, openReview, recorded, ask, com
       <Board
         key={workspace.id}
         workspace={workspace.id}
+        session={workspaceSession(workspace)}
         bridge={board}
         generation={workspace.summary.updated}
         initial={assignment}

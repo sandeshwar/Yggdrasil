@@ -4,6 +4,7 @@ import type { ChangeReview, Lead } from './reviewChanges';
 import { Changes } from './Changes';
 import { DiagnosisPanel } from './Diagnosis';
 import { record } from './recording';
+import { workspaceSession } from '../session';
 import { useState, useEffect, useRef } from 'react';
 import { ArrowUpRight, ChevronRight, Undo2, AudioLines, ArrowUp, Square, FileCode2 } from 'lucide-react';
 import {
@@ -54,6 +55,7 @@ type Props = {
   task?: keyof typeof tasks;
   workspace: Workspace;
   detail: Detail;
+  detailIssue?: string;
   line: number;
   go: Go;
   stackText: string;
@@ -66,15 +68,15 @@ type Props = {
 // Keep session answers without edit tokens when switching the pinned target.
 const replies = new WeakMap<Workspace, Reply[]>();
 export default function Assistant(props: Props) {
-  const [session, start] = useState(0);
+  const [chat, start] = useState(0);
   return (
     <Conversation
-      key={session}
+      key={chat}
       {...props}
-      {...(session ? { linked: undefined, incident: undefined, task: undefined } : {})}
-      fresh={session > 0}
+      {...(chat ? { linked: undefined, incident: undefined, task: undefined } : {})}
+      fresh={chat > 0}
       reset={() => {
-        replies.delete(props.workspace);
+        replies.delete(workspaceSession(props.workspace));
         start((n) => n + 1);
       }}
     />
@@ -86,6 +88,7 @@ function Conversation({
   reset,
   workspace,
   detail,
+  detailIssue,
   line,
   go,
   stackText,
@@ -110,7 +113,8 @@ function Conversation({
   const [change, setChange] = useState<Lead>();
   const [preview, setPreview] = useState(linked);
   const path = detail.path;
-  const [history, setHistory] = useState(() => replies.get(workspace) ?? []);
+  const session = workspaceSession(workspace);
+  const [history, setHistory] = useState(() => replies.get(session) ?? []);
   const [question, setQuestion] = useState(bridge && task ? tasks[task] : '');
   const [attachments, attach] = useState<Attachment[]>([]);
   const [search, runSearch] = useState<{ term: string }>();
@@ -186,10 +190,9 @@ function Conversation({
   const selected = patch.data?.patch;
   const evidence = JSON.stringify(
     {
-      ...(shareGraph && links && facts
+      ...(shareGraph && !detailIssue && links && facts
         ? {
             analysis: 'Static imports and inferred calls. Samples only.',
-            focus: line,
             language: detail.language,
             definitions: detail.symbols.slice(0, 32),
             imports: detail.imports.slice(0, 25),
@@ -231,7 +234,8 @@ function Conversation({
     2,
   );
   const issue =
-    shareCode && (source.error || !lines.length)
+    detailIssue ||
+    (shareCode && (source.error || !lines.length)
       ? source.error || 'Select a valid source range of up to 24,000 characters.'
       : shareGraph && (!facts || !links)
         ? report.error || graph.error || 'Preparing local evidence…'
@@ -239,7 +243,7 @@ function Conversation({
           ? patch.error || 'Preparing diff…'
           : evidence.length > 64000
             ? 'Reduce context to fit 64,000 characters.'
-            : '';
+            : '');
   async function localSearch(): Promise<Answer> {
     const result = await api().query({ type: 'investigate', query: question.trim().replace(/\s+/g, ' ') });
     const count = result.matches.length;
@@ -272,6 +276,7 @@ function Conversation({
             ...connection,
             workspace: workspace.id,
             path,
+            pinnedLine: line,
             start: shareCode ? start : 1,
             prompt: question,
             evidence,
@@ -285,7 +290,7 @@ function Conversation({
         { path, line, question, answer: { answer: result.answer, findings: result.findings } },
         ...history.slice(0, 11),
       ];
-      replies.set(workspace, updated);
+      replies.set(session, updated);
       setHistory(updated);
       setGeneration((n) => n + 1);
       show(result);
@@ -293,9 +298,11 @@ function Conversation({
       includePrevious(false);
       setQuestion('');
     } catch (e) {
-      if (bridge) record(workspace, 'interrupted', path, line);
+      if (bridge) {
+        record(workspace, 'interrupted', path, line);
+        show(undefined);
+      }
       fail(message(e));
-      show(undefined);
     } finally {
       setBusy(false);
     }
@@ -309,7 +316,7 @@ function Conversation({
       const applied = revert ? await bridge.undo(workspace.id) : await bridge.apply(answer!.suggestion!.id);
       record(workspace, !applied ? 'declined' : revert ? 'restored' : 'applied', file);
       if (applied) {
-        replies.delete(workspace);
+        replies.delete(session);
         show(undefined);
         includePrevious(false);
         last(revert ? undefined : path);
@@ -597,7 +604,7 @@ function Conversation({
                     className="small"
                     onClick={() => {
                       bridge?.cancel();
-                      replies.set(workspace, history.slice(1));
+                      replies.set(session, history.slice(1));
                       setHistory(history.slice(1));
                       show(undefined);
                       includePrevious(false);
@@ -617,8 +624,8 @@ function Conversation({
                     <p className="wrap">{f.detail}</p>
                     <div className="auri-tasks">
                       <button onClick={() => go(f.path, 'Flow', f.line)}>Follow calls</button>
-                      <button onClick={() => go(f.path, 'Map')}>Map</button>
-                      <button onClick={() => go(f.path, 'Impact')}>Check impact</button>
+                      <button onClick={() => go(f.path, 'Map', f.line)}>Map</button>
+                      <button onClick={() => go(f.path, 'Impact', f.line)}>Check impact</button>
                     </div>
                   </div>
                 ))}
@@ -796,6 +803,7 @@ function Conversation({
                       systemPrompt,
                       question,
                       path,
+                      pinnedLine: line,
                       startLine: shareCode ? start : 1,
                       excerpt,
                       ...(attachments.length ? { attachments } : {}),

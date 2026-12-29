@@ -86,11 +86,15 @@ function parseRecord(row: string): PathRecord {
 // redirected one. Never follow a symlink to decide whether a file is gone.
 function missing(root: string, path: string) {
   let parent = root;
-  for (const part of path.split('/')) {
+  const parts = path.split('/');
+  for (const [i, part] of parts.entries()) {
     parent = join(parent, part);
     const info = lstatSync(parent, { throwIfNoEntry: false });
     if (!info) return true;
     if (info.isSymbolicLink()) return false;
+    // A directory at the leaf or a file blocking a parent removes the tracked file.
+    if (i === parts.length - 1) return info.isDirectory();
+    if (!info.isDirectory()) return info.isFile();
   }
   return false;
 }
@@ -181,7 +185,7 @@ function unstaged(git: ReadGit, root: string, index: WorkspaceIndex, q: WorkingQ
     };
     entries.push({ file, previous, current, allowed: true });
     if (q.path) {
-      selectedText = text;
+      if (q.path === path) selectedText = text;
       continue;
     }
     // A large refactor should still list files quickly. Compute remaining

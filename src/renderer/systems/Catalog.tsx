@@ -60,7 +60,7 @@ export function Catalog({ workspace, go }: SystemsProps) {
     pick(key(m));
     show(pageSize);
   }
-  if (!query.data) return <Pending error={query.error} />;
+  if (!query.data && view !== 'Team search') return <Pending error={query.error} />;
   const more =
     view !== 'Team search' &&
     limit < (view === 'Packages' ? modules : view === 'Repositories' ? repos : results).length;
@@ -69,11 +69,15 @@ export function Catalog({ workspace, go }: SystemsProps) {
       <header className="cat-head">
         <div>
           <h3>Package catalog</h3>
-          <p>
-            {number(shards.length)} {shards.length === 1 ? 'repository' : 'repositories'} ·{' '}
-            {number(graph.modules.length)} {graph.modules.length === 1 ? 'package' : 'packages'} ·{' '}
-            {number(shards.reduce((n, r) => n + r.files, 0))} indexed files
-          </p>
+          {query.data ? (
+            <p>
+              {number(shards.length)} {shards.length === 1 ? 'repository' : 'repositories'} ·{' '}
+              {number(graph.modules.length)} {graph.modules.length === 1 ? 'package' : 'packages'} ·{' '}
+              {number(shards.reduce((n, r) => n + r.files, 0))} indexed files
+            </p>
+          ) : (
+            <p role="status">{query.error ?? 'Refreshing local catalog…'}</p>
+          )}
         </div>
         <button className="small" aria-expanded={instructions} onClick={() => help(!instructions)}>
           Export guide

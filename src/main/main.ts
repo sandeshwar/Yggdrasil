@@ -35,6 +35,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename, realpath, lstat } from 'node:fs/promises';
 import { basename, join, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { OpenRequest } from './openRequest.js';
 import { Session } from './session.js';
 import type { Project, IndexStatus } from '../shared/platform.js';
 
@@ -46,7 +47,6 @@ const origin = dev ? 'http://127.0.0.1:5173/' : pathToFileURL(entry).href;
 let win: BrowserWindow | undefined;
 let rendererExits = 0;
 let active: Session | undefined;
-type OpenRequest = { owner: BrowserWindow; pending?: Session; cancelled: boolean; linkedChanged?: boolean };
 let operation: OpenRequest | undefined;
 const github = new GitHub();
 function emit(channel: string, data: unknown) {
@@ -95,7 +95,7 @@ async function checkRecovery() {
       message: 'Review an interrupted multi-file edit',
       detail:
         rows.map((r) => join(r.root, r.file)).join('\n') +
-        '\n\nRestore the originals or keep the files as they are now. Both choices check for subsequent edits. Postponing keeps the recovery copies and blocks new multi-file edits until you restart.',
+        '\n\nRestore the originals or keep the files as they are now. Both choices check for subsequent edits. Postponing keeps the recovery copies and blocks multi-file edits and changes to these files until recovery is resolved.',
       buttons: ['Decide on restart', 'Restore originals', 'Keep current files'],
       defaultId: 0,
       cancelId: 0,
@@ -150,9 +150,7 @@ function check(event: IpcMainInvokeEvent) {
   if (!trusted(event)) throw new Error('Unknown renderer.');
 }
 function cancel() {
-  if (!operation) return;
-  operation.cancelled = true;
-  operation.pending?.cancel();
+  operation?.cancel();
 }
 
 async function cacheFile(location: string) {
@@ -179,7 +177,7 @@ async function cacheFile(location: string) {
 async function open(id: unknown) {
   if (typeof id !== 'string' || !win || operation) throw new Error('Cannot open workspace now.');
   const owner = win;
-  const request: OpenRequest = { owner, cancelled: false };
+  const request = new OpenRequest();
   operation = request;
   // A manual refresh creates a replacement worker against the same database.
   // Stop the old listener before it can consume the replacement's change set.
@@ -206,13 +204,12 @@ async function open(id: unknown) {
     const database = await cacheFile(location);
     if (!current()) return null;
     inspector.close();
-    let duringOpen: IndexStatus['workspace'];
     const onUpdate = (status: IndexStatus) => {
       if (active !== candidate || win !== owner || owner.isDestroyed()) return;
       if (operation === request) {
         // Loading linked checkouts can outlast a second save. Return the
         // newest committed snapshot with open() before emitting live events.
-        if (status.workspace) duringOpen = status.workspace;
+        if (status.workspace) request.latest = status.workspace;
         return;
       }
       if (status.workspace) void repositories.updatePrimary(status.workspace).catch(() => {});
@@ -238,14 +235,7 @@ async function open(id: unknown) {
     active = candidate;
     request.pending = undefined;
     if (id !== 'refresh') repositories.reset();
-    try {
-      await repositories.bind(workspace);
-      if (id === 'refresh') await repositories.refreshAll();
-    } catch (error) {
-      (workspace.summary.warnings ??= []).push(
-        error instanceof Error ? error.message : 'Linked repositories unavailable.',
-      );
-    }
+    await request.bind(repositories, workspace, id === 'refresh');
     if (win !== owner || owner.isDestroyed()) return null;
     if (info.id !== 'demo') {
       recent = [info, ...recent.filter((row) => row.id !== info.id)].slice(0, 10);
@@ -258,11 +248,8 @@ async function open(id: unknown) {
         console.warn('Unable to persist workspace list.');
       }
     }
-    if (duringOpen) {
-      void repositories.updatePrimary(duringOpen).catch(() => {});
-      return duringOpen;
-    }
-    return workspace;
+    if (request.latest) void repositories.updatePrimary(request.latest).catch(() => {});
+    return request.result(workspace);
   } finally {
     request.pending?.close();
     operation = undefined;

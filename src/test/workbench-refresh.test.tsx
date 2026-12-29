@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { workspaceSession } from '../renderer/session';
 import { App } from '../renderer/App';
 import { checkBoundaries } from '../shared/boundaries';
 import type { DebugBridge, DebugRequest, DebugState } from '../shared/debugger';
@@ -76,6 +77,7 @@ async function open(query: (q: Query) => Promise<unknown>, bridge?: DebugBridge)
     act(() => {
       for (const listener of listeners) listener({ ...status, workspace: next });
     });
+    return next;
   };
 }
 
@@ -157,7 +159,8 @@ it.each(['Refresh index', 'Open folder'])(
     await screen.findByText('Source editor');
 
     imports = [link];
-    update(2);
+    const indexed = update(2);
+    expect(workspaceSession(indexed)).toBe(workspace);
     fireEvent.click(screen.getByTitle('Back (Alt+Left)'));
     expect(await screen.findByLabelText('Exclude type-only imports')).toBeChecked();
     expect(screen.getByTitle('Remove change 1')).toBeInTheDocument();

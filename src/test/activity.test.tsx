@@ -1,3 +1,4 @@
+import { continueWorkspace } from '../renderer/session';
 import { readFileSync } from 'node:fs';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -122,6 +123,23 @@ it('replays without executing events, filters, restores cursor and isolates work
   expect(screen.getByText(log.events[0].summary)).toBeVisible();
   restored.unmount();
   mount({ id: 'different' } as Workspace);
+  expect(screen.queryByText(log.title)).toBeNull();
+});
+
+it('retains the imported replay, filters and position after two background saves only', () => {
+  const { workspace, panel, mount } = setup();
+  fireEvent.change(screen.getByLabelText('Actor'), { target: { value: 'Verifier' } });
+  fireEvent.click(screen.getByLabelText('Next event'));
+  panel.unmount();
+  const intermediate = { ...workspace },
+    next = { ...workspace };
+  continueWorkspace(workspace, intermediate);
+  continueWorkspace(intermediate, next);
+  const reopened = mount(next);
+  expect(screen.getByLabelText('Actor')).toHaveValue('Verifier');
+  expect(screen.getByText(log.events[6].summary)).toBeVisible();
+  reopened.unmount();
+  mount({ ...next });
   expect(screen.queryByText(log.title)).toBeNull();
 });
 

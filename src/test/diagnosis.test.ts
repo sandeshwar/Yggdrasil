@@ -143,3 +143,32 @@ it('rechecks unchanged supporting files after native confirmation', async () => 
   await expect(assistant.write(plan!.id, false)).rejects.toThrow(/changed/);
   expect(readFileSync(caller, 'utf8')).toContain('value = 3');
 });
+
+it.each(['redirect', 'duplicate'])(
+  'rejects a package %s before verification and during confirmation',
+  async (change) => {
+    const { assistant, consent, repos, caller } = setup();
+    const listed = repos.list();
+    const updated = listed.map((repo) => ({ ...repo }));
+    if (change === 'redirect') updated[1].entry = 'new.ts';
+    else updated.push({ alias: 'r2', name: 'duplicate', packageName: '@demo/tax', files: 1 });
+    const list = vi.spyOn(repos, 'list');
+    const { plan } = await assistant.diagnose(request);
+    const id = plan!.id;
+    list.mockReturnValue(updated);
+    await expect(assistant.verify(id, 'check')).rejects.toThrow(/Package resolution changed/);
+    expect(verify).not.toHaveBeenCalled();
+
+    list.mockReturnValue(listed);
+    const before = { status: 'failed' as const, message: 'failure', diagnostics: [] };
+    vi.mocked(verify).mockResolvedValueOnce({ before, after: { ...before, status: 'passed' } });
+    await assistant.verify(id, 'check');
+    consent.mockImplementationOnce(async () => {
+      list.mockReturnValue(updated);
+      return true;
+    });
+    await expect(assistant.write(id, false)).rejects.toThrow(/Package resolution changed/);
+    expect(consent).toHaveBeenCalledOnce();
+    expect(readFileSync(caller, 'utf8')).toContain('value = 3');
+  },
+);

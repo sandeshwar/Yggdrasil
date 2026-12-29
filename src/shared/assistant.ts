@@ -20,6 +20,8 @@ export const attachmentSize = 4000;
 export interface ModelRequest extends Connection {
   workspace: string;
   path: string;
+  /** Chat focus, independent of the editable excerpt's starting line. */
+  pinnedLine?: number;
   prompt: string;
   attachments?: Attachment[];
   evidence: string;

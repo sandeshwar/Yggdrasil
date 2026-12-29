@@ -1,3 +1,4 @@
+import { continueWorkspace } from '../renderer/session';
 import { cleanup, render, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import {
@@ -201,6 +202,25 @@ describe('guided tours', () => {
       desktop: true,
     };
   }
+  it('keeps the memory fallback through background revisions after a storage failure', () => {
+    const options = props();
+    const first = render(<Notebook {...options} />);
+    add('Saved on disk');
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('Quota exceeded');
+    });
+    add('For export');
+    first.unmount();
+    const next = { ...options.workspace };
+    continueWorkspace(options.workspace, next);
+    const reopened = render(<Notebook {...options} workspace={next} />);
+    expect(screen.getByText('Saved on disk')).toBeVisible();
+    expect(screen.getByText('For export')).toBeVisible();
+    expect(localStorage.getItem(localStorage.key(0)!)).not.toContain('For export');
+    reopened.unmount();
+    render(<Notebook {...options} workspace={{ ...next }} />);
+    expect(screen.queryByText('For export')).toBeNull();
+  });
   function add(name: string) {
     fireEvent.change(screen.getByLabelText('Step name'), { target: { value: name } });
     fireEvent.click(screen.getByRole('button', { name: 'Add step' }));

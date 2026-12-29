@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import {
   diagnosisBody,
   instructions,
@@ -94,14 +95,34 @@ export function parseDiagnosis(raw: string, files: Scope[]): { response: Diagnos
   }
 }
 
-export function unchanged(repos: Repositories, snapshots: Snapshot[]) {
+function packageMap(repos: Repositories) {
+  const listed = repos.list();
+  const packages = Object.create(null) as Record<string, string>;
+  for (const item of listed) {
+    if (
+      item.packageName &&
+      item.entry &&
+      listed.filter((r) => r.packageName === item.packageName).length === 1
+    )
+      packages[item.packageName] = item.alias + '/' + item.entry;
+  }
+  return packages;
+}
+
+export function unchanged(
+  repos: Repositories,
+  { snapshots, packages }: Pick<Trial, 'snapshots' | 'packages'>,
+) {
+  // Reindexing can redirect an import without changing a selected file or session.
+  if (!isDeepStrictEqual(packageMap(repos), packages))
+    throw new Error('Package resolution changed. Start a new diagnosis before applying edits.');
   for (const { scope, original, session } of snapshots) {
     if (repos.resolve(scope.repo) !== session || readText(session.root, scope.path) !== original)
       throw new Error('A selected file changed. Refresh the index and start a new diagnosis.');
   }
 }
 export function trialFiles(repos: Repositories, trial: Trial): VerificationFile[] {
-  unchanged(repos, trial.snapshots);
+  unchanged(repos, trial);
   verifyChanges(trial.changes);
   return trial.snapshots.map(({ scope, original, session }) => {
     const change = trial.changes.find((c) => c.file === scope.path && c.root === session.root);
@@ -128,6 +149,7 @@ export async function prepareDiagnosis(repos: Repositories, request: DiagnosisRe
   )
     throw new Error('Provide a bug report and 1–8 source excerpts.');
   if (!!connection === !!replacements) throw new Error('Select either a local draft or a model request.');
+  const packages = packageMap(repos);
   const snapshots: Snapshot[] = [];
   let size = 0;
   for (const scope of files) {
@@ -151,17 +173,7 @@ export async function prepareDiagnosis(repos: Repositories, request: DiagnosisRe
     snapshots.push({ scope, session, original });
   }
   signal.throwIfAborted();
-  unchanged(repos, snapshots);
-  const listed = repos.list();
-  const packages = Object.create(null) as Record<string, string>;
-  for (const item of listed) {
-    if (
-      item.packageName &&
-      item.entry &&
-      listed.filter((r) => r.packageName === item.packageName).length === 1
-    )
-      packages[item.packageName] = item.alias + '/' + item.entry;
-  }
+  unchanged(repos, { snapshots, packages });
   const url =
     connection &&
     validateRequest({
@@ -194,7 +206,7 @@ export async function stageDiagnosis(
   let edits: Replacement[];
   if (connection && url) {
     signal.throwIfAborted();
-    unchanged(repos, prepared.snapshots);
+    unchanged(repos, prepared);
     const raw = await completion(
       url,
       connection,
@@ -234,7 +246,7 @@ export function stagePlan(
   edits: Replacement[],
 ): StagingResult {
   const { primary, files, snapshots, packages } = prepared;
-  unchanged(repos, snapshots);
+  unchanged(repos, prepared);
   if (!edits.length) return { response };
   try {
     const staged = edits.map((edit) => {

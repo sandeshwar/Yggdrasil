@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { workspaceSession } from '../session';
 import type { Workspace } from '../../shared/platform';
 import type { ActivityLog, LogEvent } from '../../shared/activity';
 
@@ -13,15 +14,16 @@ function subscribe(listener: () => void) {
   };
 }
 export function useRecording(workspace: Workspace) {
-  return useSyncExternalStore(subscribe, () => entries.get(workspace));
+  const session = workspaceSession(workspace);
+  return useSyncExternalStore(subscribe, () => entries.get(session));
 }
 export function clearRecording(workspace: Workspace) {
-  entries.delete(workspace);
+  entries.delete(workspaceSession(workspace));
   for (const listener of listeners) listener();
 }
 export function transferRecording(previous: Workspace, next: Workspace) {
-  const data = entries.get(previous);
-  if (data && previous.id === next.id) entries.set(next, data);
+  const data = entries.get(workspaceSession(previous));
+  if (data && previous.id === next.id) entries.set(workspaceSession(next), data);
 }
 const summaries = {
   answered: 'Model response received',
@@ -33,7 +35,8 @@ const summaries = {
   blocked: 'Could not complete a file change',
 };
 export function record(workspace: Workspace, kind: keyof typeof summaries, path: string, line?: number) {
-  const events = entries.get(workspace)?.events ?? [];
+  const session = workspaceSession(workspace);
+  const events = entries.get(session)?.events ?? [];
   const write = ['applied', 'restored', 'declined', 'blocked'].includes(kind);
   const safe =
     !/^r[0-9]+ \(/.test(path) &&
@@ -51,6 +54,6 @@ export function record(workspace: Workspace, kind: keyof typeof summaries, path:
       ? { path, ...(line && Number.isSafeInteger(line) && line > 0 && line <= 2000000 ? { line } : {}) }
       : {}),
   };
-  entries.set(workspace, { title: 'Auri session', events: [...events.slice(-199), event] });
+  entries.set(session, { title: 'Auri session', events: [...events.slice(-199), event] });
   for (const listener of listeners) listener();
 }

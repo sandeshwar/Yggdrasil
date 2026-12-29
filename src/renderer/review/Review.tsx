@@ -1,3 +1,4 @@
+import { workspaceSession } from '../session';
 import { useEffect, useMemo, useState, useRef } from 'react';
 import {
   ArrowLeft,
@@ -55,7 +56,7 @@ export function Review({
   onInspect,
 }: { workspace: Workspace; go: Go; initialRange?: Range; desktop?: boolean } & Analyze) {
   const local = desktop && workspace.id !== 'demo';
-  const saved = local && !initialRange ? sessions.get(workspace) : undefined;
+  const saved = local && !initialRange ? sessions.get(workspaceSession(workspace)) : undefined;
   const [mode, choose] = useState<Mode>(saved?.mode ?? 'commits');
   const [folder, editFolder] = useState(saved?.dir ?? '');
   const [dir, scan] = useState(folder);
@@ -63,7 +64,8 @@ export function Review({
   const validFolder = !folder.trim() || validReviewPath(path);
 
   const [initial] = useState(
-    () => initialRange || sessions.get(workspace)?.range || { base: 'HEAD~1', head: 'HEAD' },
+    () =>
+      initialRange || sessions.get(workspaceSession(workspace))?.range || { base: 'HEAD~1', head: 'HEAD' },
   );
   const [inputs, edit] = useState(initial);
   const [range, compare] = useState(initial);
@@ -221,7 +223,7 @@ function Report({
   onInspect,
 }: { report: ReportData; range: Range; go: Go; workspace: Workspace } & Analyze) {
   const key = 'snapshot' in report ? report.snapshot : report.mergeBase + '..' + report.head;
-  const last = sessions.get(workspace);
+  const last = sessions.get(workspaceSession(workspace));
   const [selected, select] = useState(last?.key === key ? last.selected : undefined);
   const [seen, mark] = useState(() => (last?.key === key && last.seen ? last.seen : new Set<string>()));
   const [filter, search] = useState('');
@@ -232,7 +234,7 @@ function Report({
   const committed = workspace.id !== 'demo' && 'head' in report ? report : undefined;
   const pinned = coverage?.commit === committed?.head ? coverage : undefined;
   useEffect(() => {
-    sessions.set(workspace, {
+    sessions.set(workspaceSession(workspace), {
       range,
       key,
       selected,

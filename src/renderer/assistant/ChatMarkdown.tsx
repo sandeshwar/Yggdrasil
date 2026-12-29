@@ -74,13 +74,18 @@ function renderMarkdown(text: string) {
       case 'Escape':
         return raw(node).slice(1);
       case 'Table': {
-        const row = (line: SyntaxNode, Cell: 'th' | 'td') => (
-          <tr key={line.from}>
-            {line.getChildren('TableCell').map((cell) => (
-              <Cell key={cell.from}>{render(cell, depth + 1)}</Cell>
-            ))}
-          </tr>
-        );
+        function row(line: SyntaxNode, Cell: 'th' | 'td') {
+          const cells: ReactNode[] = [];
+          // Lezer omits empty cells, but preserves their delimiters and treats escaped pipes as text.
+          for (let child = line.firstChild; child; child = child.nextSibling) {
+            if (child.name === 'TableCell') {
+              cells.push(<Cell key={child.from}>{render(child, depth + 1)}</Cell>);
+            } else if (child.name === 'TableDelimiter' && child.prevSibling?.name === 'TableDelimiter') {
+              cells.push(<Cell key={child.from} />);
+            }
+          }
+          return <tr key={line.from}>{cells}</tr>;
+        }
         const header = node.getChild('TableHeader');
         return (
           <div className="auri-table scroll">

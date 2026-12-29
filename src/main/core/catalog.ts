@@ -22,7 +22,7 @@ export function describeCatalog(db: DatabaseSync, id: string, read: (path: strin
     created: Date.now(),
     files: summary.files,
     symbols: summary.symbols,
-    partial: false,
+    partial: !!summary.warnings?.length,
     packages: [],
     definitions: [],
   };

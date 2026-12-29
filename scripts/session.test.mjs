@@ -227,6 +227,18 @@ test(
     write('added.ts', 'export const added = 1;');
     await next((w) => w.changes.added.includes('added.ts'));
     await assert.rejects(worker.query({ type: 'detail', path: 'build/output.ts' }), /not in the active/);
+    // Directory names can also resemble excluded regular files.
+    fs.mkdirSync(path.join(root, 'schema.db'));
+    write('schema.db/read.ts', 'export const record=1;');
+    await next((w) => w.changes.added.includes('schema.db/read.ts'));
+    write('schema.db/read.ts', 'export const record=2;');
+    await next((w) => w.changes.modified.includes('schema.db/read.ts'));
+    fs.renameSync(path.join(root, 'schema.db'), path.join(root, 'build', 'schema.db'));
+    await next((w) => w.changes.removed.includes('schema.db/read.ts'));
+    write('schema.db', 'ignored');
+    write('sentinel.ts', 'export const marker=1;');
+    await next((w) => w.changes.added.includes('sentinel.ts'));
+    await assert.rejects(worker.query({ type: 'detail', path: 'schema.db' }), /not in the active/);
   },
 );
 

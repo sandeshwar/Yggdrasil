@@ -67,23 +67,54 @@ function hasAsync(node: ts.Node): boolean {
   );
 }
 
+// Label direct assert calls by position in the fixed probe. Other assertions
+// must not compensate for a skipped branch or a shortened loop.
+function labelAssertions(source: ts.SourceFile) {
+  let text = '';
+  let start = 0;
+  function visit(node: ts.Node) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'assert') {
+      const offset = node.expression.getStart(source);
+      text += source.text.slice(start, offset) + '__auriAt(assert,' + (offset + 1) + ')';
+      start = node.expression.end;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return text + source.text.slice(start);
+}
+
+type Failure = { site: number; visit: number };
+type RunOutcome = VerificationOutcome & { failure?: Failure };
+
 // Only the probe has access to assert. No host functions or objects are
-// injected. Read two numbers from its module namespace, never guest objects,
+// injected. Read only numeric counters from its module namespace, never guest objects,
 // exception messages, stack traces or user-defined string conversions.
 const harness = `
-let __auriCount=0, __auriFailure=0;
-function assert(condition) {
+const __auriVisits = { __proto__: null };
+let __auriCount=0, __auriFailure=0, __auriSite=0, __auriVisit=0;
+function __auriCheck(site, condition) {
   ++__auriCount;
-  if(condition !== true && !__auriFailure) __auriFailure=__auriCount;
+  const visit = __auriVisits[site] = (__auriVisits[site] || 0) + 1;
+  if(condition !== true && !__auriFailure) {
+    __auriFailure=__auriCount;
+    __auriSite=site;
+    __auriVisit=visit;
+  }
 }
-export { __auriCount, __auriFailure };
+function assert(condition) { __auriCheck(0, condition); }
+function __auriAt(fn, site) {
+  return fn === assert ? condition => __auriCheck(site, condition) : fn;
+}
+export { __auriCount, __auriFailure, __auriSite, __auriVisit };
 `;
 
 async function execute(
   input: VerificationInput,
   modules: Map<string, string>,
   probe: string,
-): Promise<VerificationOutcome> {
+  target?: Failure,
+): Promise<RunOutcome> {
   const packages = new Map(Object.entries(input.packages));
   const wasm = await newQuickJSWASMModuleFromVariant(Promise.resolve(variant));
   const vm = wasm.newContext();
@@ -114,7 +145,8 @@ async function execute(
         return path;
       },
     );
-    const result = vm.evalCode(harness + probe, ':probe:', { type: 'module' });
+    const coverage = '\nexport const __auriReached = __auriVisits[' + (target?.site ?? 0) + '] || 0;';
+    const result = vm.evalCode(harness + probe + coverage, ':probe:', { type: 'module' });
     try {
       if (timedOut || performance.now() >= deadline) return error('The isolated run exceeded 350 ms.');
       if (missing) return error('An import was unavailable. Include each dependency in the selected files.');
@@ -148,8 +180,28 @@ async function execute(
           'Import every changed file directly or through its caller.',
           [...unseen].map((path) => 'Not loaded: ' + path.slice(0, 160)),
         );
+      if (target && !failure && (read('__auriReached') ?? 0) < target.visit)
+        return {
+          ...error(
+            'The proposal skipped the failing assertion. Review the probe and check the missing case explicitly.',
+          ),
+          coverageLost: true,
+        };
       if (!count || failure === undefined) return error('Run at least one synchronous assert(condition).');
-      if (failure) return { status: 'failed', message: 'Assertion ' + failure + ' failed.', diagnostics: [] };
+      if (failure) {
+        const site = read('__auriSite');
+        const visit = read('__auriVisit');
+        // Aliases, callbacks and .call() all use site zero. A second indirect
+        // call cannot establish that the original failure was exercised.
+        if (!site || !Number.isSafeInteger(site) || !visit)
+          return error('Call assert(condition) directly so Auri can track the failing assertion.');
+        return {
+          status: 'failed',
+          message: 'Assertion ' + failure + ' failed.',
+          diagnostics: [],
+          failure: { site, visit },
+        };
+      }
       return {
         status: 'passed',
         message: count + (count === 1 ? ' assertion passed.' : ' assertions passed.'),
@@ -163,7 +215,11 @@ async function execute(
   }
 }
 
-async function run(input: VerificationInput, side: 'before' | 'after'): Promise<VerificationOutcome> {
+async function run(
+  input: VerificationInput,
+  side: 'before' | 'after',
+  target?: Failure,
+): Promise<RunOutcome> {
   try {
     const diagnostics: string[] = [];
     const modules = new Map(input.files.map((f) => [f.path, transpile(f.path, f[side], diagnostics)]));
@@ -176,11 +232,12 @@ async function run(input: VerificationInput, side: 'before' | 'after'): Promise<
         message: 'No transpilation errors. No assertions ran.',
         diagnostics: [],
       };
-    if (probe.includes('__auri') || hasAsync(ts.createSourceFile('probe.js', probe, ts.ScriptTarget.Latest)))
+    const source = ts.createSourceFile('probe.js', probe, ts.ScriptTarget.Latest);
+    if (probe.includes('__auri') || hasAsync(source))
       return error(
         'Use a synchronous probe without promises, dynamic imports or reserved __auri identifiers.',
       );
-    return await execute(input, modules, probe);
+    return await execute(input, modules, labelAssertions(source), target);
   } catch {
     return error('The isolated runtime could not process this version.');
   }
@@ -188,7 +245,9 @@ async function run(input: VerificationInput, side: 'before' | 'after'): Promise<
 
 export async function compareVersions(input: VerificationInput): Promise<VerificationResult> {
   validateInput(input);
-  const before = await run(input, 'before');
-  const after = input.baselineTargets ? error('No proposal yet.') : await run(input, 'after');
+  const { failure, ...before } = await run(input, 'before');
+  const { failure: _unused, ...after }: RunOutcome = input.baselineTargets
+    ? error('No proposal yet.')
+    : await run(input, 'after', failure);
   return { before, after };
 }

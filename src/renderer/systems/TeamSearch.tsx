@@ -35,9 +35,15 @@ export function TeamSearch({ bridge, workspace }: { bridge: HubBridge; workspace
       const data = await bridge.request(
         kind === 'search' ? { workspace, kind, term: term.trim(), project } : { workspace, kind },
       );
-      if (id !== epoch.current || !data) return;
+      if (id !== epoch.current) return;
+      if (!data) {
+        if (kind === 'connect') active.current = false;
+        return;
+      }
       show(data);
-      setSubmitted(kind === 'search' ? term.trim() : '');
+      const removed = project && !data.projects.some((p) => p.id === project);
+      if (removed) scope('');
+      setSubmitted(kind === 'search' && !removed ? term.trim() : '');
     } catch (e) {
       if (id !== epoch.current) return;
       show(undefined);
@@ -45,7 +51,8 @@ export function TeamSearch({ bridge, workspace }: { bridge: HubBridge; workspace
       edit('');
       setSubmitted('');
       fail(message(e));
-      void bridge.request({ workspace, kind: 'disconnect' }).catch(() => {});
+      if (active.current) void bridge.request({ workspace, kind: 'disconnect' }).catch(() => {});
+      active.current = false;
     } finally {
       if (id === epoch.current) wait(false);
     }

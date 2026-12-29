@@ -1,3 +1,4 @@
+import { continueWorkspace } from './session';
 import { transferCapture } from './flow/captures';
 import { transferRecording } from './assistant/recording';
 import { useState, useEffect, useRef } from 'react';
@@ -121,7 +122,7 @@ export function App({ desktop }: { desktop: boolean }) {
         setWorkspace((previous) => {
           if (!previous || previous.id !== next.id || previous.summary.updated >= next.summary.updated)
             return previous;
-          transferRecording(previous, next);
+          continueWorkspace(previous, next);
           transferCapture(previous, next);
           return next;
         });

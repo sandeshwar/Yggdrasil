@@ -226,10 +226,11 @@ export class Repositories {
     return this.index(this.resolve(alias).root, alias);
   }
 
-  async refreshAll() {
+  async refreshAll(cancelled = () => false) {
     const failed: string[] = [];
     // One replacement worker at a time keeps the memory spike bounded.
     for (const alias of [...this.linked.keys()]) {
+      if (cancelled()) throw new Error('Linked refresh cancelled.');
       const version = this.version;
       try {
         await this.refresh(alias);
@@ -535,7 +536,10 @@ export class Repositories {
         matched.add(target.repo);
         const files = new Set<string>();
         // Text search uses a trigram index. Include quotes for short names like ws.
-        const terms = name.length < 3 ? ["'" + name + "'", '"' + name + '"'] : [name];
+        const terms =
+          name.length < 3
+            ? ["'", '"', '`'].flatMap((quote) => [quote + name + quote, quote + name + '/'])
+            : [name];
         for (const term of terms) {
           const hits = (await this.resolve(repo.alias).query({
             type: 'search',

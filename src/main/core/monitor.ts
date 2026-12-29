@@ -55,12 +55,12 @@ export class DirectoryMonitor {
     try {
       const dir = relative(this.root, directory).split(sep).join('/');
       if (realpathSync.native(directory) !== directory) throw new Error('Directory changed.');
-      const handle = watch(directory, { persistent: false }, (_, name) => {
+      const handle = watch(directory, { persistent: false }, (event, name) => {
         if (!this.handles.has(handle)) return;
         if (!name || /[\\/\x00-\x1f:\uFFFD]/.test(name) || name === '.' || name === '..') this.enqueue();
-        // A name such as "build" can be an indexed file, even after deletion.
-        // Discovery handles directory exclusions when reconciling membership.
-        else if (!EXCLUDED_FILE.test(name)) this.enqueue(dir ? dir + '/' + name : name);
+        // A rename can add or remove a directory such as schema.db. Only
+        // discovery knows whether file or directory exclusions should apply.
+        else if (event === 'rename' || !EXCLUDED_FILE.test(name)) this.enqueue(dir ? dir + '/' + name : name);
       });
       this.handles.add(handle);
       handle.on('error', () => {

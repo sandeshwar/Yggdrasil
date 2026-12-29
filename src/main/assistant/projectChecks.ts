@@ -35,7 +35,12 @@ export function eligible(path: string) {
 type Version = [string, string][];
 // Ask the existing worker for indexed, stamp-checked text. Neither test
 // containers nor the model can name paths or request additional files.
-async function snapshot(session: Session, changes: Change[], signal: AbortSignal) {
+export async function projectSnapshot(session: Session, changes: Change[], signal: AbortSignal) {
+  const revision = session.indexRevision;
+  const checkRevision = () => {
+    if (session.indexRevision !== revision)
+      throw new Error('The project index changed while collecting files. Retry the project check.');
+  };
   const folders = [''];
   const before: Version = [],
     after: Version = [];
@@ -47,6 +52,7 @@ async function snapshot(session: Session, changes: Change[], signal: AbortSignal
     for (let offset = 0; ; offset += PAGE_SIZE) {
       signal.throwIfAborted();
       const page = (await session.query({ type: 'list', dir, offset })) as Entry[];
+      checkRevision();
       for (const { directory, path } of page) {
         if (++entries > 12000) throw new Error('Open a smaller project for container checks.');
         if (directory) {
@@ -64,6 +70,7 @@ async function snapshot(session: Session, changes: Change[], signal: AbortSignal
             start: lines.length + 1,
             count: 500,
           })) as string[];
+          checkRevision();
           lines.push(...part);
           if (part.length < 500) break;
           if (lines.length > 50000) throw new Error('A project file exceeds 50,000 lines.');
@@ -234,7 +241,7 @@ export async function projectChecks(
   );
   if (!binary || !existsSync('/var/run/docker.sock'))
     throw new Error('Start a local Docker daemon and install the Docker CLI.');
-  const { before, after } = await snapshot(session, changes, signal);
+  const { before, after } = await projectSnapshot(session, changes, signal);
   signal.throwIfAborted();
   const config = await mkdtemp(join(tmpdir(), 'auri-docker-'));
   try {

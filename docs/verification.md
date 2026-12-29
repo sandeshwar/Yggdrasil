@@ -22,9 +22,16 @@ assert(price(4) === 16);
 ```
 
 - Use synchronous JavaScript or TypeScript with ES modules. The built-in `assert` expects the boolean `true`. Auri reports the first failing assertion by its execution order. If an exception is part of the bug, catch it in the probe and assert the expected outcome.
+- Call `assert(condition)` directly. Auri cannot identify a failure through an alias, a callback such as `values.forEach(assert)`, or `assert.call(...)`. Rewrite such failures as direct assertions before verifying.
 - Load every changed file in both runs, directly or through its callers. The verifier checks module loading, so design assertions that actually exercise the changed behavior. Include edge cases, and avoid clock or random values.
 - Source modules can use relative imports within a repository. A unique linked package name can resolve to its selected entry file. Explicit virtual paths like `r1/src/price.ts` also work. A `.js` import can resolve to the corresponding `.ts` source. Use `import type` for type-only dependencies.
 - Only the selected files are available. The runner cannot install packages, find unselected files, interpret project-specific aliases, run CommonJS, or launch a test framework. No DOM, Node APIs, shell, network or filesystem bindings are exposed to the code.
+
+### Check conditional cases
+
+The proposal must reach the same direct `assert` call that first failed on the original. If that call failed on its second visit in a loop, it must run at least twice on the proposal. Skipping that visit produces an error and stops automatic repairs for review. Other assertions can run fewer times.
+
+Auri counts visits at each call site. It cannot tell whether a loop or helper received the same inputs in the same order. For example, filtering out missing prices could shift another item into the failing position. Assert the expected number of items and check each important input explicitly.
 
 ## Read the comparison
 
@@ -36,7 +43,7 @@ assert(price(4) === 16);
 | Error on either side |             | Resolve syntax errors, missing imports, uncaught exceptions or runtime limits and repeat.                     |
 | Syntax only          | Syntax only | An empty probe checks transpilation only. No code ran.                                                        |
 
-Only the first result enables applying the diagnosis. A passing probe covers its assertions. Run the project’s own type checks, integration tests and CI before merging.
+Only the first result enables applying the diagnosis. If reindexing redirects a package entry or makes its name ambiguous, start a new diagnosis with the current package mapping. A passing probe covers its assertions. Run the project’s own type checks, integration tests and CI before merging.
 
 ## Execution boundaries
 

@@ -226,6 +226,7 @@ export function AuriDock({
             review={state.review}
             workspace={workspace}
             detail={pinned}
+            detailIssue={detail.data ? undefined : detail.error || 'Refreshing pinned file…'}
             line={target.line}
             comparison={target.comparison}
             selection={selection}

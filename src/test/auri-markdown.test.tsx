@@ -53,3 +53,25 @@ it('keeps model-provided HTML, scripts, URLs and images inert and reports clipbo
   fireEvent.click(screen.getByRole('button', { name: 'Copy response' }));
   expect(await screen.findByText('Copy failed')).toBeInTheDocument();
 });
+
+it('keeps empty table cells in place and escaped pipes inside formatted values', () => {
+  const text = [
+    '| File | Before | After |',
+    '| --- | --- | --- |',
+    '| cart | | fail |',
+    '| | pass | **a\\|b** |',
+    '| orders | | |',
+    'api | pass | fail',
+  ].join('\n');
+  const { container } = render(<ChatMarkdown text={text} />);
+  const rows = Array.from(container.querySelectorAll('tbody tr'), (row) =>
+    Array.from(row.querySelectorAll('td'), (cell) => cell.textContent),
+  );
+  expect(rows).toEqual([
+    ['cart', '', 'fail'],
+    ['', 'pass', 'a|b'],
+    ['orders', '', ''],
+    ['api', 'pass', 'fail'],
+  ]);
+  expect(screen.getByText('a|b').tagName).toBe('STRONG');
+});

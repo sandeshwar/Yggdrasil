@@ -19,6 +19,10 @@ export class Session {
   private readonly flag = new Int32Array(new SharedArrayBuffer(4));
   private pending = new Map<number, Pending>();
   private serial = 0;
+  private revision = 0;
+  get indexRevision() {
+    return this.revision;
+  }
   private closed = false;
   private termination?: Promise<number>;
   private monitoring = { enabled: false, watching: 0, limited: false };
@@ -95,6 +99,9 @@ export class Session {
       this.pending.delete(id);
       clearTimeout(entry.timer);
       this.metrics.observe(!entry.query, performance.now() - entry.started, !!error);
+      // Advance before dispatching the next queued read. A no-op reconciliation
+      // has no result, while a failed scan may have changed the index.
+      if (!entry.query && (result || error)) this.revision++;
       if (error) entry.reject(new Error(error));
       else entry.resolve(result);
       this.dispatchNext();

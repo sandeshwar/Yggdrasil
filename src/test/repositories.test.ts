@@ -17,6 +17,7 @@ import { validate } from '../main/validation.js';
 import { investigate } from '../shared/investigate.js';
 import type { Project } from '../shared/platform.js';
 import { Session } from '../main/session.js';
+import { OpenRequest } from '../main/openRequest.js';
 import { Repositories } from '../main/assistant/repositories.js';
 
 // Skip the worker transport so source-tree tests use real SQLite, extraction,
@@ -107,6 +108,30 @@ afterEach(() => {
 });
 
 describe('linked repository investigations', () => {
+  it.each(['x', 'ws'])('finds root and subpath importers for short package %s', async (name) => {
+    folder('ui/shop', {
+      'roots.ts': `import '${name}';\nimport "${name}";`,
+      'double.ts': `import "${name}/sub";`,
+      'single.ts': `import '${name}/other';`,
+    });
+    await repos.bind(await active.load());
+    await repos.link(
+      folder('short', {
+        'package.json': JSON.stringify({ name, main: 'index.js' }),
+        'index.js': 'export const ok = true;',
+        'sub.js': 'export function handleHandshake(){}',
+      }),
+    );
+    const result = await repos.search('handleHandshake');
+    expect(result.links).toHaveLength(4);
+    expect(result.links.map(({ specifier, target }) => [specifier, target])).toEqual(
+      expect.arrayContaining([
+        [name, 'index.js'],
+        [name + '/sub', undefined],
+        [name + '/other', undefined],
+      ]),
+    );
+  });
   it('returns qualified imports and exact previews even with identical folder names', async () => {
     const list = await repos.link(library);
     expect(list).toMatchObject([
@@ -224,6 +249,50 @@ describe('linked repository investigations', () => {
     await expect(preview).rejects.toThrow(/cancelled/);
     expect(linked.close).toHaveBeenCalledOnce();
     expect(active.close).not.toHaveBeenCalled();
+  });
+
+  it('keeps linked failures alongside newer primary metadata during open', async () => {
+    const removed = folder('gone');
+    await repos.link(removed);
+    rmSync(removed, { recursive: true });
+    const request = new OpenRequest();
+    const workspace = await active.load();
+    const loading = request.bind(repos, workspace, true);
+    request.latest = {
+      ...workspace,
+      summary: { ...workspace.summary, files: 12, warnings: ['new warning'] },
+    };
+    await loading;
+    const result = request.result(workspace);
+    expect(result.summary.files).toBe(12);
+    expect(result.summary.warnings).toEqual(['new warning', expect.stringMatching(/Could not refresh.*r1/)]);
+  });
+
+  it('cancels the pending linked worker, stops the remaining scans and reports the active primary', async () => {
+    await repos.link(library);
+    await repos.link(folder('another'));
+    const previous = repos.resolve('r1');
+    const workspace = await active.load();
+    const request = new OpenRequest();
+    const starts: Session[] = [];
+    const spy = vi.spyOn(Session.prototype, 'load').mockImplementation(async function (this: Session) {
+      starts.push(this);
+      request.cancel();
+      throw new Error('Worker terminated');
+    });
+    try {
+      await request.bind(repos, workspace, true);
+      expect(starts.map((s) => s.project.id)).toEqual(['r1']);
+      expect(starts[0].close).toHaveBeenCalledOnce();
+      expect(previous.close).not.toHaveBeenCalled();
+      expect(repos.resolve('r1')).toBe(previous);
+      expect(repos.resolve('r0')).toBe(active);
+      expect(request.result(workspace).summary.warnings).toContainEqual(
+        expect.stringMatching(/Linked refresh cancelled/),
+      );
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('keeps aliases on refresh, reports failures, and drops all links on a workspace switch', async () => {

@@ -20,13 +20,13 @@ Open the consumer checkout on desktop, choose **Import folder** and select the a
 
 ## Interpret package matches
 
-The catalog groups npm dependency declarations by exact package name, including optional, peer and development dependencies. A compatible declaration requires a unique package and a matching semantic version. Workspace shorthand such as `workspace:*` is limited to the same snapshot. Unsupported specifiers and missing versions are marked unknown. Duplicates are ambiguous. No package manager runs and no registry or deployment is contacted.
+The catalog groups npm dependency declarations by exact package name, including optional, peer and development dependencies. A compatible declaration requires a unique package and a matching semantic version. Workspace dependencies must come from the same snapshot. Explicit ranges such as `workspace:^1.0.0` also require a matching version. Shorthand such as `workspace:*` only checks snapshot membership. Unsupported specifiers and missing versions are marked unknown. Duplicates are ambiguous. No package manager runs and no registry or deployment is contacted.
 
 Potential impact follows compatible declarations to downstream packages, reporting a shortest explanation per package. Verify the actual lockfile and deployed revision separately. For indexed import lines and likely tests, use [linked checkouts](linked.md). Snapshot metadata cannot verify which source is installed on a different machine.
 
 ## Scope and data handling
 
-Exports contain the repository ID, creation time, file and symbol totals, manifest paths, package names and versions, declared dependencies, and a bounded sample of symbol names, relative paths and line numbers. Registry URLs and arbitrary dependency strings are omitted. Names and paths can be confidential. Inspect artifacts before sharing. Restrict access, retain only the latest needed artifacts and use a trusted channel. The importer validates structure and limits. Snapshot provenance is supplied by the operator.
+Exports contain the repository ID, creation time, file and symbol totals, manifest paths, package names and versions, declared dependencies, and a bounded sample of symbol names, relative paths and line numbers. Registry URLs and arbitrary dependency strings are omitted. Names and paths can be confidential. Inspect artifacts before sharing. Restrict access, retain only the latest needed artifacts and use a trusted channel. Index warnings mark a snapshot as partial. The importer validates structure and limits. Snapshot provenance is supplied by the operator.
 
 Each project can export up to 1,000 manifests, 10,000 requirements and the first 4,000 definitions in index order, subject to a size budget. Only eligible indexed manifests of up to 128 KiB each and 8 MiB in total are parsed. The interface flags incomplete manifest scans and shows the definition sample size.
 

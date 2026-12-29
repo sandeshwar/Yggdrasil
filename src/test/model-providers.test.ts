@@ -196,3 +196,12 @@ it('keeps listing on the selected origin and sends no source or identifier', asy
   expect(() => validateRequest({ ...request('chat'), provider: 'invalid' as Provider })).toThrow();
   expect(calls).toHaveLength(2);
 });
+
+it('passes the validated chat pin to the provider separately from the excerpt start', async () => {
+  const input = { ...request('chat'), pinnedLine: 47, start: 38 };
+  expect(() => validateRequest({ ...input, pinnedLine: 0 })).toThrow();
+  const calls = mock(Response.json({ choices: [{ message: { content: 'OK' } }] }));
+  await askProvider(input, signal);
+  const body = JSON.parse(String(calls[0][1].body));
+  expect(JSON.parse(body.messages[1].content)).toMatchObject({ pinnedLine: 47, startLine: 38 });
+});

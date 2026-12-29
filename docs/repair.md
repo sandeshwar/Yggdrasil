@@ -29,9 +29,9 @@ A successful proposal retains both fixed checks for **Run isolated check**. Only
 4. Expand **Resolve with Auri**. Write a synchronous JavaScript or TypeScript [regression probe](verification.md) that loads an editable module and fails an assertion on the original code. For example, if four units should cost 16, include `price.js` from the primary project and use the following probe.
 
 ```js
-import { price } from 'r0/price'
-assert(price(4) === 16)
-assert(price(0) === 0)
+import { price } from 'r0/price';
+assert(price(4) === 16);
+assert(price(0) === 0);
 ```
 
 5. Choose one to three model requests. Two is the default. **Preview first repair request** shows the exact initial messages. Check the destination, report, paths, excerpts and probe for sensitive information. Choose **Run repair loop**.
@@ -42,11 +42,11 @@ The preflight runs locally in an isolated QuickJS worker. It uses the complete s
 
 The workflow has a 90-second deadline. Each request shares the bug report, approved excerpts with repository aliases and lines, edit permissions and the fixed probe. A retry adds the model's previous replacements and a status indicating a failed assertion or an execution error. Local compiler diagnostics, exception messages, project test logs and the rest of the files stay on the device. Provider fees and retention policies apply to every request received.
 
-Each attempt starts from the same original sources. Auri validates exact replacements and read-only boundaries, runs the probe on the original and proposed files, and checks that the same assertion fails on the original. An invalid edit, a repeated proposal, a source change or an inconsistent baseline stops the loop. Two proposals that produce the same files count as a repeat even if the model selected different replacement ranges. **Cancel** stops outstanding work and discards pending edits. It cannot recall data already sent.
+Each attempt starts from the same original sources. Auri validates exact replacements and read-only boundaries, runs the probe on the original and proposed files, and checks that the same assertion fails on the original. An invalid edit, a repeated proposal, a source change, a changed package mapping or an inconsistent baseline stops the loop. If a proposal skips the [failing assertion](verification.md#check-conditional-cases), review the probe before trying again. Two proposals that produce the same files count as a repeat even if the model selected different replacement ranges. **Cancel** stops outstanding work and discards pending edits. It cannot recall data already sent.
 
 **Repair history** records the original outcome and each attempted proposal. If the budget runs out, revise the report or evidence and try again. If a proposal passes, review every diff and consider additional edge cases. A passing probe only covers its assertions. **Edit proposal locally** starts a separate draft that needs its own verification. **Save findings and diffs** exports the repair history and can include sensitive diagnostics or code.
 
-Choose **Apply verified changes…** to confirm a write in the native dialog. Auri rechecks the selected files before saving. **Undo last edit** works as long as the saved files still match and the session retains the undo record. If an Undo fails and Auri confirms that it restored the files, resolve the cause of the failure and retry Undo. Preserve important work in version control.
+Choose **Apply verified changes…** to confirm a write in the native dialog. Auri rechecks the selected files and package mappings before saving. **Undo last edit** works as long as the saved files still match and the session retains the undo record. If an Undo fails and Auri confirms that it restored the files, resolve the cause of the failure and retry Undo. Preserve important work in version control.
 
 ## Optional project tests
 
@@ -59,7 +59,7 @@ For verified proposals confined to the primary checkout, **Run project tests in 
 
 Each run uses a fresh disposable container. The runner sends a JSON snapshot over standard input. There are no host mounts, external network, inherited host credentials or automatic dependency downloads. The process runs without root privileges or Linux capabilities on a read-only root filesystem with bounded temporary filesystems, 1 CPU, 512 MiB of memory and 96 processes. The test command has 45 seconds per version. The full action has a 135-second deadline. Only the first 32,000 bytes of output are shown. More than 4 MiB of output stops the run.
 
-The snapshot includes indexed JS, TS and JSON files up to 4,000 files and 16 MiB of source. Hidden paths, dependencies and common credential filenames are excluded. Other files can still contain secrets. The snapshot normalizes line endings and omits non-code assets, ignored files, linked repositories and Git history. Refresh first if the checkout changed. Changes outside the proposal after the snapshot are outside the test results. Run CI on the final commit for full coverage. Suites requiring network access, custom host services, omitted assets or more resources may fail in this environment.
+The snapshot includes indexed JS, TS and JSON files up to 4,000 files and 16 MiB of source. Hidden paths, dependencies and common credential filenames are excluded. Other files can still contain secrets. The snapshot normalizes line endings and omits non-code assets, ignored files, linked repositories and Git history. Refresh first if the checkout changed. If the index changes while Auri collects the snapshot, retry the project check after indexing finishes. Changes outside the proposal after the snapshot are outside the test results. Run CI on the final commit for full coverage. Suites requiring network access, custom host services, omitted assets or more resources may fail in this environment.
 
 ## Reproduce the checks
 
@@ -69,7 +69,7 @@ The snapshot includes indexed JS, TS and JSON files up to 4,000 files and 16 MiB
 
 For a desktop edit or undo affecting multiple files, Auri writes a private recovery journal before replacing the first file. The journal stores absolute paths, file identities and content hashes under the application profile. Original bytes remain in temporary files beside the edited files. Protect the profile and all involved working copies. Keep the same folders mounted when restarting.
 
-If an interruption leaves a pending journal, the next launch lists the affected files. **Restore originals** puts the pre-operation bytes back. **Keep current files** accepts the on-disk state, which can include a partially applied change. **Decide on restart** preserves the backups and postpones new multi-file edits. Review the actual diff and rerun tests after either recovery choice.
+If an interruption leaves a pending journal, the next launch lists the affected files. **Restore originals** puts the pre-operation bytes back. **Keep current files** accepts the on-disk state, which can include a partially applied change. **Decide on restart** preserves the backups and postpones new multi-file edits. While recovery is pending, Auri also blocks single-file edits and Undo on the listed paths. You can still edit unrelated files individually. Review the actual diff and rerun tests after either recovery choice.
 
 Recovery checks every file before restoring any. A different file, changed contents, missing recovery copy or unsafe path stops the operation. Preserve the journal and the remaining hidden `.auri-*.tmp` files. Compare them with your checkout and version control before manual recovery. Do not remove a journal until the affected sources are reconciled.
 

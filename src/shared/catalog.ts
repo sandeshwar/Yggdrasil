@@ -75,7 +75,11 @@ export function publicRange(input: unknown) {
   if (!text(input)) return '';
   const raw = input.replace(/^workspace:/, '').trim();
   if (input.startsWith('workspace:') && ['*', '^', '~'].includes(raw)) return 'workspace:' + raw;
-  return raw && /^[\d<>=~^.xX*|\s-]+$/.test(raw) && semver.validRange(raw) ? raw : '';
+  return raw && /^[\d<>=~^.xX*|\s-]+$/.test(raw) && semver.validRange(raw)
+    ? input.startsWith('workspace:')
+      ? 'workspace:' + raw
+      : raw
+    : '';
 }
 export function validateShard(data: unknown): CatalogShard {
   const fail = () => {
@@ -107,7 +111,7 @@ export function validateShard(data: unknown): CatalogShard {
       !/(^|\/)package\.json$/.test(p.path) ||
       paths.has(p.path) ||
       !validPackage(p.name) ||
-      !text(p.version) ||
+      typeof p.version !== 'string' ||
       (p.version !== '' && semver.valid(p.version) !== p.version) ||
       !Array.isArray(p.requires) ||
       (edges += p.requires.length) > 10000
@@ -156,18 +160,13 @@ export function dependencyMap(shards: CatalogShard[]) {
     const candidates = providers.get(mod.name) ?? [];
     return (requests.get(mod.name) ?? []).map(({ consumer, range }) => {
       const local = range.startsWith('workspace:');
-      const ambiguous = candidates.length !== 1;
-      const status = ambiguous
-        ? 'ambiguous'
-        : local
-          ? consumer.repo === mod.repo
-            ? 'compatible'
-            : 'unknown'
-          : !range || !mod.version
-            ? 'unknown'
-            : semver.satisfies(mod.version, range)
-              ? 'compatible'
-              : 'mismatch';
+      const constraint = local ? range.slice('workspace:'.length) : range;
+      let status: Dependency['status'];
+      if (candidates.length !== 1) status = 'ambiguous';
+      else if (local && consumer.repo !== mod.repo) status = 'unknown';
+      else if (local && ['*', '^', '~'].includes(constraint)) status = 'compatible';
+      else if (!constraint || !mod.version) status = 'unknown';
+      else status = semver.satisfies(mod.version, constraint) ? 'compatible' : 'mismatch';
       return { consumer, requested: range, status };
     });
   }

@@ -10,6 +10,8 @@ export interface VerificationOutcome {
   status: 'passed' | 'failed' | 'error' | 'syntax-only';
   message: string;
   diagnostics: string[];
+  /** The proposal stopped exercising the original failure. Review the probe before retrying. */
+  coverageLost?: boolean;
 }
 
 export interface VerificationResult {

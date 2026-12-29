@@ -215,10 +215,12 @@ export function scan(
         if (!topologyChanged && !configChanged) relink.push(file.path);
       }
     const affected = new Set<string>();
+    // Reserve a separate budget so a large set of additions cannot hide every deleted target.
+    let remainingLookups = 256;
     const before = db.prepare('SELECT DISTINCT src FROM dependencies WHERE target=? ORDER BY src LIMIT 64');
     for (const [file, { id }] of previous) {
       record('removed', file);
-      if (prior && changes.total <= 256 && affected.size < 64) {
+      if (prior && affected.size < 64 && remainingLookups-- > 0) {
         for (const row of before.iterate(file)) {
           if (!previous.has(String(row.src))) affected.add(String(row.src));
           if (affected.size >= 64) break;

@@ -23,15 +23,24 @@ function component(pattern: string, name: string) {
 function matches(pattern: string, parts: string[]) {
   const directory = pattern.endsWith('/');
   const clean = pattern.replace(/^\//, '').replace(/\/$/, '');
-  if (!clean.includes('/') && !pattern.startsWith('/'))
+  if (!clean.includes('/') && !pattern.startsWith('/')) {
+    if (!directory && /[*?]/.test(clean)) return component(clean, parts[parts.length - 1]);
     return parts.some((part, i) => (!directory || i < parts.length - 1) && component(clean, part));
+  }
   const rules = clean.split('/');
   let r = 0,
     i = 0,
     star = -1,
     back = 0;
   while (i < parts.length) {
-    if (r === rules.length) return true;
+    // A trailing file glob matches one component, unlike a folder or a recursive glob.
+    if (r === rules.length) {
+      if (directory || rules[r - 1] === '**' || !/[*?]/.test(rules[r - 1])) return true;
+      if (star < 0) return false;
+      r = star + 1;
+      i = ++back;
+      continue;
+    }
     if (rules[r] === '**') {
       star = r++;
       back = i;

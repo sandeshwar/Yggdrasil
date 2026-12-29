@@ -72,6 +72,34 @@ describe('working changes', { timeout: 20000 }, () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it('shows both sides when a file replaces a directory or a directory replaces a file', () => {
+    save('lib', 'original library');
+    save('api/main.ts', 'original api');
+    commit();
+    unlinkSync(join(root, 'lib'));
+    rmSync(join(root, 'api'), { recursive: true });
+    save('lib/index.ts', 'new library');
+    save('api', 'new api');
+    index.refresh();
+    const report = summary('unstaged');
+    expect(report.skipped).toBe(0);
+    expect(report.files.map((f) => [f.path, f.status])).toEqual(
+      expect.arrayContaining([
+        ['lib', 'D'],
+        ['lib/index.ts', 'A'],
+        ['api/main.ts', 'D'],
+        ['api', 'A'],
+      ]),
+    );
+    for (const [path, text] of [
+      ['lib', 'original library'],
+      ['api/main.ts', 'original api'],
+    ])
+      expect(patch(report, path).rows).toContainEqual(expect.objectContaining({ type: 'remove', text }));
+    expect(patch(report, 'api').rows).toContainEqual(
+      expect.objectContaining({ type: 'add', text: 'new api' }),
+    );
+  });
   it('keeps a partially staged file distinct from its working copy and detects compatibility evidence', () => {
     save('src/price.ts', "export function price(id:string) { return id; }\napp.get('/old',price);\n");
     save('src/price.test.ts', "import './price';\n");

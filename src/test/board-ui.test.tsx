@@ -2,6 +2,8 @@ import { CaseNote } from '../renderer/overview/Team';
 import { afterEach, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { Board } from '../renderer/overview/Board';
+import Overview from '../renderer/overview/Overview';
+import { continueWorkspace } from '../renderer/session';
 import { IndexRevision } from '../renderer/ui';
 import type { BoardBridge, BoardEvent } from '../shared/board';
 import type { Workspace } from '../shared/platform';
@@ -65,6 +67,12 @@ it('prefills an owner, requests a review and keeps unsent notes through remote a
   input('Review note', 'Please check rounding');
   fireEvent.click(screen.getByText('Request review'));
   await tick();
+  view.rerender(null);
+  view.rerender(<IndexRevision.Provider value={0}>{board}</IndexRevision.Provider>);
+  await tick();
+  await tick();
+  expect(screen.getByLabelText('Review note')).toHaveValue('');
+  expect(screen.queryByText('Unsent drafts')).toBeNull();
   expect(events[0]).toMatchObject({
     state: 'Requested',
     author: 'Alex',
@@ -99,6 +107,196 @@ it('prefills an owner, requests a review and keeps unsent notes through remote a
   const count = request.mock.calls.length;
   await tick(5000);
   expect(request).toHaveBeenCalledTimes(count);
+});
+
+it('restores unsent reviews after Overview and Source navigation only within the same session and room', async () => {
+  vi.useFakeTimers();
+  let room = 'first';
+  let hash = 'a'.repeat(64);
+  const request = vi.fn<BoardBridge['request']>(async () => ({ room, events: [] }));
+  const overview = {
+    commits: [],
+    changed: 0,
+    tests: 0,
+    files: [
+      { path: 'cart.ts', owners: ['Sam'], reason: 'hub', churn: 0, dependents: 0, tests: [], commits: 0 },
+    ],
+  };
+  vi.stubGlobal('yggdrasil', {
+    board: { request },
+    query: async ({ type }: { type: string }) => (type === 'overview' ? overview : hash),
+  });
+  const go = vi.fn();
+  const open = (updated: number) => ({ ...workspace, summary: { updated, files: 1, edges: 0 } }) as Workspace;
+  const page = (current: Workspace) => (
+    <IndexRevision.Provider value={current.summary.updated}>
+      <Overview workspace={current} ask={vi.fn()} go={go} openReview={vi.fn()} compare={vi.fn()} />
+    </IndexRevision.Provider>
+  );
+  async function assign() {
+    await tick(100);
+    fireEvent.click(screen.getByText('Assign review'));
+    await tick();
+    await tick();
+  }
+  const first = open(1);
+  const view = render(page(first));
+  await assign();
+  input('Your name', 'Alex');
+  input('Review note', 'Check rounding');
+  input('Source line (optional)', '7');
+  fireEvent.click(screen.getByText('Overview'));
+  await assign();
+  expect(screen.getByLabelText('Your name')).toHaveValue('Alex');
+  expect(screen.getByLabelText('Review note')).toHaveValue('Check rounding');
+  expect(screen.getByLabelText('Source line (optional)')).toHaveValue(7);
+  fireEvent.click(screen.getByText('Source'));
+  expect(go).toHaveBeenCalledWith('cart.ts', 'Source');
+  view.rerender(null);
+  const revised = open(2);
+  continueWorkspace(first, revised);
+  hash = 'b'.repeat(64);
+  view.rerender(page(revised));
+  await assign();
+  expect(screen.getByLabelText('Review note')).toHaveValue('Check rounding');
+  expect(screen.getByText('Request review')).toBeDisabled();
+  fireEvent.click(screen.getByText('Keep note and reload assignment'));
+  expect(screen.getByLabelText('Source line (optional)')).toHaveValue(null);
+  expect(screen.getByText('Request review')).toBeEnabled();
+  room = 'second';
+  await tick(3000);
+  expect(screen.getByLabelText('Review note')).toHaveValue('');
+  expect(screen.getByLabelText('Your name')).toHaveValue('');
+  input('Review note', 'Another note');
+  view.rerender(null);
+  view.rerender(page(open(3)));
+  await assign();
+  expect(screen.getByLabelText('Review note')).toHaveValue('');
+  expect(request.mock.calls.every(([req]) => req.kind === 'read')).toBe(true);
+});
+
+it.each([false, true])(
+  'disconnects after a failed first read and accepts replacement credentials (draft: %s)',
+  async (withDraft) => {
+    vi.useFakeTimers();
+    vi.stubGlobal('yggdrasil', { query: async () => 'a'.repeat(64) });
+    let room: string | undefined = 'original';
+    let expired = false;
+    const request = vi.fn<BoardBridge['request']>(async (req) => {
+      if (req.kind === 'leave') {
+        room = undefined;
+        expired = false;
+      }
+      if (req.kind === 'service') {
+        if (room) throw new Error('Disconnect first.');
+        room = 'replacement';
+      }
+      if (expired) throw new Error('Access expired');
+      return { room, name: room, events: [] };
+    });
+    const board = (
+      <Board
+        initial="cart.ts"
+        workspace="local"
+        bridge={{ request }}
+        files={[]}
+        ask={vi.fn()}
+        go={vi.fn()}
+        back={vi.fn()}
+      />
+    );
+    const view = render(board);
+    await tick();
+    await tick();
+    if (withDraft) input('Review note', 'Private draft');
+    view.rerender(null);
+    expired = true;
+    view.rerender(board);
+    await tick();
+    expect(screen.getByText(/Access expired/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Review note')).toBeNull();
+    fireEvent.click(screen.getByText(withDraft ? 'Disconnect and discard drafts' : 'Disconnect'));
+    await tick();
+    expect(request).toHaveBeenCalledWith({ workspace: 'local', kind: 'leave' });
+    expect(screen.queryByText('Disconnect and discard drafts')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByText('Connect team board'));
+    await tick();
+    await tick();
+    expect(screen.getByText('replacement')).toBeInTheDocument();
+    expect(screen.getByLabelText('Review note')).toHaveValue('');
+  },
+);
+
+it('revalidates the assignee and Reviewed status after a reviewer becomes a contributor', async () => {
+  vi.useFakeTimers();
+  const version = 'b'.repeat(64);
+  vi.stubGlobal('yggdrasil', { query: async () => version });
+  let role: 'reviewer' | 'contributor' = 'reviewer';
+  const event: BoardEvent = {
+    path: 'cart.ts',
+    version,
+    author: 'Sam',
+    assignee: 'Alex',
+    state: 'Requested',
+    note: 'Please check',
+    sequence: 1,
+    at: 1,
+  };
+  const request = vi.fn<BoardBridge['request']>(async () => ({
+    room: 'room',
+    events: [event],
+    team: {
+      central: true,
+      project: 'payments',
+      name: 'Alex',
+      role,
+      members: [
+        { name: 'Alex', role },
+        { name: 'Sam', role: 'reviewer' },
+      ],
+    },
+  }));
+  render(
+    <Board
+      initial="cart.ts"
+      workspace="local"
+      bridge={{ request }}
+      files={[]}
+      ask={vi.fn()}
+      go={vi.fn()}
+      back={vi.fn()}
+    />,
+  );
+  await tick();
+  await tick();
+  input('Status', 'Reviewed');
+  input('Review note', 'Check rounding');
+  expect(screen.getByText('Post update')).toBeEnabled();
+  role = 'contributor';
+  await tick(3000);
+  const post = screen.getByText('Post update');
+  expect(post).toBeDisabled();
+  fireEvent.submit(post.closest('form')!);
+  input('Reviewer', 'Sam');
+  expect(post).toBeDisabled();
+  expect(screen.getByText(/Choose another status/)).toBeInTheDocument();
+  input('Status', 'Blocked');
+  input('Reviewer', 'Alex');
+  expect(post).toBeDisabled();
+  expect(screen.getByText(/Choose a current reviewer/)).toBeInTheDocument();
+  expect(request.mock.calls.every(([req]) => req.kind === 'read')).toBe(true);
+  expect(screen.getByLabelText('Review note')).toHaveValue('Check rounding');
+  input('Reviewer', 'Sam');
+  expect(post).toBeEnabled();
+  fireEvent.click(post);
+  await tick();
+  expect(request).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: 'publish',
+      change: expect.objectContaining({ state: 'Blocked', assignee: 'Sam', note: 'Check rounding' }),
+    }),
+  );
 });
 
 it('lets a downgraded viewer discard a local draft and disconnect without publishing', async () => {

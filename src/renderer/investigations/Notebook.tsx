@@ -1,3 +1,4 @@
+import { workspaceSession } from '../session';
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
@@ -45,13 +46,14 @@ const keyFor = (id: string) => 'yggdrasil.investigations.v1.' + id;
 function load(workspace: Workspace, desktop: boolean) {
   try {
     const id = workspaceKey(workspace, desktop);
-    if (!desktop || memory.has(workspace)) return { id, steps: memory.get(workspace) ?? [], persist: false };
+    if (!desktop || memory.has(workspaceSession(workspace)))
+      return { id, steps: memory.get(workspaceSession(workspace)) ?? [], persist: false };
     const json = localStorage.getItem(keyFor(id));
     return { id, steps: json ? decode(id, json) : [], persist: true, raw: json };
   } catch {
     return {
       id: '',
-      steps: memory.get(workspace) ?? [],
+      steps: memory.get(workspaceSession(workspace)) ?? [],
       persist: false,
       error: 'Local notes unavailable. Existing data was left untouched.',
     };
@@ -79,7 +81,7 @@ export function Notebook({ workspace, current, mode, go, restore, close, desktop
       active.current = false;
     };
   }, []);
-  const cursor = steps.findIndex((s) => s.id === visited.get(workspace));
+  const cursor = steps.findIndex((s) => s.id === visited.get(workspaceSession(workspace)));
   const next = cursor + 1 === steps.length ? 0 : cursor + 1;
   const sourceOnly = ['Profile', 'Assist'].includes(current.view);
   const label = (sourceOnly ? 'Source' : current.view) + ' · ' + base(current.path);
@@ -104,9 +106,9 @@ export function Notebook({ workspace, current, mode, go, restore, close, desktop
         } catch {
           setPersist(false);
           notice = 'Storage unavailable. Export your notes before leaving this workspace.';
-          memory.set(workspace, next);
+          memory.set(workspaceSession(workspace), next);
         }
-      } else memory.set(workspace, next);
+      } else memory.set(workspaceSession(workspace), next);
       setSteps(next);
       remove('');
       report(notice);
@@ -153,7 +155,7 @@ export function Notebook({ workspace, current, mode, go, restore, close, desktop
         if (dir && !(await api().query({ type: 'list', dir, offset: 0 })).length) throw new Error();
       }
       if (!active.current) return;
-      if (target !== 'Assist') visited.set(workspace, step.id);
+      if (target !== 'Assist') visited.set(workspaceSession(workspace), step.id);
       if (target || (!desktop && ['Review', 'History'].includes(location.view)))
         go(location.path, target ?? 'Source', line > detail.lines ? 1 : line);
       else restore(location, step.mode);

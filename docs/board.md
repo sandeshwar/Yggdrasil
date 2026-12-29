@@ -12,6 +12,8 @@ For role enforcement, identity verification and line annotations, see [Verified 
 4. The board checks for updates every three seconds while visible. If someone posts first, read the latest activity and choose **Keep note and reload assignment** to keep your text and adopt the current reviewer and status. Review those fields before posting.
 5. A different source fingerprint requires a new review request. An earlier review stays visible in the history. A matching fingerprint only covers the indexed UTF-8 file contents, including line endings. It says nothing about other files, branch state or whether tests ran.
 
+Unsent drafts stay in memory while the same board is connected. You can visit Overview or Source and return to **Unsent drafts**, including after automatic indexing. If the file changed, check your note and select a new source line before posting. Posting or discarding removes that file's draft. Disconnecting, manually refreshing the workspace, opening another checkout or closing the window clears the session.
+
 ## Data, access and recovery
 
 The app reads and creates records under a fixed **Yggdrasil reviews** subdirectory. Each record contains the relative path, a SHA-256 fingerprint of the indexed text, names, note, status, time and sequence. Each numbered file is published only after the completed temporary file has been flushed. Two concurrent writers cannot replace one another on a compatible filesystem.

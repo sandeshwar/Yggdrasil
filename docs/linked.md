@@ -39,7 +39,7 @@ Each additional checkout uses a separate worker and defaults to an in-memory ind
 
 [Automatic indexing](continuous.md) follows edits in all open checkouts. **Watching** in the status bar pauses or resumes them together. Search results, source previews, package entry points and file counts update as each worker finishes. Auri preserves any excerpts already selected for diagnosis. Use **Compare current lines** to check a selection against the new source.
 
-For recovery, use **Refresh index**. This rebuilds additional indexes one at a time, retaining their aliases. If a refresh fails, the previous index may still show old results. Source previews check the indexed version and reject files that have changed or disappeared. Retry the refresh or unlink the unavailable folder and select it again.
+For recovery, use **Refresh index**. This rebuilds additional indexes one at a time, retaining their aliases. If a refresh fails, the previous index may still show old results. Cancelling during linked refresh stops the current linked scan and skips the remaining ones. The primary index and any completed linked scans stay active. Open **Scan warnings** to check for incomplete refreshes. Source previews check the indexed version and reject files that have changed or disappeared. Retry the refresh or unlink the unavailable folder and select it again.
 
 ## Reuse indexes on disk
 

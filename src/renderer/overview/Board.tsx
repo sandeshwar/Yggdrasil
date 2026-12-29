@@ -11,11 +11,13 @@ import {
   type ReviewState,
 } from '../../shared/board';
 import type { FocusFile } from '../../shared/overview';
+import type { Workspace } from '../../shared/platform';
 import { message, useQuery, base, type Go } from '../ui';
 import './board.css';
 
 type Props = {
   workspace: string;
+  session?: Workspace;
   generation?: number;
   bridge: BoardBridge;
   initial: string;
@@ -33,12 +35,19 @@ type Draft = {
   version: string;
 };
 
+// Retain only local edits across navigation. Always poll before showing a room or its permissions.
+type LocalEdits = { room: string; author: string; drafts: Map<string, Draft> };
+const pending = new WeakMap<Workspace | BoardBridge, LocalEdits>();
+
 export function Board(props: Props) {
   const { workspace, bridge, initial, files, go, ask, back } = props;
+  const session = props.session ?? bridge;
   const [snapshot, set] = useState<BoardSnapshot>();
   const [error, fail] = useState('');
   const [busy, wait] = useState(false);
-  const [author, identify] = useState('');
+  const [local, setLocal] = useState(() => pending.get(session));
+  const author = local?.author ?? '';
+  const drafts = local?.drafts ?? new Map<string, Draft>();
   const team = snapshot?.team;
   const readOnly = team?.role === 'viewer';
   const reviewers = team?.members.filter((r) => r.role === 'reviewer').map((r) => r.name);
@@ -46,7 +55,6 @@ export function Board(props: Props) {
   const [filter, scope] = useState('Open');
   const [path, select] = useState(initial);
   const [term, search] = useState('');
-  const [drafts, edit] = useState<Map<string, Draft>>(() => new Map());
   const generation = useRef(0);
   const latest = latestReviews(snapshot?.events ?? []);
   const file = files.find((row) => row.path === path);
@@ -82,12 +90,38 @@ export function Board(props: Props) {
     version: draft.version,
   };
   const [syncError, report] = useState('');
+  const canReview = !team || (team.role === 'reviewer' && team.name === change.assignee);
+  const invalidReviewer = reviewers && !reviewers.includes(change.assignee);
+  const invalidStatus = change.state === 'Reviewed' && !canReview;
   const canPublish =
-    !readOnly && !busy && !full && !!version.data && !syncError && !stale && validNote(change);
+    !readOnly &&
+    !invalidReviewer &&
+    !invalidStatus &&
+    !busy &&
+    !full &&
+    !!version.data &&
+    !syncError &&
+    !stale &&
+    validNote(change);
+  const discardOnLeave = !!syncError && drafts.size > 0 && (!snapshot || team?.central);
   const open = latest.filter((e) => e.state !== 'Reviewed');
   const filtered = latest
     .filter((row) => !assigned || row.assignee === assigned)
     .filter((e) => filter === 'All' || (filter === 'Open' ? e.state !== 'Reviewed' : e.state === filter));
+  function save(next?: LocalEdits) {
+    if (next) pending.set(session, next);
+    else pending.delete(session);
+    setLocal(next);
+  }
+  function checkRoom(room?: string) {
+    const saved = pending.get(session);
+    if (saved?.room === room) {
+      setLocal(saved);
+      return;
+    }
+    save(room ? { room, author: '', drafts: new Map() } : undefined);
+    restrict('');
+  }
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -96,6 +130,7 @@ export function Board(props: Props) {
       try {
         const next = await bridge.request({ workspace, kind: 'read' });
         if (!live || token !== generation.current) return;
+        checkRoom(next.room);
         set((prev) =>
           !next.team?.central && prev?.room === next.room && prev?.events.length === next.events.length
             ? prev
@@ -120,9 +155,17 @@ export function Board(props: Props) {
       live = false;
       clearTimeout(timer);
     };
-  }, [bridge, workspace, busy]);
+  }, [bridge, workspace, session, busy]);
   function update(value: Partial<Draft>) {
-    edit((current) => new Map(current).set(path, { ...draft, ...value }));
+    if (local) save({ ...local, drafts: new Map(drafts).set(path, { ...draft, ...value }) });
+  }
+  function discard() {
+    // An earlier publish may finish after the board was reopened and edited again.
+    const current = pending.get(session);
+    if (!current || current.drafts.get(path) !== draft) return;
+    const remaining = new Map(current.drafts);
+    remaining.delete(path);
+    save({ ...current, drafts: remaining });
   }
   function choose(next: string) {
     select(next);
@@ -140,17 +183,11 @@ export function Board(props: Props) {
       const next = await bridge.request(
         kind === 'publish' ? { workspace, kind, room: room!, previous, change } : { workspace, kind },
       );
-      if (next.room !== room) {
-        edit(new Map());
-        restrict('');
-      } else if (kind === 'publish') {
-        edit((current) => {
-          const copy = new Map(current);
-          copy.delete(path);
-          return copy;
-        });
+      if (kind === 'publish' && next.room === room) {
+        discard();
         scope('All');
-      }
+      } else checkRoom(next.room);
+      report('');
       set(next);
     } catch (e) {
       fail(message(e));
@@ -168,13 +205,13 @@ export function Board(props: Props) {
             </button>
             <h2>Review board</h2>
           </div>
-          {snapshot?.room && (
+          {(snapshot?.room || (!snapshot && syncError)) && (
             <button
               className="small"
-              disabled={busy || (drafts.size > 0 && !(syncError && team?.central))}
+              disabled={busy || (drafts.size > 0 && !discardOnLeave)}
               title={
                 drafts.size
-                  ? syncError && team?.central
+                  ? discardOnLeave
                     ? 'Disconnect and discard drafts'
                     : readOnly
                       ? 'Discard drafts before disconnecting'
@@ -183,7 +220,7 @@ export function Board(props: Props) {
               }
               onClick={() => run('leave')}
             >
-              {syncError && team?.central && drafts.size > 0 ? 'Disconnect and discard drafts' : 'Disconnect'}
+              {discardOnLeave ? 'Disconnect and discard drafts' : 'Disconnect'}
             </button>
           )}
         </header>
@@ -197,7 +234,13 @@ export function Board(props: Props) {
             {error}
           </p>
         )}
-        {!snapshot?.room ? (
+        {!snapshot ? (
+          <p role="status">
+            {syncError
+              ? 'Retrying the board connection. Disconnect to choose another board.'
+              : 'Checking board connection…'}
+          </p>
+        ) : !snapshot.room ? (
           <section className="board-intro">
             <h3>Team service</h3>
             <p>
@@ -376,7 +419,7 @@ export function Board(props: Props) {
                                 readOnly={!!team}
                                 value={team?.name ?? author}
                                 maxLength={80}
-                                onChange={(e) => identify(e.target.value)}
+                                onChange={(e) => local && save({ ...local, author: e.target.value })}
                               />
                             </label>
                             <label>
@@ -401,20 +444,23 @@ export function Board(props: Props) {
                                 onChange={(e) => update({ state: e.target.value as ReviewState })}
                               >
                                 {reviewStates.map((label) => (
-                                  <option
-                                    disabled={
-                                      label === 'Reviewed' &&
-                                      !!team &&
-                                      (team.role !== 'reviewer' || team.name !== draft.assignee)
-                                    }
-                                    key={label}
-                                  >
+                                  <option disabled={label === 'Reviewed' && !canReview} key={label}>
                                     {label}
                                   </option>
                                 ))}
                               </select>
                             </label>
                           </div>
+                          {!readOnly && invalidReviewer && (
+                            <p role="status" className="warning">
+                              Choose a current reviewer on this board.
+                            </p>
+                          )}
+                          {!readOnly && invalidStatus && (
+                            <p role="status" className="warning">
+                              Only the assigned reviewer can mark this file reviewed. Choose another status.
+                            </p>
+                          )}
                           {!!file?.owners.length && (
                             <small className="wrap">CODEOWNERS · {file.owners.join(', ')}</small>
                           )}
@@ -473,18 +519,7 @@ export function Board(props: Props) {
                             {active && !old ? 'Post update' : 'Request review'}
                           </button>
                           {drafts.has(path) && (
-                            <button
-                              className="small"
-                              disabled={busy}
-                              type="button"
-                              onClick={() =>
-                                edit((current) => {
-                                  const copy = new Map(current);
-                                  copy.delete(path);
-                                  return copy;
-                                })
-                              }
-                            >
+                            <button className="small" disabled={busy} type="button" onClick={discard}>
                               Discard draft
                             </button>
                           )}

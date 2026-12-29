@@ -9,6 +9,7 @@ When a linked checkout changes, **Systems** refreshes the current search, source
 ## Scope and recovery
 
 - The desktop app watches discovered directories, including empty directories, without following symlinks. The demo, browser and CLI do not subscribe. Use the toolbar refresh after switching Git branches or if a change seems absent.
+- Automatic indexing keeps Auri history, imported activity replays and session-only notebook steps. Review marks stay with the same commit comparison or working snapshot.
 - A save does not stop an active agent feed. A manual refresh reloads the workspace and stops that feed. A source preview can be unavailable while an external edit is being indexed.
 - Automatic indexing keeps [boundary rules](boundaries.md) and [refactoring plans](simulation.md) and recalculates their results against the updated index. **Refresh index** and **Open folder** start a new session and clear both. Export any rules or plans you want to keep first.
 - Events are hints. Ordinary writes to indexed files use a short transaction. Adds, removals, unreadable paths, manifest changes and ignore rule changes trigger a full pass. That pass reuses unchanged facts but can queue queries until it finishes. Changes in ignored paths can also trigger a scan. No file becomes eligible from a notification alone.

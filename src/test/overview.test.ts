@@ -23,6 +23,14 @@ describe('ownership evidence', () => {
     expect(parsed.owners('app/lib/file.js')).toEqual(['@default']);
     expect(parsed.partial).toBe(false);
   });
+  it('restricts single-star matches to direct children while allowing recursive folder rules', () => {
+    const parsed = ownership('* @default\n/docs/* @docs\n/docs/one.ts @override');
+    expect(parsed.owners('docs/two.ts')).toEqual(['@docs']);
+    expect(parsed.owners('docs/one.ts')).toEqual(['@override']);
+    expect(parsed.owners('docs/deep/two.ts')).toEqual(['@default']);
+    for (const rule of ['/docs/**', '/docs/'])
+      expect(ownership(rule + ' @docs').owners('docs/deep/two.ts')).toEqual(['@docs']);
+  });
   it('limits large inputs and marks unsupported patterns', () => {
     expect(ownership('* @a\n'.repeat(1500)).partial).toBe(true);
     expect(ownership('!foo @test').partial).toBe(true);
@@ -119,6 +127,15 @@ describe('overview and continuous changes', () => {
     index.refresh(undefined, undefined, ['.gitignore']);
     expect(index.contains('cart.ts')).toBe(false);
     expect(index.contains('../cart.ts')).toBe(false);
+  });
+  it('samples former importers even when additions have filled the path sample', () => {
+    index.refresh();
+    unlinkSync(join(root, 'cart.ts'));
+    for (let i = 0; i < 256; i++) write('new' + i + '.ts', 'export const x=0;');
+    index.refresh();
+    expect(index.latestChanges?.total).toBe(257);
+    expect(index.latestChanges?.added).toHaveLength(256);
+    expect(index.latestChanges?.affected).toEqual(['cart.test.ts']);
   });
   it('bounds change payloads and surfaces exhausted monitor capacity', () => {
     index.refresh();

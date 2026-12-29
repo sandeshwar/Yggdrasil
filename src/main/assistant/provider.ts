@@ -13,6 +13,8 @@ export { completion };
 export function validateRequest(req: ModelRequest) {
   if (!req || typeof req !== 'object') throw new Error('Missing request.');
   validate({ type: 'source', path: req.path, start: req.start, count: 1 });
+  if (req.pinnedLine !== undefined)
+    validate({ type: 'source', path: req.path, start: req.pinnedLine, count: 1 });
   if (req.attachments !== undefined) {
     if (!Array.isArray(req.attachments) || req.attachments.length > maxAttachments)
       throw new Error('Too many attachments.');
@@ -133,6 +135,7 @@ export async function askProvider(req: ModelRequest, signal: AbortSignal) {
       content: JSON.stringify({
         question: req.prompt,
         path: req.path,
+        pinnedLine: req.pinnedLine,
         startLine: req.start,
         excerpt: req.excerpt,
         ...(req.attachments?.length

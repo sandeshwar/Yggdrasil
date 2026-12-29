@@ -130,7 +130,7 @@ describe('read-only original checks', () => {
       const { assistant, path, original, confirm } = fixture();
       const fetch = provider(4);
       const first = await assistant.diagnose(input);
-      expect(first.baseline?.status).toBe('failed');
+      expect(first.baseline?.status, first.baseline?.message).toBe('failed');
       expect(first.plan).toBeUndefined();
       expect(fetch).not.toHaveBeenCalled();
       expect(confirm).not.toHaveBeenCalled();
@@ -224,6 +224,37 @@ describe('private control for automated repairs', () => {
 });
 
 describe('fixed-probe repair', () => {
+  const conditional =
+    "import {price} from 'r0/price'; assert(price(0)===0); if(price(4)!==null) assert(price(4)===16);";
+  it('stops for probe review when a repair skips the failing case', async () => {
+    const { assistant, path, original } = fixture();
+    const fetch = provider([{ index: 0, before: 'q*2', after: 'q===0 ? 0 : null' }], 4);
+    const result = await assistant.diagnose({ ...req, repair: { attempts: 2, probe: conditional } });
+    expect(result.repair?.baseline.message).toBe('Assertion 2 failed.');
+    expect(result.repair?.attempts[0].outcome).toMatchObject({ status: 'error', coverageLost: true });
+    expect(result.notice).toMatch(/skipped the failing assertion/);
+    expect(result.repair?.verified).toBeUndefined();
+    expect(result.plan).toBeUndefined();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(readFileSync(path, 'utf8')).toBe(original);
+  });
+  it('revokes an earlier verification when a manual rerun skips the failing case', async () => {
+    const { assistant, confirm, path, original } = fixture();
+    const { plan } = await assistant.diagnose({
+      workspace: req.workspace,
+      report: req.report,
+      files: [scope],
+      replacements: [{ index: 0, text: scope.text.replace('q*2', 'q===0 ? 0 : null') }],
+    });
+    const id = plan!.id;
+    const first = await assistant.verify(id, "import {price} from 'r0/price'; assert(price(4)===null);");
+    expect(first.after.status).toBe('passed');
+    const rerun = await assistant.verify(id, conditional);
+    expect(rerun.after).toMatchObject({ status: 'error', coverageLost: true });
+    await expect(assistant.write(id, false)).rejects.toThrow(/regression check/);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(readFileSync(path, 'utf8')).toBe(original);
+  });
   it('reproduces before sending, retries with minimal feedback and only stages a verified fix', async () => {
     const { assistant, path, original, root, confirm } = fixture();
     const fetch = provider(3, 4);
