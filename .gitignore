@@ -10,6 +10,7 @@ dist-electron
 *.jpeg
 *.gif
 *.webp
+!/docs/screenshots/*.png
 *.log
 console-output.txt
 nul
