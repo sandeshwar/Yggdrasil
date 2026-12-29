@@ -202,6 +202,10 @@ it('keeps constructor and setter parameters local to each body', async () => {
 it.each([
   ['jsx', 'function Card(props){return <b>{props.title}</b>}', '<Card title={heading} secret={hidden}/>'],
   ['rest', 'function first(...args){return args[0]}', 'first(heading,hidden)'],
+  ['later spread', 'function first(...args){return args[0]}', 'first(heading,...hidden)'],
+  ['later spread in destructuring', 'function first(...[a,b]){return a}', 'first(heading,...hidden)'],
+  ['later spread in a tail', 'function first(...[a,...tail]){return tail[0]}', 'first(0,heading,...hidden)'],
+  ['offset after spread', 'function first(...args){return args[0]}', 'first(...heading,0,hidden)'],
   ['offset rest', 'function first(prefix,...args){return args[0]}', 'first(0,heading,hidden)'],
   ['rest tail', 'function first(...[head,...tail]){return tail[0]}', 'first(hidden,heading)'],
   [
@@ -227,5 +231,29 @@ it('keeps a possible path from an unknown spread into rest parameters', async ()
   const graph = await analyze({
     'entry.ts': 'function first(...args){return args[0]} const input=get(); const view=first(...input);',
   });
+  expect(labels(graph, find(graph, 'input'))).toContain('view');
   expect(labels(graph, find(graph, 'view'))).toContain('input');
+});
+
+it('keeps fixed array slots separate from subsequent spreads in both directions', async () => {
+  const graph = await analyze({
+    'entry.ts':
+      'const first=1, tail=get(), last=3; const list=[first,...tail,last]; const view=list[0]; const next=list[1];',
+  });
+  expect(labels(graph, find(graph, 'view'))).toContain('first');
+  for (const source of ['tail', 'last']) {
+    expect(labels(graph, find(graph, 'view'))).not.toContain(source);
+    expect(labels(graph, find(graph, source))).not.toContain('view');
+    expect(labels(graph, find(graph, source))).toContain('next');
+  }
+});
+
+it('rebases a destructured array tail onto its own first slot', async () => {
+  const graph = await analyze({
+    'entry.ts': 'const first=1, second=2; const [head,...tail]=[first,second]; const view=tail[0];',
+  });
+  expect(labels(graph, find(graph, 'view'))).toContain('second');
+  expect(labels(graph, find(graph, 'view'))).not.toContain('first');
+  expect(labels(graph, find(graph, 'first'))).not.toContain('view');
+  expect(labels(graph, find(graph, 'second'))).toContain('view');
 });

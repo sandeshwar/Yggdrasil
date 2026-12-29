@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Channel } from './channel.js';
 import { AdapterTarget } from './adapter.js';
-import { indexed, label, matches, script, variable, type Project, type Script } from './source.js';
+import { indexed, label, verifiedVersion, script, variable, type Project, type Script } from './source.js';
 import {
   localInspector,
   type DebugAction,
@@ -81,7 +81,7 @@ class Target {
   private closed = false;
   private scripts = new Map<string, Script>();
   private points = new Map<string, Breakpoint>();
-  private scopes = new Map<number, { type: string; objectId: string }[]>();
+  private scopes = new Map<number, { script: Script; scopes: { type: string; objectId: string }[] }>();
   constructor(
     readonly project: Project,
     readonly connection: string,
@@ -242,25 +242,26 @@ class Target {
     const reason = payload.hitBreakpoints?.length ? 'Breakpoint' : label(payload.reason, 50) || 'Pause';
     const id = (this.state.stops[this.state.stops.length - 1]?.id ?? 0) + 1;
     const frames: DebugFrame[] = [];
-    const checked = new Map<string, boolean>();
+    const checked = new Map<Script, string | undefined>();
     for (const [depth, frame] of payload.callFrames.slice(0, 64).entries()) {
       if (frames.length >= 24) break;
       const { scriptId, lineNumber, columnNumber } = frame.location;
       const src = this.scripts.get(scriptId);
       if (!src || !validLine(lineNumber) || !validLine(columnNumber)) continue;
       const line = lineNumber + 1;
-      if (!checked.has(scriptId)) {
+      if (!checked.has(src)) {
         if (checked.size >= 8) continue;
         try {
           await indexed(this.project, { path: src.path, line });
           if (this.closed || this.sequence !== seq) return;
-          checked.set(scriptId, matches(this.project, src));
+          checked.set(src, verifiedVersion(this.project, src));
         } catch {
-          checked.set(scriptId, false);
+          checked.set(src, undefined);
         }
       }
       if (this.closed || this.sequence !== seq) return;
-      if (!checked.get(scriptId)) continue;
+      const hash = checked.get(src);
+      if (!hash) continue;
       const scopes = frame.scopeChain
         .slice(0, 32)
         .filter(
@@ -270,12 +271,12 @@ class Target {
             object.objectId.length <= 256,
         )
         .map(({ type, object }) => ({ type, objectId: object.objectId! }));
-      this.scopes.set(frames.length, scopes);
+      this.scopes.set(frames.length, { script: src, scopes });
       frames.push({
         name: label(frame.functionName) || 'Anonymous',
         depth,
         path: src.path,
-        hash: src.hash,
+        hash,
         line,
         column: columnNumber + 1,
       });
@@ -291,11 +292,12 @@ class Target {
   }
 
   private async locals(socket: Channel, stop: number, index: number) {
-    const scopes = this.scopes.get(index);
-    if (!scopes || !this.state.pause) throw new Error('Choose an indexed stack frame.');
+    const saved = this.scopes.get(index);
+    if (!saved || !this.state.pause) throw new Error('Choose an indexed stack frame.');
+    const { script, scopes } = saved;
     const frame = this.state.pause.frames[index];
     await indexed(this.project, frame);
-    if (!frame.hash || !matches(this.project, { path: frame.path, hash: frame.hash }))
+    if (!frame.hash || verifiedVersion(this.project, script) !== frame.hash)
       throw new Error('The indexed source no longer matches this paused script.');
     const entries: LocalVariable[] = [];
     let limited = scopes.length > 4;

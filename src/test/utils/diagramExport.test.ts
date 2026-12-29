@@ -269,3 +269,31 @@ it('escapes diagram labels and assigns styles only to exported node aliases', ()
   expect(mermaid).not.toContain('class removed');
   expect(exportToPlantUML([node])).toContain('class "Card[<U+0022>brief<U+0022>] next" as src_card_ts');
 });
+
+it.each([exportToMermaid, exportToPlantUML])('keeps downstream leaves out of cycle roots in %s', (render) => {
+  const node = (id: string, ...imports: string[]) => ({
+    id,
+    label: id,
+    path: id,
+    imports,
+    importedBy: [],
+    preview: '',
+    lines: 1,
+  });
+  const a = node('alpha', 'bravo'),
+    b = node('bravo', 'alpha', 'tail'),
+    tail = node('tail');
+  for (const nodes of [
+    [tail, a, b],
+    [b, a, tail],
+    [a, b, tail],
+  ]) {
+    const roots = render(nodes, { maxDepth: 0 });
+    expect(roots).toContain('alpha');
+    expect(roots).not.toMatch(/bravo|tail/);
+    const first = render(nodes, { maxDepth: 1 });
+    expect(first).toContain('alpha --> bravo');
+    expect(first).not.toContain('tail');
+    expect(render(nodes, { maxDepth: 2 })).toContain('bravo --> tail');
+  }
+});

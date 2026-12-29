@@ -1,5 +1,4 @@
 import { continueWorkspace } from './session';
-import { transferCapture } from './flow/captures';
 import { transferRecording } from './assistant/recording';
 import { useState, useEffect, useRef } from 'react';
 import { FolderOpen, Folder, BookOpen } from 'lucide-react';
@@ -137,7 +136,6 @@ export function App({ desktop }: { desktop: boolean }) {
         const previous = latest.current;
         if (!previous || previous.id !== next.id || previous.summary.updated >= next.summary.updated) return;
         continueWorkspace(previous, next);
-        transferCapture(previous, next);
         publish(next);
       }),
     [],

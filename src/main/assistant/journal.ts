@@ -185,6 +185,7 @@ export class EditJournal {
       if (restore && state(row)) {
         const original = row.original.name;
         const fd = fs.openSync(original, fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW ?? 0));
+        let restorePrivacy = false;
         try {
           const staged = fs.fstatSync(fd);
           if (
@@ -198,14 +199,22 @@ export class EditJournal {
           // mode during staging and cannot flush a read-only handle.
           if ((staged.mode & 0o7777) !== row.mode) {
             fs.fchmodSync(fd, row.mode);
+            restorePrivacy = true;
             fs.fsyncSync(fd);
             if ((fs.fstatSync(fd).mode & 0o7777) !== row.mode) throw new Error(unsafe);
           }
+          if (!state(row)) throw new Error(unsafe);
+          fs.renameSync(original, destination(row));
+          restorePrivacy = false;
         } finally {
-          fs.closeSync(fd);
+          // A failed rename leaves a backup for the next recovery attempt.
+          // Reset permissions on the verified handle, even if the path moved.
+          try {
+            if (restorePrivacy) fs.fchmodSync(fd, 0o600);
+          } finally {
+            fs.closeSync(fd);
+          }
         }
-        if (!state(row)) throw new Error(unsafe);
-        fs.renameSync(original, destination(row));
         syncDirectory(dirname(original));
       }
     }

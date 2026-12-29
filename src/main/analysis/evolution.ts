@@ -1,4 +1,4 @@
-import { HistoryReader, historyFormat } from './historyReader.js';
+import { readHistory, within } from './historyReader.js';
 import {
   isEvolutionQuery,
   type EvolutionCommit,
@@ -6,12 +6,9 @@ import {
   type EvolutionQuery,
   type EvolutionResult,
 } from '../../shared/evolution.js';
-import { included, reader, resolve, type ReadGit } from './gitReader.js';
+import { reader, regular, resolve, type ReadGit } from './gitReader.js';
 
 const malformed = 'Git returned inconsistent history. Try a different revision or folder.';
-const regular = (mode: string) => mode === '100644' || mode === '100755';
-const within = (path: string, dir: string) => (!dir || path.startsWith(dir + '/')) && included(path);
-
 function snapshot(git: ReadGit, head: string, dir: string, scope: string) {
   let raw: string;
   try {
@@ -34,50 +31,6 @@ function snapshot(git: ReadGit, head: string, dir: string, scope: string) {
   return paths;
 }
 
-// The raw records describe topology, including renames of files with no
-// line changes. NUL-delimited numstats then give the matching change counts.
-// A move crossing an exclusion boundary exposes only its visible endpoint.
-function history(raw: string, dir: string, limit: number) {
-  const reader = new HistoryReader(raw, limit, malformed);
-  const commits: EvolutionCommit[] = [];
-  let skipped = 0;
-  for (let header = reader.header(); header; header = reader.header()) {
-    const changes: { before: string; after: string; from?: string; path: string }[] = [];
-    while (reader.peek().startsWith(':') || reader.peek().startsWith('\n:')) {
-      const meta = /^\n?:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ (A|M|T|D|R\d{1,3})$/.exec(reader.take());
-      if (!meta) throw new Error(malformed);
-      const from = meta[3][0] === 'R' ? reader.take() : undefined;
-      const path = reader.take();
-      if (!path || from === '') throw new Error(malformed);
-      changes.push({ before: meta[1], after: meta[2], from, path });
-    }
-    const files: EvolutionFile[] = [];
-    for (const { before, after, from, path } of changes) {
-      const stats = reader.numstat();
-      if (stats.previous !== from || stats.path !== path) throw new Error(malformed);
-      const prior = regular(before) && within(from ?? path, dir);
-      const next = regular(after) && within(path, dir);
-      if (!prior && !next) {
-        skipped++;
-        continue;
-      }
-      const boundary = (!prior && before !== '000000') || (!next && after !== '000000');
-      const kind = boundary ? 'boundary' : stats.binary ? 'binary' : 'text';
-      const status = !prior ? 'A' : !next ? 'D' : from ? 'R' : 'M';
-      files.push({
-        path: next ? path : (from ?? path),
-        ...(status === 'R' ? { oldPath: from } : {}),
-        status,
-        additions: kind === 'text' ? stats.additions : 0,
-        deletions: kind === 'text' ? stats.deletions : 0,
-        kind,
-      });
-    }
-    if (files.length) commits.push({ ...header, files });
-  }
-  return { commits: commits.reverse(), skipped, truncated: reader.truncated };
-}
-
 export function evolution(root: string, q: EvolutionQuery): EvolutionResult {
   if (!isEvolutionQuery(q)) throw new Error('Invalid time machine request.');
   const git = reader(root);
@@ -93,35 +46,33 @@ export function evolution(root: string, q: EvolutionQuery): EvolutionResult {
   const dir = q.dir ?? '',
     scope = dir ? dir + '/' : '.',
     limit = q.limit ?? 40;
-  const log = git(
-    [
-      '-c',
-      'log.showRoot=false',
-      'log',
-      '--max-count=' + (limit + 1),
-      '--first-parent',
-      '--full-history',
-      '--diff-merges=first-parent',
-      historyFormat,
-      '--raw',
-      '--numstat',
-      '--abbrev=12',
-      '-z',
-      '--find-renames=60%',
-      '-l200',
-      '--no-notes',
-      '--no-decorate',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--no-color',
-      '--ignore-submodules=all',
-      '--relative',
-      head,
-      '--',
-      scope,
-    ],
+  const records = readHistory(
+    git,
+    head,
+    scope,
+    limit,
     'Cannot read local changes. Try a shorter window or a specific folder.',
+    malformed,
   );
-  const data = history(log, dir, limit);
-  return { head, dir, shallow: shallow === 'true', ...data, tip: snapshot(git, head, dir, scope) };
+  const commits: EvolutionCommit[] = [];
+  for (let header = records.header(); header; header = records.header()) {
+    const files: EvolutionFile[] = [];
+    for (const { boundary, binary, oldPath, ...file } of records.changes(dir)) {
+      files.push({
+        ...file,
+        ...(oldPath ? { oldPath } : {}),
+        kind: boundary ? 'boundary' : binary ? 'binary' : 'text',
+      });
+    }
+    if (files.length) commits.push({ ...header, files });
+  }
+  return {
+    head,
+    dir,
+    shallow: shallow === 'true',
+    commits: commits.reverse(),
+    skipped: records.skipped,
+    truncated: records.truncated,
+    tip: snapshot(git, head, dir, scope),
+  };
 }

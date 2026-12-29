@@ -147,12 +147,25 @@ export class AdapterChannel {
       this.init = { resolve, reject, timer: this.deadline() };
     });
   }
-  send(command: Command, args: Body = {}) {
+  // Apply stateful replies before decoding subsequent events in the same read.
+  send(command: Command, args: Body = {}, onReply?: (body: Body) => void) {
     return new Promise<Body>((resolve, reject) => {
       if (this.closed) return reject(new Error(lost));
       if (this.pending.size >= 12) return reject(new Error('Too many pending debug requests.'));
       const id = ++this.seq;
-      this.pending.set(id, { resolve, reject, command, timer: this.deadline() });
+      this.pending.set(id, {
+        resolve(body) {
+          try {
+            onReply?.(body);
+            resolve(body);
+          } catch (error) {
+            reject(error);
+          }
+        },
+        reject,
+        command,
+        timer: this.deadline(),
+      });
       this.socket.write(this.encode(id, command, args));
     });
   }

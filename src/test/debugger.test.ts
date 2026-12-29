@@ -111,10 +111,10 @@ describe('Inspector boundaries', () => {
   });
 });
 
-it(
-  'attaches to a real disposable Node process, steps, checks source, inspects locals and resumes',
+it.each(['', '\uFEFF'])(
+  'attaches to Node, steps, checks source and revalidates locals with UTF-8 prefix %j',
   { timeout: 30000 },
-  async () => {
+  async (prefix) => {
     const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'debug-workspace-')));
     const file = 'order sample.cjs';
     const src = [
@@ -129,7 +129,7 @@ it(
       'checkout();',
       'setInterval(checkout, 150);',
     ].join('\n');
-    writeFileSync(join(root, file), src);
+    writeFileSync(join(root, file), prefix + src);
     const index = new WorkspaceIndex(root, ':memory:');
     const project: Project = {
       ...local,
@@ -200,12 +200,18 @@ it(
       await command({ kind: 'hide', stop });
       expect(state!.pause!.locals).toBeUndefined();
       expect(state!.pause!.frames[0].hash).toBe(createHash('sha256').update(src).digest('hex'));
-      writeFileSync(join(root, file), src.replace('const output = total + 1;', 'return 999;'));
+      if (prefix) {
+        // Even a change invisible in the decoded index must fail Node's byte check.
+        writeFileSync(join(root, file), src);
+        index.refresh();
+        await expect(command({ kind: 'locals', stop, index: 0 })).rejects.toThrow(/no longer matches/);
+      }
+      writeFileSync(join(root, file), prefix + src.replace('const output = total + 1;', 'return 999;'));
       index.refresh();
       await expect(command({ kind: 'locals', stop, index: 0 })).rejects.toThrow(/no longer matches/);
       expect(state!.pause!.locals).toBeUndefined();
       expect(state!.pause!.id).toBe(stop);
-      writeFileSync(join(root, file), src);
+      writeFileSync(join(root, file), prefix + src);
       index.refresh();
       await command({ kind: 'locals', stop, index: 0 });
       expect(state!.pause!.locals!.entries).toContainEqual(
@@ -223,7 +229,7 @@ it(
       await command({ kind: 'pause' });
       await vi.waitFor(() => expect(state.status).toBe('paused'), { timeout: 4000 });
       await command({ kind: 'add', path: file, line: 3 });
-      writeFileSync(join(root, file), src.replace('4', '5'));
+      writeFileSync(join(root, file), prefix + src.replace('4', '5'));
       index.refresh();
       const previous = state!.pause!.id;
       await command({ kind: 'resume', stop: previous });

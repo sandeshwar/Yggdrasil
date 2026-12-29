@@ -34,7 +34,13 @@ function setup() {
     source: async (repo: string) => [files.find((f) => f.repo === repo)!.text],
     list: () => [
       { alias: 'r0', name: 'shop' },
-      { alias: 'r1', name: 'tax', packageName: '@demo/tax', entry: 'index.ts' },
+      {
+        alias: 'r1',
+        name: 'tax',
+        packageName: '@demo/tax',
+        entry: 'index.ts',
+        verificationEntry: 'index.ts',
+      },
     ],
   } as unknown as Repositories;
   const consent = vi.fn(async () => true);
@@ -88,6 +94,54 @@ it('stages an offline edit, maps a supporting package and rejects stale supporti
   writeFileSync(support, '// modified');
   expect(() => trialFiles(repos, trial!)).toThrow(/changed/);
 });
+it('round-trips a maximum model fragment with surrounding context through the local editor', async () => {
+  const { assistant, caller, consent } = setup();
+  const after = ('value = 4 /*\n' + ('x'.repeat(158) + '\n').repeat(100)).padEnd(15998) + '*/';
+  const response = JSON.stringify({ summary: 'price', edits: [{ ...edit, after }] });
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(
+      Response.json({ choices: [{ finish_reason: 'stop', message: { content: response } }] }),
+    );
+  try {
+    const diagnosis = await assistant.diagnose({
+      workspace: request.workspace,
+      files,
+      report: request.report,
+      connection: { model: 'local', key: '', endpoint: 'http://localhost:1/mock' },
+    });
+    const revision = diagnosis.plan!.changes[0].revision;
+    expect(revision).toBe(files[0].text.replace(edit.before, after));
+    expect(revision.length).toBeGreaterThan(16000);
+    const local = await assistant.diagnose({ ...request, replacements: [{ index: 0, text: revision }] });
+    expect(local.plan!.changes[0].diff).toEqual(diagnosis.plan!.changes[0].diff);
+    expect(local.plan!.id).not.toBe(diagnosis.plan!.id);
+    await expect(assistant.write(local.plan!.id, false)).rejects.toThrow(/regression/);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(consent).not.toHaveBeenCalled();
+    expect(readFileSync(caller, 'utf8')).toContain(files[0].text);
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+it('retains fragment, local revision, unsafe text and diff limits', async () => {
+  const { assistant } = setup();
+  const oversized = JSON.stringify({ summary: 'price', edits: [{ ...edit, after: 'a'.repeat(16001) }] });
+  expect(parseDiagnosis(oversized, files).edits).toEqual([]);
+  for (const text of ['x'.repeat(24001), 'a'.repeat(18000) + '\0']) {
+    await expect(assistant.diagnose({ ...request, replacements: [{ index: 0, text }] })).rejects.toThrow(
+      /too large or unsafe/,
+    );
+  }
+  const largeDiff = await assistant.diagnose({
+    ...request,
+    replacements: [{ index: 0, text: '// more\n'.repeat(301) }],
+  });
+  expect(largeDiff.plan).toBeUndefined();
+  expect(largeDiff.notice).toMatch(/smaller edit/);
+});
+
 it('rejects forged, duplicated and stale source before any model request', async () => {
   const { assistant } = setup();
   const connection = { model: 'fixture', endpoint: 'http://localhost:1/mock', key: '' };
@@ -130,6 +184,23 @@ it('requires a failing baseline, a passing proposal and a live token even for lo
   await expect(assistant.write(id, false)).rejects.toThrow(/matching/);
   expect(consent).not.toHaveBeenCalled();
 });
+it('refuses verification when another worker updates a supporting cache during the run', async () => {
+  const { assistant, repos, consent } = setup();
+  const { plan } = await assistant.diagnose(request);
+  vi.mocked(verify).mockImplementationOnce(async () => {
+    repos.resolve('r1').checkGeneration = async () => {
+      throw new Error('The workspace index changed.');
+    };
+    return {
+      before: { status: 'failed', message: 'failure', diagnostics: [] },
+      after: { status: 'passed', message: 'fixed', diagnostics: [] },
+    };
+  });
+  await expect(assistant.verify(plan!.id, 'check')).rejects.toThrow(/index changed/);
+  await expect(assistant.write(plan!.id, false)).rejects.toThrow(/regression/);
+  expect(consent).not.toHaveBeenCalled();
+});
+
 it('rechecks unchanged supporting files after native confirmation', async () => {
   const { assistant, consent, support, caller } = setup();
   const { plan } = await assistant.diagnose(request);
@@ -144,13 +215,14 @@ it('rechecks unchanged supporting files after native confirmation', async () => 
   expect(readFileSync(caller, 'utf8')).toContain('value = 3');
 });
 
-it.each(['redirect', 'duplicate'])(
+it.each(['redirect', 'blocked export', 'duplicate'])(
   'rejects a package %s before verification and during confirmation',
   async (change) => {
     const { assistant, consent, repos, caller } = setup();
     const listed = repos.list();
     const updated = listed.map((repo) => ({ ...repo }));
     if (change === 'redirect') updated[1].entry = 'new.ts';
+    else if (change === 'blocked export') delete updated[1].verificationEntry;
     else updated.push({ alias: 'r2', name: 'duplicate', packageName: '@demo/tax', files: 1 });
     const list = vi.spyOn(repos, 'list');
     const { plan } = await assistant.diagnose(request);

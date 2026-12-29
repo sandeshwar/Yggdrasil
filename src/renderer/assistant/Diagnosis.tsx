@@ -8,13 +8,14 @@ import {
   diagnosisBody,
   scopeKey,
   scopeLength,
+  revisionLength,
   scopeLimit,
   type Scope,
   type LabBridge,
   type Diagnosis,
 } from '../../shared/diagnosis';
 import type { Workspace } from '../../shared/platform';
-import type { RepoInfo, RepoSearch } from '../../shared/repositories';
+import { samePackageMappings, type RepoInfo, type RepoSearch } from '../../shared/repositories';
 import { probeLimit, type VerificationOutcome, type VerificationResult } from '../../shared/verification';
 import { api, message, download, number } from '../ui';
 import { record } from './recording';
@@ -130,13 +131,7 @@ export function DiagnosisPanel({
   // alone do not affect the mapping. The first list establishes our baseline.
   function list(items: RepoInfo[]) {
     publish((previous) => {
-      const changed =
-        previous.repos.length > 0 &&
-        (previous.repos.length !== items.length ||
-          previous.repos.some(({ alias, packageName, entry }) => {
-            const current = items.find((repo) => repo.alias === alias);
-            return !current || current.packageName !== packageName || current.entry !== entry;
-          }));
+      const changed = previous.repos.length > 0 && !samePackageMappings(previous.repos, items);
       return { repos: items, mappingRevision: previous.mappingRevision + Number(changed) };
     });
   }
@@ -167,8 +162,11 @@ export function DiagnosisPanel({
         handoff?.samples.map((sample) => ({ ...sample, repo: 'r0', editable: false, index: primary })) ?? [],
     }),
   );
-  const [probe, setProbe] = useState('');
   const [repairProbe, setRepairProbe] = useState('');
+  // A local edit (even clearing the field) takes precedence across revisions.
+  // Only a fixed repair result must use the public probe verbatim.
+  const [localProbe, setLocalProbe] = useState<string>();
+  const probe = result?.repair ? repairProbe : (localProbe ?? repairProbe);
   const [guard, setGuard] = useState('');
   const [baseline, setBaseline] = useState<{ outcome: VerificationOutcome; revision: string }>();
   useEffect(() => {
@@ -186,7 +184,7 @@ export function DiagnosisPanel({
       previousDestination.current = destination;
       setRepairProbe('');
       setGuard('');
-      setProbe('');
+      setLocalProbe(undefined);
       dispatch({ type: 'reset' });
       show(undefined);
     }
@@ -358,7 +356,6 @@ export function DiagnosisPanel({
       (data) => {
         record(workspace, data.plan ? 'suggested' : 'answered', '');
         dispatch({ type: 'proposalReceived', result: data, revision });
-        if (data.repair || repairProbe) setProbe(repairProbe);
         top();
       },
     );
@@ -477,11 +474,23 @@ export function DiagnosisPanel({
                     placeholder={"import { total } from 'r0/cart';\nassert(total(4) === 16);"}
                     value={probe}
                     onChange={(e) => {
-                      setProbe(e.target.value);
+                      setLocalProbe(e.target.value);
                       dispatch({ type: 'verificationCleared' });
                     }}
                   />
                 </label>
+                {!result.repair && localProbe !== undefined && repairProbe && localProbe !== repairProbe && (
+                  <button
+                    className="small"
+                    disabled={!!busy}
+                    onClick={() => {
+                      setLocalProbe(undefined);
+                      dispatch({ type: 'verificationCleared' });
+                    }}
+                  >
+                    Replace local check with regression probe
+                  </button>
+                )}
                 <p>
                   No network, shell or disk access.{' '}
                   {result.repair
@@ -860,7 +869,7 @@ export function DiagnosisPanel({
                           <textarea
                             spellCheck={false}
                             className="lab-code"
-                            maxLength={24000}
+                            maxLength={revisionLength}
                             value={file.revision ?? file.text}
                             onChange={(e) => update({ revision: e.target.value })}
                           />
@@ -916,10 +925,7 @@ export function DiagnosisPanel({
                 probe={repairProbe}
                 guard={guard}
                 setGuard={setGuard}
-                change={(value) => {
-                  setRepairProbe(value);
-                  setProbe(value);
-                }}
+                change={setRepairProbe}
                 original={baseline?.revision === revision ? baseline.outcome : undefined}
                 test={() => {
                   setBaseline(undefined);

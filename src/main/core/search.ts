@@ -14,6 +14,7 @@ export function search(
   query: string,
   limit: number,
   dir = '',
+  onIncomplete?: () => void,
 ): Hit[] {
   if (query.length > 256 || /[\r\n\0]/.test(query)) throw new Error('Search one line up to 256 characters.');
   const trigram = [...query].length >= 3;
@@ -36,6 +37,7 @@ export function search(
       try {
         source = readText(root, file, String(row.stamp));
       } catch {
+        onIncomplete?.();
         continue;
       }
       let line = 0;

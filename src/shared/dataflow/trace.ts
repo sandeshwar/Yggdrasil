@@ -7,7 +7,7 @@ export interface ValueTrace {
   stopped: boolean;
 }
 
-type Step = { id: number; stack: number[]; fields: string[]; level: number; backwards: boolean };
+type Step = { id: number; stack: number[]; fields: (string | number)[]; level: number; backwards: boolean };
 
 // Traversing from a caller into a callee, remember which result can
 // legitimately flow back. The reverse walk matches arguments the same way.
@@ -25,10 +25,22 @@ function projection({ backwards, fields }: Step, edge: ValueEdge) {
   if (!edge.field) {
     return ['compute', 'read', 'external', 'display'].includes(edge.kind) ? [] : fields;
   }
-  const { action, key } = edge.field;
-  if (action === (backwards ? 'take' : 'put')) return [...fields, key];
+  // Strings are exact keys. Numbers represent the first possible index
+  // at or after a spread. A destructured tail starts numbering at zero.
+  const { action } = edge.field;
+  if (action === 'slice') {
+    if (!fields.length) return fields;
+    const key = fields[fields.length - 1];
+    const offset = Number(key) + (backwards ? edge.field.start : -edge.field.start);
+    if (typeof key === 'string' && (!Number.isSafeInteger(offset) || offset < 0)) return;
+    return [...fields.slice(0, -1), typeof key === 'number' ? Math.max(0, offset) : String(offset)];
+  }
+  const key = action === 'putFrom' ? edge.field.minimum : edge.field.key;
+  if ((action === 'take') === backwards) return [...fields, key];
   if (!fields.length) return fields;
-  if (fields[fields.length - 1] === key) return fields.slice(0, -1);
+  const pending = fields[fields.length - 1];
+  const [put, take] = backwards ? [key, pending] : [pending, key];
+  if (typeof put === 'number' ? Number(take) >= put : put === take) return fields.slice(0, -1);
 }
 
 export function traceValues(

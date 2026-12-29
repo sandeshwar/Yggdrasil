@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, CircleAlert, Github, RefreshCw, X } from 'lucide-react';
 import type { Workspace } from '../../shared/platform';
 import {
@@ -13,7 +13,8 @@ import {
   type PullState,
   type GitHubFile,
 } from '../../shared/github';
-import { api, message, number, type Go } from '../ui';
+import { sessionStore, wasReindexed } from '../session';
+import { api, IndexRevision, message, number, type Go } from '../ui';
 import { PullSignals } from './PullSignals';
 import './github.css';
 
@@ -38,13 +39,14 @@ type Snapshot = {
 };
 // Preserve the selected PR during a jump to Source. The token lives only in
 // local component state and dies when the tab closes.
-const snapshots = new WeakMap<Workspace, Snapshot>();
+const snapshots = sessionStore<Snapshot>();
 // Never turn an escaped or shortened remote path into a local lookup key.
 const displayPath = (value: string) =>
   value.replace(
     /[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/g,
     (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'),
   );
+const staleCheckout = 'The workspace changed. Check the local file again.';
 const initial: Snapshot = { repository: '', state: 'open' };
 
 function Pages({ data, load }: { data: GitHubPage<unknown>; load: (page: number) => void }) {
@@ -282,6 +284,8 @@ export function GitHubReview({ workspace, go, ask, compare, onAnalyze }: Props) 
   const [busy, working] = useState('');
   const [settings, configure] = useState(!view.pulls && !view.review);
   const seq = useRef(0);
+  const checking = useRef(false);
+  const revision = useContext(IndexRevision);
   const panel = useRef<HTMLDivElement>(null);
   const { repository, state, pulls, review, ci, annotations } = view;
   const pull = review?.pull;
@@ -292,7 +296,16 @@ export function GitHubReview({ workspace, go, ask, compare, onAnalyze }: Props) 
   useEffect(() => {
     snapshots.set(workspace, view);
   }, [workspace, view]);
-  useEffect(
+  // Hosted pages are independent of the local index. Invalidate only a
+  // checkout handoff, including its second await for the pinned patch.
+  useLayoutEffect(() => {
+    if (!checking.current) return;
+    checking.current = false;
+    seq.current++;
+    working('');
+    fail(staleCheckout);
+  }, [workspace, revision]);
+  useLayoutEffect(
     () => () => {
       seq.current++;
       bridge?.cancel();
@@ -300,6 +313,7 @@ export function GitHubReview({ workspace, go, ask, compare, onAnalyze }: Props) 
     [bridge],
   );
   function cancel() {
+    checking.current = false;
     seq.current++;
     bridge?.cancel();
     working('');
@@ -362,11 +376,18 @@ export function GitHubReview({ workspace, go, ask, compare, onAnalyze }: Props) 
   async function local(path: string, line: number, auri: boolean | 'incident' | 'review' = false) {
     if (busy || !pull || !validGitHubPath(path)) return;
     const id = ++seq.current;
+    function current() {
+      if (seq.current !== id) return false;
+      if (!wasReindexed(workspace)) return true;
+      fail(staleCheckout);
+      return false;
+    }
+    checking.current = true;
     working('Checking PR head and local source…');
     fail('');
     try {
       const proof = await api().query({ type: 'reviewProof', kind: 'checkout', path, line, head: pull.head });
-      if (seq.current !== id) return;
+      if (!current()) return;
       if (proof.kind !== 'checkout' || proof.head !== pull.head) {
         fail('Cannot verify the loaded revision. Reload the pull request.');
         return;
@@ -384,7 +405,7 @@ export function GitHubReview({ workspace, go, ask, compare, onAnalyze }: Props) 
           base: pull.base,
           head: pull.head,
         });
-        if (seq.current !== id) return;
+        if (!current()) return;
         if (
           result.base !== pull.base ||
           result.head !== pull.head ||
@@ -406,7 +427,10 @@ export function GitHubReview({ workspace, go, ask, compare, onAnalyze }: Props) 
             : 'No file at this path could be verified. Check your local checkout and PR head.',
         );
     } finally {
-      if (seq.current === id) working('');
+      if (seq.current === id) {
+        checking.current = false;
+        working('');
+      }
     }
   }
   const list = (page: number) => send({ kind: 'pulls', page, state });

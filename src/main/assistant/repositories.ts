@@ -1,6 +1,10 @@
 import { pinRepositories } from './snapshot.js';
 import { linkedImpact } from './linkedImpact.js';
+import { packageExport } from '../../shared/packageExports.js';
+import { validIndexedPath } from '../../shared/indexValidation.js';
 import { validPackage, type ReachResult } from '../../shared/reach.js';
+import { lstatSync } from 'node:fs';
+import { checkedPath, signature } from '../core/files.js';
 import { realpath } from 'node:fs/promises';
 import { isBuiltin } from 'node:module';
 import { basename, isAbsolute, relative, sep } from 'node:path';
@@ -21,9 +25,10 @@ import { savedLinks } from './savedLinks.js';
 import { Session } from '../session.js';
 
 type Cache = ReturnType<typeof linkedCache>;
+type Description = RepoInfo & { manifestStamp?: string };
 type Repository = {
   cache?: Cache;
-  info: RepoInfo;
+  info: Description;
   session: Session;
   revision?: number;
   // The worker revision whose package description finished successfully.
@@ -73,12 +78,24 @@ async function indexed(session: Session, path: string) {
   }
 }
 
+function currentManifest(session: Session, info: Description) {
+  if (!info.manifestStamp) return true;
+  try {
+    return signature(lstatSync(checkedPath(session.root, manifest))) === info.manifestStamp;
+  } catch {
+    return false;
+  }
+}
+
 // Use only indexed files. A manifest isn't required and never controls a disk
-// read, a module resolution call, or a command. Conditional exports are hints.
-async function describe(session: Session, alias: string, workspace: Workspace): Promise<RepoInfo> {
-  const info: RepoInfo = { alias, name: workspace.name, files: workspace.summary.files };
+// read, a module resolution call, or a command.
+async function describe(session: Session, alias: string, workspace: Workspace): Promise<Description> {
+  const info: Description = { alias, name: workspace.name, files: workspace.summary.files };
   const detail = await indexed(session, manifest);
   if (!detail || detail.bytes > 131072 || detail.lines > 500) return info;
+  // Capture before the stamp-checked worker read so a later redirect cannot
+  // be mistaken for the manifest that supplied the mapping.
+  info.manifestStamp = signature(lstatSync(checkedPath(session.root, manifest)));
   const lines = (await session.query({ type: 'source', path: manifest, start: 1, count: 500 })) as string[];
   let pkg;
   try {
@@ -103,6 +120,37 @@ async function describe(session: Session, alias: string, workspace: Workspace): 
       info.entry = path;
       break;
     }
+  }
+  // Navigation may suggest source even when an exports map forbids importing
+  // the package root. Verification must follow the selected import condition.
+  if (pkg.exports != null) {
+    const target = packageExport(pkg.exports, 'import')?.slice(2);
+    if (validIndexedPath(target) && (target === info.entry || (await indexed(session, target))))
+      info.verificationEntry = target;
+  } else {
+    // Prefer the legacy package entry over bundler hints. Stop at the first
+    // indexed target even if the isolated runner cannot execute its format.
+    const main =
+      typeof pkg.main === 'string' && pkg.main ? pkg.main.replace(/^\.\//, '').replace(/\/$/, '') : undefined;
+    const targets = ['index.js', 'index.json', 'index.node'];
+    if (main && main !== '.') {
+      if (!validIndexedPath(main)) return info;
+      targets.unshift(
+        main,
+        main + '.js',
+        main + '.json',
+        main + '.node',
+        ...targets.map((name) => main + '/' + name),
+      );
+    }
+    for (const target of targets) {
+      if (validIndexedPath(target) && (target === info.entry || (await indexed(session, target)))) {
+        info.verificationEntry = target;
+        break;
+      }
+    }
+    // Source-only packages without a main or built index retain their local mapping.
+    if (!main) info.verificationEntry ??= info.entry;
   }
   return info;
 }
@@ -243,15 +291,16 @@ export class Repositories {
     if (
       options?.forVerification &&
       records.some(
-        ({ session, describedAt, cacheCheck }) =>
+        ({ session, info, describedAt, cacheCheck }) =>
           cacheCheck ||
           describedAt === null ||
           describedAt !== session.indexRevision ||
-          session.status().updating,
+          session.status().updating ||
+          !currentManifest(session, info),
       )
     )
       throw new Error('Package resolution is out of date. Wait for indexing or refresh the workspace.');
-    return records.map(({ info }) => ({ ...info }));
+    return records.map(({ info: { manifestStamp: _stamp, ...info } }) => info);
   }
 
   resolve(alias: string): Session {

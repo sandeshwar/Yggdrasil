@@ -1,4 +1,6 @@
 import { history, revisionText } from '../main/analysis/gitAnalysis';
+import { working } from '../main/analysis/working';
+import { reviewArchitecture } from '../main/analysis/reviewProof';
 import { HistoryReader } from '../main/analysis/historyReader';
 import { evolution } from '../main/analysis/evolution';
 import { lineCoverage } from '../renderer/review/Coverage';
@@ -436,4 +438,123 @@ it('rejects truncated headers, malformed parents, bad dates and incomplete numst
     expect(reader.header()?.parent).toBe(hash);
     expect(() => reader.numstat()).toThrow('invalid');
   }
+});
+
+it.skipIf(process.platform !== 'linux')(
+  'skips undecodable Git paths without losing valid files or accepting non-UTF-8 blobs',
+  () => {
+    git('init', '-q');
+    write('api.ts', 'export const api=1;\n');
+    commit('base');
+    write('api.ts', 'export const api=2;\n');
+    const bad = Buffer.concat([
+      Buffer.from(path.join(root, 'caf')),
+      Buffer.from([0xe9]),
+      Buffer.from('.txt'),
+    ]);
+    fs.writeFileSync(bad, 'invalid path\n');
+    index.refresh();
+    for (const scope of ['unstaged', 'staged'] as const) {
+      if (scope === 'staged') git('add', '--all');
+      const q = { type: 'working', scope, dir: '' } as const;
+      const report = working(root, index, q);
+      expect(report).toMatchObject({ skipped: 1, files: [{ path: 'api.ts', status: 'M' }] });
+      expect(working(root, index, { ...q, path: 'api.ts', snapshot: report.snapshot }).patch).toMatchObject({
+        additions: 1,
+        deletions: 1,
+      });
+    }
+    commit('mixed');
+    expect(review(root, index, { type: 'review', path: 'api.ts' })).toMatchObject({
+      skipped: 1,
+      files: [{ path: 'api.ts' }],
+      patch: { additions: 1, deletions: 1 },
+    });
+    for (const data of [timeline(root, { type: 'timeline' }), evolution(root, { type: 'evolution' })]) {
+      expect(data).toMatchObject({
+        skipped: 1,
+        commits: [{ files: [{ path: 'api.ts', additions: 1, deletions: 1 }] }],
+      });
+      expect(JSON.stringify(data)).not.toContain('\uFFFD');
+    }
+    expect(reviewArchitecture(root)).toMatchObject({ partial: true, after: { files: 1, analyzed: 1 } });
+    fs.renameSync(bad, path.join(root, 'visible.txt'));
+    write('bad.ts', Buffer.from([0xe9]));
+    commit('move');
+    const moved = review(root, index, { type: 'review', path: 'visible.txt' });
+    expect(moved.patch).toMatchObject({ additions: 1, deletions: 0 });
+    expect(JSON.stringify(moved)).not.toContain('\uFFFD');
+    expect(() => review(root, index, { type: 'review', path: 'bad.ts' })).toThrow(/UTF-8/);
+  },
+);
+
+it('counts only regular text when a file changes to a gitlink and back', () => {
+  git('init', '-q');
+  write('dep', 'file\n');
+  const initial = commit('original');
+  git('rm', 'dep');
+  git('update-index', '--add', '--cacheinfo', '160000,' + initial + ',dep');
+  git('commit', '-qm', 'to module');
+  const module = git('rev-parse', 'HEAD');
+  git('update-index', '--cacheinfo', '160000,' + module + ',dep');
+  git('commit', '-qm', 'module only');
+  git('update-index', '--force-remove', 'dep');
+  write('dep', 'regular again\n');
+  write('other.ts', 'change\n');
+  commit('to file');
+  expect(timeline(root, { type: 'timeline' }).commits).toMatchObject([
+    {
+      subject: 'to file',
+      additions: 1,
+      deletions: 0,
+      files: [
+        { path: 'dep', boundary: 'A', additions: 0, deletions: 0 },
+        { path: 'other.ts', additions: 1 },
+      ],
+    },
+    {
+      subject: 'to module',
+      additions: 0,
+      deletions: 0,
+      files: [{ path: 'dep', boundary: 'D', additions: 0, deletions: 0 }],
+    },
+  ]);
+  expect(evolution(root, { type: 'evolution' }).commits.map((c) => c.files[0])).toMatchObject([
+    { path: 'dep', status: 'D', kind: 'boundary' },
+    { path: 'dep', status: 'A', kind: 'boundary' },
+  ]);
+});
+
+it.skipIf(process.platform !== 'linux')('keeps review usable with an undecodable local branch name', () => {
+  git('init', '-q', '-b', 'main');
+  write('api.ts', 'one');
+  commit('first');
+  write('api.ts', 'two');
+  const head = commit('second');
+  const branch = Buffer.concat([Buffer.from(path.join(root, '.git/refs/heads/caf')), Buffer.from([0xe9])]);
+  fs.writeFileSync(branch, head + '\n');
+  const result = review(root, index, { type: 'review', path: 'api.ts' });
+  expect(result.refs).toEqual(['main']);
+  expect(result.patch).toMatchObject({ additions: 1, deletions: 1 });
+});
+
+it.skipIf(process.platform === 'win32')('keeps symlink payloads out of regular file history', () => {
+  git('init', '-q');
+  const file = 'api.ts';
+  write(file, 'first');
+  const original = commit('original');
+  const link = (target: string) => {
+    fs.unlinkSync(path.join(root, file));
+    fs.symlinkSync(target, path.join(root, file));
+    return commit('link to ' + target);
+  };
+  const removed = link('first-target');
+  const retargeted = link('second-target');
+  fs.unlinkSync(path.join(root, file));
+  write(file, 'last');
+  const restored = commit('restore');
+  expect(history(root, file).map((change) => change.hash)).toEqual([restored, removed, original]);
+  expect(revisionText(root, file, removed)).toBe('');
+  expect(() => revisionText(root, file, retargeted)).toThrow(/listed/);
+  expect(revisionText(root, file, restored)).toBe('last');
 });

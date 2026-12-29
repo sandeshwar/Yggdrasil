@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import type { Change } from '../../shared/platform.js';
 import { existsSync } from 'fs';
 import { join, dirname } from 'node:path';
+import { regular } from './gitReader.js';
 
 /**
  * Git commit information
@@ -249,7 +250,7 @@ export function history(root: string, file: string): Change[] {
       '--format=%x00%H%x00%P%x00%an%x00%aI%x00%s',
       '--root',
       '--diff-merges=first-parent',
-      '--name-status',
+      '--raw',
       '--no-renames',
       '--relative',
       '-z',
@@ -271,14 +272,17 @@ export function history(root: string, file: string): Change[] {
         author = tokens[i++],
         date = tokens[i++],
         subject = tokens[i++];
-      let exactStatus: string | undefined;
+      let deleted: boolean | undefined;
       while (i < tokens.length - 1 && tokens[i] !== '') {
-        const status = tokens[i++].trim();
+        const meta = /^\n?:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ [ADMT]$/.exec(tokens[i++]);
+        if (!meta) throw new Error('Invalid history record.');
         const name = tokens[i++];
-        if (name === file) exactStatus = status;
+        // A symlink stores its target as a blob. Treat a transition out of
+        // regular source as deletion and omit changes between non-files.
+        if (name === file && (regular(meta[1]) || regular(meta[2]))) deleted = !regular(meta[2]);
       }
       // A file replaced by a directory still has an exact D entry.
-      if (!exactStatus) continue;
+      if (deleted === undefined) continue;
       // Git treats a shallow boundary as a root and can list unrelated files.
       if (shallow === 'true' && !parents) {
         changes.push({ hash, author: '', date, subject: '', shallowSnapshot: true });
@@ -288,7 +292,7 @@ export function history(root: string, file: string): Change[] {
           author,
           date,
           subject: subject.slice(0, 400),
-          ...(exactStatus === 'D' ? { deleted: true } : {}),
+          ...(deleted ? { deleted: true } : {}),
         });
       }
     }

@@ -1,11 +1,12 @@
 // @vitest-environment node
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer, type Socket, type AddressInfo } from 'node:net';
 import { once } from 'node:events';
 import { mkdtempSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { NodeDebugger } from '../main/debugger/index.js';
 import { WorkspaceIndex } from '../main/core/index.js';
 import type { Project } from '../main/debugger/source.js';
@@ -100,8 +101,14 @@ if (python)
   );
 
 type Packet = { seq: number; command: string; arguments: Record<string, unknown> };
-const projectRoot = process.cwd();
-const hash = 'c'.repeat(64);
+let projectRoot: string;
+const content = Array(20).fill('source').join('\n');
+const hash = createHash('sha256').update(content).digest('hex');
+beforeAll(() => {
+  projectRoot = realpathSync.native(mkdtempSync(join(tmpdir(), 'ygg-adapter-')));
+  writeFileSync(join(projectRoot, 'price.go'), content);
+});
+afterAll(() => rmSync(projectRoot, { recursive: true, force: true }));
 function setup() {
   const states: DebugState[] = [];
   const target = new NodeDebugger((state) => states.push(state));
@@ -359,25 +366,28 @@ it.each([
 
 const partial = (threadId: number) => event('continued', { threadId, allThreadsContinued: false });
 
-it('keeps the selected worker controllable when only the other thread continues', async () => {
-  const { run, port, last, send, commands, close } = await fixture();
-  try {
-    await run({ kind: 'adapter', adapter: 'go', port });
-    send(stopped);
-    await vi.waitFor(() => expect(last().status).toBe('paused'));
-    const stop = last().pause!.id;
-    await run({ kind: 'thread', stop, index: 0 });
-    send(partial(22));
-    await vi.waitFor(() => expect(last().pause?.threads).toMatchObject({ selected: 0, allStopped: false }));
-    expect(last().pause?.frames[0].name).toBe('tax');
-    await expect(run({ kind: 'thread', stop, index: 1 })).rejects.toThrow();
-    await run({ kind: 'resume', stop });
-    expect(commands.find((c) => c.command === 'continue')?.arguments).toEqual({ threadId: 11 });
-    expect(last().status).toBe('attached');
-  } finally {
-    close();
-  }
-});
+it.each([false, undefined])(
+  'keeps the selected worker controllable when the other continues with allThreadsContinued=%s',
+  async (allThreadsContinued) => {
+    const { run, port, last, send, commands, close } = await fixture();
+    try {
+      await run({ kind: 'adapter', adapter: 'go', port });
+      send(stopped);
+      await vi.waitFor(() => expect(last().status).toBe('paused'));
+      const stop = last().pause!.id;
+      await run({ kind: 'thread', stop, index: 0 });
+      send(event('continued', { threadId: 22, allThreadsContinued }));
+      await vi.waitFor(() => expect(last().pause?.threads).toMatchObject({ selected: 0, allStopped: false }));
+      expect(last().pause?.frames[0].name).toBe('tax');
+      await expect(run({ kind: 'thread', stop, index: 1 })).rejects.toThrow();
+      await run({ kind: 'resume', stop });
+      expect(commands.find((c) => c.command === 'continue')?.arguments).toEqual({ threadId: 11 });
+      expect(last().status).toBe('attached');
+    } finally {
+      close();
+    }
+  },
+);
 
 it.each(['threads', 'stackTrace', 'continue'] as const)(
   'selects the remaining paused worker on partial continuation during %s',
@@ -453,3 +463,35 @@ it('moves focus off an exited thread and drops the pause after the last suspende
     close();
   }
 });
+
+it.each(['changed', 'removed'] as const)(
+  'keeps a breakpoint %s event coalesced with the replacement response',
+  async (reason) => {
+    const change = (reason: string) =>
+      event('breakpoint', { reason, breakpoint: { id: 4, verified: true, line: 2 } });
+    const { run, port, last, send, close } = await fixture((socket, packet) => {
+      if (packet.command === 'attach') socket.write(Buffer.concat([reply(packet), event('initialized')]));
+      else if (packet.command === 'setBreakpoints') {
+        socket.write(
+          Buffer.concat([
+            reply(packet, { breakpoints: [{ id: 4, line: 1, verified: reason === 'removed' }] }),
+            change(reason),
+          ]),
+        );
+      } else if (packet.command !== 'disconnect') socket.write(reply(packet));
+    });
+    try {
+      await run({ kind: 'adapter', adapter: 'go', port });
+      await run({ kind: 'add', path: 'price.go', line: 1 });
+      await vi.waitFor(() =>
+        expect(last().breakpoints).toEqual([
+          { path: 'price.go', line: 1, bound: reason === 'changed' ? 2 : undefined },
+        ]),
+      );
+      send(change(reason === 'removed' ? 'changed' : 'removed'));
+      await vi.waitFor(() => expect(last().breakpoints[0].bound).toBe(reason === 'removed' ? 2 : undefined));
+    } finally {
+      close();
+    }
+  },
+);

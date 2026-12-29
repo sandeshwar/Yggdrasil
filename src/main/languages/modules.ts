@@ -1,3 +1,4 @@
+import { packageExport } from '../../shared/packageExports.js';
 import { posix as path } from 'node:path';
 import ts from 'typescript';
 import { ancestors, UniquePaths } from './lookup.js';
@@ -26,19 +27,6 @@ function record(value: unknown): Manifest | undefined {
 }
 function bounded(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 4096;
-}
-
-// Conditions are ordered. A nested branch without a matching condition
-// permits the next sibling, while an explicit null blocks all fallbacks.
-function selectExport(value: unknown, loader: string, depth = 0): string | null | undefined {
-  if (typeof value === 'string' || value === null) return value;
-  const conditions = record(value);
-  if (!conditions || depth >= 16) return null;
-  for (const key of Object.keys(conditions)) {
-    if (key !== 'node' && key !== loader && key !== 'default') continue;
-    const selected = selectExport(conditions[key], loader, depth + 1);
-    if (selected !== undefined) return selected;
-  }
 }
 
 function aliasConfig(config: Manifest, directory: string) {
@@ -100,54 +88,49 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
     }
   }
 
-  function findFile(base: string) {
+  function findTarget(base: string) {
     if (files.has(base)) return base;
     const ext = path.extname(base);
     for (const alt of replacements.get(ext) ?? []) {
       const file = base.slice(0, -ext.length) + alt;
       if (files.has(file)) return file;
     }
+  }
+
+  function findFile(base: string) {
+    const target = findTarget(base);
+    if (target) return target;
     for (const suffix of suffixes) {
       if (files.has(base + suffix)) return base + suffix;
     }
   }
 
-  function findEntry(base: string, loader: string, subpath?: string) {
+  function findDirectory(base: string, loader: string) {
     const pkg = manifests.get(base);
     if (pkg) {
-      // A named package's exports are an allowlist. Missing subpaths,
-      // explicit nulls and unmatched loader conditions are terminal.
-      if (subpath !== undefined && pkg.exports != null) {
-        const map = record(pkg.exports);
-        const isSubpathMap = map && Object.keys(map).some((key) => key.startsWith('.'));
-        const exported = isSubpathMap
-          ? map[subpath ? './' + subpath : '.']
-          : subpath
-            ? undefined
-            : pkg.exports;
-        const entry = selectExport(exported, loader);
-        if (!bounded(entry) || !entry.startsWith('./') || entry.split('/').includes('..')) return;
-        return findFile(path.join(base, entry));
-      }
-      const options: unknown[] = [];
-      if (!subpath) {
-        if (loader === 'require') options.push(pkg.main, pkg.source, pkg.types);
-        else options.push(pkg.source, pkg.module, pkg.main, pkg.types);
-      }
-      for (const entry of options) {
+      const entries = loader === 'require' ? [pkg.main, pkg.source] : [pkg.source, pkg.module, pkg.main];
+      for (const entry of entries) {
         if (!bounded(entry)) continue;
-        const match = findFile(path.join(base, entry));
+        const target = path.join(base, entry);
+        // A main of "." refers to this directory, never a sibling file.
+        if (target === base) {
+          if (entry === pkg.main) break;
+          continue;
+        }
+        const match =
+          findFile(target) ?? (entry === pkg.main ? findFile(path.join(target, 'index')) : undefined);
         if (match) return match;
       }
     }
-    // An empty package subpath already identifies a directory. A sibling
-    // with the same basename is only eligible for a path-based lookup.
-    const dir = path.join(base, subpath ?? '');
     return (
-      (subpath === '' ? undefined : findFile(dir)) ??
-      findFile(path.join(dir, 'index')) ??
-      findFile(path.join(dir, 'src/index'))
+      findFile(path.join(base, 'index')) ??
+      (pkg && bounded(pkg.types) ? findFile(path.join(base, pkg.types)) : undefined) ??
+      findFile(path.join(base, 'src/index'))
     );
+  }
+
+  function findEntry(base: string, loader: string) {
+    return findFile(base) ?? findDirectory(base, loader);
   }
 
   function findAlias(from: string, id: string, loader: string) {
@@ -181,7 +164,7 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
     if (!id || id.startsWith('/') || id.includes(':') || id.includes('\\')) return;
     if (id.startsWith('./') || id.startsWith('../') || id === '.' || id === '..') {
       const file = path.join(path.dirname(from), id);
-      return findFile(file) ?? findEntry(file, loader);
+      return findEntry(file, loader);
     }
     if (nodeBuiltins.has(id)) return;
     if (configs.size) {
@@ -191,6 +174,17 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
     const parts = id.split('/');
     const name = parts.splice(0, id.startsWith('@') ? 2 : 1).join('/');
     const pkg = packages.get(name);
-    if (pkg !== undefined) return findEntry(pkg, loader, parts.join('/'));
+    if (pkg === undefined) return;
+    const subpath = parts.join('/');
+    const exports = manifests.get(pkg)?.exports;
+    if (exports != null) {
+      // A trailing slash denotes a subpath, not the exported package root.
+      if (id.endsWith('/')) return;
+      const entry = packageExport(exports, loader, subpath);
+      return entry && findTarget(path.join(pkg, entry));
+    }
+    // Legacy subpaths have their own file and directory lookup, including
+    // a nested package.json. The named root already identifies a directory.
+    return subpath ? findEntry(path.join(pkg, subpath), loader) : findDirectory(pkg, loader);
   };
 }

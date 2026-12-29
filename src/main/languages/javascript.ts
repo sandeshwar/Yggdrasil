@@ -4,8 +4,11 @@ import type { Analysis, LanguagePlugin } from './registry.js';
 
 /** Avoid attributing ordinary function arguments and local mocks to Node's module system. */
 function bindsRequire(node: ts.Node) {
-  function namedRequire(name?: ts.Node) {
-    return !!name && ts.isIdentifier(name) && name.text === 'require';
+  function namedRequire(name?: ts.Node): boolean {
+    if (!name) return false;
+    if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name))
+      return name.elements.some((item) => ts.isBindingElement(item) && namedRequire(item.name));
+    return ts.isIdentifier(name) && name.text === 'require';
   }
 
   if (ts.isFunctionLike(node)) {
@@ -17,8 +20,12 @@ function bindsRequire(node: ts.Node) {
   if (ts.isCatchClause(node)) return namedRequire(node.variableDeclaration?.name);
   if (!ts.isBlock(node) && !ts.isSourceFile(node) && !ts.isModuleBlock(node)) return false;
   return node.statements.some((statement) => {
-    if (ts.isFunctionDeclaration(statement)) return namedRequire(statement.name);
+    // Ambient declarations only describe a loader supplied by the runtime.
+    if (ts.isFunctionDeclaration(statement)) return !!statement.body && namedRequire(statement.name);
+    if (ts.isImportEqualsDeclaration(statement)) return !statement.isTypeOnly && namedRequire(statement.name);
     if (ts.isVariableStatement(statement)) {
+      if (statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword))
+        return false;
       return statement.declarationList.declarations.some((decl) => {
         if (!namedRequire(decl.name)) return false;
         const value = decl.initializer;
@@ -32,12 +39,13 @@ function bindsRequire(node: ts.Node) {
       });
     }
     if (!ts.isImportDeclaration(statement) || !statement.importClause) return false;
+    if (statement.importClause.isTypeOnly) return false;
     const { name, namedBindings } = statement.importClause;
     return (
       namedRequire(name) ||
       (!!namedBindings &&
         (ts.isNamedImports(namedBindings)
-          ? namedBindings.elements.some((element) => namedRequire(element.name))
+          ? namedBindings.elements.some((element) => !element.isTypeOnly && namedRequire(element.name))
           : namedRequire(namedBindings.name)))
     );
   });

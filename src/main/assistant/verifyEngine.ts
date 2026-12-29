@@ -44,10 +44,18 @@ function transpile(name: string, source: string, diagnostics: string[]) {
 
 // This resolver is a map lookup only. Never fall back to Node resolution.
 function lookup(modules: Map<string, string>, packages: Map<string, string>, from: string, spec: string) {
-  let path = packages.get(spec) ?? spec;
+  // A mapped bare import names one indexed file. A different selected file
+  // with a similar extension cannot stand in for an unselected package root.
+  const entry = packages.get(spec);
+  if (entry) return modules.has(entry) ? entry : undefined;
+  let path = spec;
   if (spec.startsWith('./') || spec.startsWith('../')) {
     path = posix.join(posix.dirname(from), spec);
     if (path.split('/')[0] !== from.split('/')[0]) return;
+  } else if (from !== ':probe:' || !/^r\d+\/.+/.test(spec)) {
+    // Repository aliases belong to the developer's probe only. Otherwise
+    // even a blocked package named r1 could resolve via r1/index.js.
+    return;
   }
   if (modules.has(path)) return path;
   const substitute = path.replace(/\.([cm]?)js(x?)$/, '.$1ts$2');

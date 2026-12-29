@@ -2,7 +2,7 @@ import { configured, completionBody } from '../../shared/model';
 import { Play } from 'lucide-react';
 import type { Connection } from '../../shared/assistant';
 import { attemptLimit, repairMessages, type RepairLog, type Scope } from '../../shared/diagnosis';
-import { suites, type ProjectChecks, type Suite } from '../../shared/projectChecks';
+import { projectExclusions, suites, type ProjectChecks, type Suite } from '../../shared/projectChecks';
 import type { RepairLead } from './Investigation';
 import { TestBuilder } from './TestBuilder';
 import { probeLimit, type VerificationOutcome } from '../../shared/verification';
@@ -248,6 +248,7 @@ export function ProjectCheckPanel({
           <p className="wrap">
             {suites[results.suite]} · {results.count} files · {results.image.slice(0, 19)}
           </p>
+          {results.excluded > 0 && <p className="warning wrap">{projectExclusions(results.excluded)}</p>}
           {(['before', 'after'] as const).map((side) => {
             const item = results[side];
             return (

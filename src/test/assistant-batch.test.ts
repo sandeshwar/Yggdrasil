@@ -180,6 +180,29 @@ describe('coordinated edits', () => {
     assertFiles([last], 'before');
   });
 
+  it.skipIf(process.platform === 'win32')('keeps a failed restart recovery private and retryable', () => {
+    const changes = [fixture(), fixture()];
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'auri-journal-'));
+    roots.push(profile);
+    const journal = new EditJournal(profile);
+    const original = fs.renameSync;
+    const rename = vi
+      .spyOn(fs, 'renameSync')
+      .mockImplementationOnce(original)
+      .mockImplementation(() => {
+        throw new Error('filesystem locked');
+      });
+    expect(() => commitBatch(changes, journal)).toThrow(/Rollback incomplete/);
+    const backup = journal.read()![0].original.name;
+    expect(() => journal.recover(true)).toThrow(/locked/);
+    expect(fs.statSync(backup).mode & 0o777).toBe(0o600);
+    expect(fs.readFileSync(backup, 'utf8')).toBe(changes[0].before);
+    rename.mockRestore();
+    journal.recover(true);
+    assertFiles(changes, 'before');
+    expect(journal.read()).toBeUndefined();
+  });
+
   it.each([true, false])(
     'protects pending destinations from single-file Apply and Undo (restore = %s)',
     (restore) => {

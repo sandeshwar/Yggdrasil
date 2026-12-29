@@ -7,15 +7,9 @@ import {
   type RepairRetry,
 } from '../../shared/diagnosis.js';
 import { probeLimit } from '../../shared/verification.js';
-import {
-  parseDiagnosis,
-  prepareDiagnosis,
-  stagePlan,
-  trialFiles,
-  unchanged,
-  type StagingResult,
-} from './diagnosis.js';
+import { parseDiagnosis, prepareDiagnosis, stagePlan, trialFiles, type StagingResult } from './diagnosis.js';
 import { completion } from './provider.js';
+import { verifyChanges } from './edits.js';
 import type { Repositories } from './repositories.js';
 import { baseline, verify } from './verify.js';
 
@@ -50,8 +44,7 @@ export async function testOriginal(
     packages,
     files.map((f) => f.path),
   );
-  signal.throwIfAborted();
-  unchanged(repos, prepared);
+  await prepared.recheck();
   return { response: { summary: outcome.message, evidence: [], checks: [], baseline: outcome } };
 }
 
@@ -95,8 +88,7 @@ export async function repair(
     after: original,
   }));
   const original = await baseline(originals, probe, signal, packages, editable);
-  signal.throwIfAborted();
-  unchanged(repos, prepared);
+  await prepared.recheck();
   const log: RepairLog = { baseline: original, attempts: [] };
   if (original.status !== 'failed')
     return {
@@ -113,8 +105,7 @@ export async function repair(
     };
   if (guard) {
     const control = await baseline(originals, guard, signal, packages, editable);
-    signal.throwIfAborted();
-    unchanged(repos, prepared);
+    await prepared.recheck();
     log.guard = { original: control.status };
     if (control.status !== 'passed') {
       return {
@@ -133,13 +124,17 @@ export async function repair(
   const seen = new Set<string>();
   for (let attempt = 1; attempt <= attempts; attempt++) {
     signal.throwIfAborted();
-    const raw = await completion(url, connection, repairMessages(report, files, probe, retry), signal, () =>
-      unchanged(repos, prepared),
+    const raw = await completion(
+      url,
+      connection,
+      repairMessages(report, files, probe, retry),
+      signal,
+      prepared.recheck,
     );
     signal.throwIfAborted();
     const { response, edits } = parseDiagnosis(raw, files);
     response.repair = log;
-    const { trial } = stagePlan(repos, prepared, response, edits);
+    const { trial } = await stagePlan(prepared, response, edits);
     if (!trial) {
       response.notice ??= 'The model did not propose a change. No edits were staged.';
       log.attempts.push({
@@ -164,8 +159,8 @@ export async function repair(
     }
     seen.add(fingerprint);
     const result = await verify(trialFiles(repos, trial), probe, signal, packages);
-    signal.throwIfAborted();
-    trialFiles(repos, trial);
+    await prepared.recheck();
+    verifyChanges(trial.changes);
     if (result.before.status !== 'failed' || result.before.message !== original.message) {
       delete response.plan;
       response.notice = 'The failure changed when rechecked. Stopped without staging edits.';
@@ -183,8 +178,8 @@ export async function repair(
       // or a retry signal to a provider after a failed private check.
       if (guard) {
         const control = await verify(trialFiles(repos, trial), guard, signal, packages);
-        signal.throwIfAborted();
-        trialFiles(repos, trial);
+        await prepared.recheck();
+        verifyChanges(trial.changes);
         log.guard = { original: control.before.status, proposal: control.after.status };
         if (control.before.status !== 'passed' || control.after.status !== 'passed') {
           delete response.plan;

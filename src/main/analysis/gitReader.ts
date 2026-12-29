@@ -1,10 +1,35 @@
+import { isUtf8 } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import { dirname } from 'node:path';
 import { EXCLUDED_DIRS, EXCLUDED_FILE, MAX_BYTES } from '../../shared/exclusions.js';
 import { validReviewPath } from '../../shared/review.js';
+export const regular = (mode: string) => mode === '100644' || mode === '100755';
 export const HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const LARGE = 'Comparison exceeds the local Git budget. Choose a smaller range or open a subfolder.';
 export type ReadGit = (args: string[], failure: string) => string;
+
+// Git paths are byte strings. Keep the NUL framing and ASCII record prefixes
+// intact. Mark undecodable fields with U+FFFD (rejected by validReviewPath)
+// and retain distinct byte values for matching raw, numstat and conflict rows.
+// Buffer decoding also preserves a leading BOM when it is part of a filename.
+function metadata(bytes: Buffer) {
+  if (isUtf8(bytes)) return bytes.toString('utf8');
+  const fields: string[] = [];
+  let start = 0;
+  for (;;) {
+    const end = bytes.indexOf(0, start);
+    const field = bytes.subarray(start, end < 0 ? bytes.length : end);
+    fields.push(
+      isUtf8(field)
+        ? field.toString('utf8')
+        : field
+            .toString('latin1')
+            .replace(/[\x80-\xff]/g, (byte) => '\uFFFD' + byte.charCodeAt(0).toString(16)),
+    );
+    if (end < 0) return fields.join('\0');
+    start = end + 1;
+  }
+}
 
 // Short-lived, read-only plumbing. Never diff a working tree path. That can
 // invoke a repository's configured clean filter even with --no-ext-diff.
@@ -58,7 +83,11 @@ export function reader(root: string) {
   }
   const read: ReadGit = (args, failure) => {
     const result = run(args, failure);
-    if (args[0] === 'cat-file' && result.includes(0)) throw new Error(failure);
+    if (args[0] === 'cat-file') {
+      if (result.includes(0)) throw new Error(failure);
+    } else if (args.includes('-z')) return metadata(result);
+    // The suggestions list filters each ref with validRef, which rejects U+FFFD.
+    else if (args[0] === 'for-each-ref') return result.toString('utf8');
     try {
       return new TextDecoder('utf-8', { fatal: true }).decode(result);
     } catch {

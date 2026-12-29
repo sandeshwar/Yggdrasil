@@ -1,3 +1,4 @@
+import type { WorkerQuery } from './session.js';
 import { runAnalysis } from '../shared/analysisQuery.js';
 import { createHash } from 'node:crypto';
 import { checkTraceSource } from './analysis/traceSource.js';
@@ -122,7 +123,7 @@ port.on(
     enabled,
   }: {
     id: number;
-    query: Query | null;
+    query: WorkerQuery | null;
     hints?: string[];
     enabled?: boolean;
   }) => {
@@ -132,8 +133,31 @@ port.on(
       return;
     }
     try {
-      if (query) port.postMessage({ id, result: execute(query) });
-      else {
+      if (query) {
+        // Other sessions can commit to the same cache between requests or
+        // during a multi-statement read. Never return mixed generations.
+        const generation = index.incremental.generation;
+        const changed = () => index.summary().updated !== generation;
+        const rejectStale = () =>
+          port.postMessage({
+            id,
+            stale: true,
+            error: 'The workspace index changed. Refresh and retry.',
+          });
+        if (changed()) return rejectStale();
+        let result;
+        try {
+          if (query.type !== 'checkGeneration') result = execute(query);
+        } catch (error) {
+          if (changed()) return rejectStale();
+          throw error;
+        }
+        // A successful note mutation was checked and committed atomically.
+        // A later scan cannot turn that committed write into a failed request.
+        const committed = query.type === 'recall' && query.action !== 'list';
+        if (!committed && changed()) return rejectStale();
+        port.postMessage({ id, result });
+      } else {
         if (hints && !monitor?.state().enabled) {
           port.postMessage({ id });
           return;

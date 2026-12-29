@@ -625,6 +625,89 @@ describe('package metadata during repair', () => {
     return id;
   }
 
+  async function manifest(exports: unknown, source = 'price.js') {
+    writeFileSync(
+      join(library, 'package.json'),
+      JSON.stringify({ name: 'my-lib', source, main: 'price.js', exports }),
+    );
+    await repos.refresh('r1');
+    expect(repos.list()[1].entry).toBe(source);
+  }
+
+  it.each([
+    { './price': './price.js' },
+    { '.': null },
+    { '.': { require: './price.js' } },
+    { '.': { import: null, default: './price.js' } },
+    { '.': { 'module-sync': null, default: './price.js' } },
+    { '.': { 1: './new.js', default: './price.js' } },
+    { '.': './missing.js' },
+    { '.': './price' },
+  ])('keeps navigation hints but refuses unavailable root imports with exports %j', async (exports) => {
+    await manifest(exports);
+    expect(repos.list()[1].verificationEntry).toBeUndefined();
+    const { plan } = await assistant.diagnose(proposal('r1'));
+    const result = await assistant.verify(plan!.id, probe);
+    for (const outcome of [result.before, result.after]) {
+      expect(outcome.status).toBe('error');
+      expect(outcome.message).toMatch(/import was unavailable/);
+    }
+    await expect(assistant.write(plan!.id, false)).rejects.toThrow(/regression/);
+    expect(confirm).not.toHaveBeenCalled();
+    unchanged();
+  });
+
+  it('uses a permitted import target even when navigation prefers another source', async () => {
+    await manifest({ '.': { require: './new.js', import: './price.js' } }, 'new.js');
+    expect(repos.list()[1].verificationEntry).toBe('price.js');
+    const id = await verified('r1');
+    confirm.mockResolvedValueOnce(false);
+    expect(await assistant.write(id, false)).toBe(false);
+    unchanged();
+    expect(await assistant.write(id, false)).toBe(true);
+    expect(readFileSync(join(library, 'price.js'), 'utf8')).toBe(original.replace('2', '4'));
+  });
+
+  it.each([undefined, './sub'])('refuses a false pass against source when main is %s', async (main) => {
+    folder('api/shop', {
+      'package.json': JSON.stringify({ name: 'my-lib', source: 'price.js', main }),
+      'index.js': replacement,
+      'sub/index.js': replacement,
+    });
+    await repos.refresh('r1');
+    const { plan } = await assistant.diagnose(proposal('r1'));
+    const result = await assistant.verify(plan!.id, probe);
+    expect(result.after.status).toBe('error');
+    expect(repos.list()[1]).toMatchObject({
+      entry: 'price.js',
+      verificationEntry: main ? 'sub/index.js' : 'index.js',
+    });
+    await expect(assistant.write(plan!.id, false)).rejects.toThrow(/regression/);
+    expect(confirm).not.toHaveBeenCalled();
+    unchanged();
+  });
+
+  it('uses the declared legacy main when the navigation source is a different implementation', async () => {
+    await manifest(undefined, 'new.js');
+    const id = await verified('r1');
+    expect(repos.list()[1].verificationEntry).toBe('price.js');
+    expect(await assistant.write(id, false)).toBe(true);
+    expect(readFileSync(join(library, 'new.js'), 'utf8')).toBe(replacement);
+  });
+
+  it('refuses an unindexed manifest redirect during native approval', async () => {
+    const id = await verified('r1');
+    confirm.mockImplementationOnce(async () => {
+      redirect();
+      return true;
+    });
+    await expect(assistant.write(id, false)).rejects.toThrow(/Package resolution/);
+    unchanged();
+    await expect(assistant.diagnose(proposal('r1'))).rejects.toThrow(/Package resolution/);
+    await repos.refresh('r1');
+    await verified('r1', 'new.js');
+  });
+
   function redirect() {
     writeFileSync(join(library, 'package.json'), '{"name":"my-lib","main":"new.js"}');
   }

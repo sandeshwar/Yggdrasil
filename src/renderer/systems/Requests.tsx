@@ -1,3 +1,4 @@
+import { workspaceSession } from '../session';
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { ArrowRight, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import type { RecordedSpan, RecordedTrace } from '../../shared/otlp';
@@ -21,7 +22,7 @@ export function Requests(props: Props) {
   return (
     <section aria-label="Distributed requests">
       <Recorded
-        session={props.workspace}
+        session={workspaceSession(props.workspace)}
         go={props.go}
         view={(capture, save) => (
           <Traffic

@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { Session } from '../dist-electron/main/main/session.js';
+import { projectSnapshot } from '../dist-electron/main/main/assistant/projectChecks.js';
 import { Repositories } from '../dist-electron/main/main/assistant/repositories.js';
 
 function fixture(t) {
@@ -496,3 +497,56 @@ test(
     );
   },
 );
+
+for (const trigger of ['a.js', 'c.js']) {
+  test('rejects a foreign cache commit after reading ' + trigger + ' in a project snapshot', async (t) => {
+    const { create, write } = fixture(t);
+    write('a.js', 'exports.a=1');
+    write('b.js', 'exports.b=1');
+    write('c.js', 'exports.c=1');
+    const reader = create();
+    await reader.load();
+    const writer = create();
+    const revision = reader.indexRevision;
+    const query = reader.query.bind(reader);
+    reader.query = async (request) => {
+      const result = await query(request);
+      if (request.type === 'source' && request.path === trigger) {
+        write('a.js', 'exports.a=222');
+        write('b.js', 'exports.b=222');
+        await writer.load();
+      }
+      return result;
+    };
+    const snapshot = () =>
+      projectSnapshot(
+        reader,
+        [{ file: 'c.js', before: 'exports.c=1', after: 'exports.c=2' }],
+        new AbortController().signal,
+      );
+    await assert.rejects(snapshot(), /index changed/i);
+    assert.ok(reader.indexRevision > revision);
+    reader.query = query;
+    await reader.load();
+    assert.deepEqual((await snapshot()).before.slice(0, 2), [
+      ['a.js', 'exports.a=222'],
+      ['b.js', 'exports.b=222'],
+    ]);
+  });
+}
+
+test('discards an incomplete delta after a second worker removed an entry', async (t) => {
+  const { create, write, root } = fixture(t);
+  write('a.js', 'exports.a=1');
+  write('b.js', 'exports.b=1');
+  const reader = create();
+  await reader.load();
+  fs.unlinkSync(path.join(root, 'a.js'));
+  await create().load();
+  write('b.js', 'exports.b=222');
+  const latest = await reader.load();
+  assert.equal(latest.changes, undefined);
+  assert.equal(latest.entry, 'b.js');
+  write('b.js', 'exports.b=3333');
+  assert.equal((await reader.load()).changes.total, 1);
+});

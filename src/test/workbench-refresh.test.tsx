@@ -7,6 +7,7 @@ import { IndexRevision } from '../renderer/ui';
 import { App } from '../renderer/App';
 import { checkBoundaries } from '../shared/boundaries';
 import type { DebugBridge, DebugRequest, DebugState } from '../shared/debugger';
+import type { TelemetryBridge, TraceSnapshot } from '../shared/telemetry';
 import type { Detail, IndexStatus, Query, Workspace } from '../shared/platform';
 import { simulate } from '../shared/simulation';
 
@@ -44,12 +45,17 @@ afterEach(() => {
   document.title = title;
 });
 
-async function open(query: (q: Query) => Promise<unknown>, bridge?: DebugBridge) {
+async function open(
+  query: (q: Query) => Promise<unknown>,
+  bridge?: DebugBridge,
+  telemetry?: TelemetryBridge,
+) {
   const listeners = new Set<(status: IndexStatus) => void>();
   const status = { id: workspace.id, enabled: true, watching: 1, limited: false };
   vi.stubGlobal('yggdrasil', {
     query,
     debugger: bridge,
+    telemetry,
     onProgress: () => () => {},
     open: async (id: string) =>
       id === 'demo' ? workspace : { ...workspace, name: 'Other checkout', location: 'other' },
@@ -119,7 +125,8 @@ it('keeps the debugger attached during a detail reload and detaches once on leav
   expect(request).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByText('Source'));
   await screen.findByText('Source editor');
-  expect(request).toHaveBeenCalledTimes(2);
+  // React can show the destination before the outgoing tab's passive cleanup.
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
   expect(request).toHaveBeenLastCalledWith({ kind: 'detach', connection, workspace: workspace.id });
 }, 15000);
 
@@ -222,5 +229,62 @@ it.each(['before', 'after'])(
     expect(await screen.findByTestId('revision')).toHaveTextContent('5');
     expect(document.querySelector('footer.status')).toHaveTextContent('17 files');
     expect(screen.getByText('Scan warnings')).toBeVisible();
+  },
+);
+
+it.each(['Source', 'Refresh index', 'Open folder'])(
+  'keeps a revealed receiver token through a monitor read and clears it and the import on %s',
+  async (leave) => {
+    const state: TraceSnapshot = { errors: 0, rejected: 0, spans: 0, traces: 0, evicted: 0 };
+    const telemetry: TelemetryBridge = {
+      request: async ({ kind }) => {
+        if (kind === 'start') {
+          state.endpoint = 'http://127.0.0.1:31000/v1/traces';
+          return { ...state, token: 'fixture' };
+        }
+        return { ...state };
+      },
+      onChange: () => () => {},
+    };
+    const load = vi.fn(async () => detail);
+    const update = await open(async (q) => (q.type === 'detail' ? load() : undefined), undefined, telemetry);
+    fireEvent.click(screen.getByText('Flow'));
+    fireEvent.click(await screen.findByText('Recorded trace', {}, { timeout: 10000 }));
+    fireEvent.click(screen.getByText('Live traces'));
+    fireEvent.click(screen.getByText('Start receiver'));
+    fireEvent.click(await screen.findByText('Reveal token'));
+    expect(screen.getByLabelText('Authorization')).toHaveValue('Bearer fixture');
+    const terminate = vi.fn();
+    vi.stubGlobal(
+      'Worker',
+      class {
+        terminate = terminate;
+        postMessage() {}
+      },
+    );
+    fireEvent.change(screen.getByLabelText('Open OTLP trace'), {
+      target: { files: [new File(['{}'], 'capture.json')] },
+    });
+    let resolve!: (value: Detail) => void;
+    load.mockImplementationOnce(
+      () =>
+        new Promise<Detail>((done) => {
+          resolve = done;
+        }),
+    );
+    update(2);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    expect(screen.getByLabelText('Authorization')).toHaveValue('Bearer fixture');
+    await act(async () => resolve({ ...detail }));
+    expect(screen.getByLabelText('Authorization')).toHaveValue('Bearer fixture');
+    expect(terminate).not.toHaveBeenCalled();
+    fireEvent.click(leave === 'Refresh index' ? screen.getByTitle(leave) : screen.getByText(leave));
+    await waitFor(() => expect(terminate).toHaveBeenCalledOnce());
+    expect(screen.queryByDisplayValue('Bearer fixture')).toBeNull();
+    if (leave !== 'Refresh index') fireEvent.click(screen.getByText('Flow'));
+    fireEvent.click(await screen.findByText('Recorded trace'));
+    fireEvent.click(screen.getByText('Live traces'));
+    expect(await screen.findByText(/Rotate to obtain a new token/)).toBeVisible();
+    expect(screen.queryByText('Reveal token')).toBeNull();
   },
 );

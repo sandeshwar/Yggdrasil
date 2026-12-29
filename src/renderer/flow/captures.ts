@@ -12,8 +12,8 @@ export type Capture = {
   active: boolean;
 };
 
-// Only the active workspace owns the recording. Background index updates may
-// transfer it for that workspace. Manual refresh and workspace changes discard it.
+// Use the same session key for Flow and Requests. A capture cleared after
+// a monitor update must also be gone from the original workspace object.
 export const captures = new WeakMap<object, Capture>();
 
 export const activeValues = new WeakSet<object>();
@@ -26,11 +26,6 @@ export function suspendTrace(key: object) {
 export function selectCallTree(session: object) {
   activeValues.delete(session);
   suspendTrace(session);
-}
-
-export function transferCapture(from: { id: string }, to: { id: string }) {
-  const capture = captures.get(from);
-  if (from.id === to.id && capture) captures.set(to, capture);
 }
 
 export function duration(ns: bigint) {

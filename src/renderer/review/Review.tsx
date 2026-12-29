@@ -39,6 +39,7 @@ type Session = {
   key?: string;
   selected?: string;
   seen?: Set<string>;
+  filters?: { path: string; folder: string; kind: string; limit: number };
   coverage?: PinnedCoverage;
 };
 // Keep progress while following links to Source. No review content or paths
@@ -248,10 +249,11 @@ function Report({
   const last = sessions.get(workspace);
   const [selected, select] = useState(last?.key === key ? last.selected : undefined);
   const [seen, mark] = useState(() => (last?.key === key && last.seen ? last.seen : new Set<string>()));
-  const [filter, search] = useState('');
-  const [scope, narrow] = useState('');
-  const [kind, change] = useState('all');
-  const [limit, show] = useState(75);
+  const filters = last?.key === key ? last.filters : undefined;
+  const [filter, search] = useState(filters?.path ?? '');
+  const [scope, narrow] = useState(filters?.folder ?? '');
+  const [kind, change] = useState(filters?.kind ?? 'all');
+  const [limit, show] = useState(filters?.limit ?? 75);
   const [coverage, load] = useState(last?.key === key ? last.coverage : undefined);
   const committed = workspace.id !== 'demo' && 'head' in report ? report : undefined;
   const pinned = coverage?.commit === committed?.head ? coverage : undefined;
@@ -261,11 +263,12 @@ function Report({
       key,
       selected,
       seen,
+      filters: { path: filter, folder: scope, kind, limit },
       coverage: pinned,
       mode: 'scope' in report ? report.scope : 'commits',
       dir: 'dir' in report ? report.dir : undefined,
     });
-  }, [workspace, range, key, selected, seen, pinned, report]);
+  }, [workspace, range, key, selected, seen, filter, scope, kind, limit, pinned, report]);
   const files = report.files;
   const file = files.find((item) => item.path === selected);
   const needle = filter.trim().toLowerCase();

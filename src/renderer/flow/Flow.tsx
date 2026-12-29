@@ -1,3 +1,4 @@
+import { workspaceSession } from '../session';
 import type { IncidentInput } from '../assistant/failure';
 import { useMemo, useState } from 'react';
 import {
@@ -42,7 +43,7 @@ export function Flow({ detail, go, line, workspace, ask }: Props) {
 }
 
 function Investigation({ detail, go, line, workspace, ask }: Props) {
-  const session = workspace ?? detail;
+  const session = workspace ? workspaceSession(workspace) : detail;
   const bridge = workspace && workspace.id !== 'demo' ? api()?.debugger : undefined;
   const [live, setLive] = useState(false);
   const [recorded, setRecorded] = useState(() => recordedActive(session));
@@ -75,7 +76,7 @@ function Investigation({ detail, go, line, workspace, ask }: Props) {
     direction,
     semantic: detail.language === 'TypeScript' || detail.language === 'JavaScript',
   };
-  // The debugger only needs the path while the new index's file detail loads.
+  // The debugger and recorded viewer can stay mounted while file detail reloads.
   const loading = detail.language === undefined;
   const { data, error } = useQuery(loading || recorded || values || live ? null : request);
   const incoming = direction === 'in';
@@ -85,7 +86,7 @@ function Investigation({ detail, go, line, workspace, ask }: Props) {
   }, [data, path, depth, direction, entry]);
   const nodes = useMemo(() => new Map(snapshot?.nodes.map((node) => [node.id, node])), [snapshot]);
   const root = snapshot && nodes.get(snapshot.root);
-  if (loading && !live) return <Pending />;
+  if (loading && !live && !recorded) return <Pending />;
   const calls = snapshot
     ? snapshot.mode === 'calls'
     : ['JavaScript', 'TypeScript', 'Python', 'Go'].includes(detail.language ?? '');

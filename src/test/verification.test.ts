@@ -60,6 +60,43 @@ describe('Auri isolated verification', () => {
       }
     },
   );
+  it.each(['r1', 'r1/index', 'r1/index.js'])(
+    'never treats source import %s as a virtual repository path',
+    async (specifier) => {
+      const caller = "import {price} from '" + specifier + "'; export const total = price(4)";
+      const result = await compareVersions({
+        files: [
+          { ...file, path: 'r1/index.ts' },
+          { path: 'r0/order.ts', before: caller, after: caller },
+        ],
+        probe: "import {total} from 'r0/order'; assert(total === 16);",
+        packages: {},
+      });
+      expect(result.before.status).toBe('error');
+      expect(result.after.status).toBe('error');
+    },
+  );
+  it('requires an explicit path for virtual probe imports and honors mapped packages named like aliases', async () => {
+    const files = [{ path: 'r1/index.js', before: 'export const n=1', after: 'export const n=2' }];
+    const bare = "import {n} from 'r1'; assert(n===2)";
+    expect((await compareVersions({ files, probe: bare, packages: {} })).after.status).toBe('error');
+    for (const result of [
+      await compareVersions({ files, probe: bare, packages: { r1: 'r1/index.js' } }),
+      await compareVersions({ files, probe: "import {n} from 'r1/index'; assert(n===2)", packages: {} }),
+    ]) {
+      expect(result.before.status).toBe('failed');
+      expect(result.after.status).toBe('passed');
+    }
+  });
+  it('does not substitute a selected TypeScript sibling for an unselected package export', async () => {
+    const result = await compareVersions({
+      files: [file],
+      probe: "import {price} from 'my-lib'; assert(price(4) === 16);",
+      packages: { 'my-lib': 'r1/src/price.js' },
+    });
+    expect(result.before.status).toBe('error');
+    expect(result.after.status).toBe('error');
+  });
   it('reproduces the failure through a caller and two unchanged modules', async () => {
     const caller = "import {price} from '@acme/lib'; export function total(qty:number){return price(qty)+1}";
     const entry = "export {price} from './price.js';";

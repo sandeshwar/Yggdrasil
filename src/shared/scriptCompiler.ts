@@ -55,28 +55,92 @@ export function createProgram(files: Map<string, Detail>, sources: Map<string, s
   );
 }
 
-function typeOnly(symbol: ts.Symbol | undefined, checker: ts.TypeChecker) {
-  // Explicitly erased aliases may bind for signatures but cannot explain a
-  // runtime call. A malformed alias cycle must not extend this walk.
-  for (let hop = 0; symbol && symbol.flags & ts.SymbolFlags.Alias; hop++) {
-    if (hop >= 24 || symbol.declarations?.some(ts.isTypeOnlyImportOrExportDeclaration)) return true;
-    symbol = checker.getImmediateAliasedSymbol(symbol);
-  }
-  return false;
+// These wrappers preserve the value but can hide the alias from the checker.
+export function transparentExpression(node: ts.Expression) {
+  return (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAssertionExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node)
+  );
 }
 
 // Runtime edges must not follow erased imports, including intermediate
 // re-exports or an erased namespace used as a property receiver.
 export function runtimeSymbol(ref: ts.Identifier | ts.PropertyAccessExpression, checker: ts.TypeChecker) {
-  let receiver: ts.Expression = ref;
-  for (let hop = 0; ts.isPropertyAccessExpression(receiver); hop++) {
-    receiver = receiver.expression;
-    if (hop >= 24 || typeOnly(checker.getSymbolAtLocation(receiver), checker)) return;
+  // The checker's flattened export table keeps the first conflicting star,
+  // even if it is erased. Walk only runtime stars for the requested name,
+  // leaving the original program intact for type and reference queries.
+  let budget = 256;
+  let ambiguous = false;
+  function exported(module: ts.Symbol, name: string): ts.Symbol | undefined {
+    const seen = new Set([module]);
+    const key = ts.escapeLeadingUnderscores(name);
+    let found: ts.Symbol | undefined;
+    for (const current of seen) {
+      const direct = current.exports?.get(key);
+      if (
+        direct &&
+        direct.flags & (ts.SymbolFlags.Value | ts.SymbolFlags.Alias) &&
+        !direct.declarations?.some(ts.isTypeOnlyImportOrExportDeclaration)
+      ) {
+        const value = resolve(direct);
+        if (value && value.flags & ts.SymbolFlags.Value) {
+          if (found && value !== found) {
+            // An ambiguous named re-export also invalidates an outer star.
+            ambiguous = true;
+            return;
+          }
+          found = value;
+        }
+        continue;
+      }
+      if (name === 'default') continue;
+      const stars = current.exports?.get(ts.InternalSymbolName.ExportStar);
+      for (const star of stars?.declarations ?? []) {
+        if (--budget < 0) return;
+        if (!ts.isExportDeclaration(star) || star.isTypeOnly || !star.moduleSpecifier) continue;
+        const next = checker.getSymbolAtLocation(star.moduleSpecifier);
+        if (next) seen.add(next);
+      }
+    }
+    return found;
   }
-  const symbol =
-    ts.isShorthandPropertyAssignment(ref.parent) && ref.parent.name === ref
-      ? checker.getShorthandAssignmentValueSymbol(ref.parent)
-      : checker.getSymbolAtLocation(ts.isPropertyAccessExpression(ref) ? ref.name : ref);
-  if (!symbol || typeOnly(symbol, checker)) return;
-  return symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+
+  function resolve(symbol: ts.Symbol | undefined): ts.Symbol | undefined {
+    while (symbol && symbol.flags & ts.SymbolFlags.Alias) {
+      if (--budget < 0 || symbol.declarations?.some(ts.isTypeOnlyImportOrExportDeclaration)) return;
+      const decl = symbol.declarations?.[0];
+      if (decl && (ts.isImportSpecifier(decl) || ts.isExportSpecifier(decl))) {
+        const owner = ts.isImportSpecifier(decl) ? decl.parent.parent.parent : decl.parent.parent;
+        const module = owner.moduleSpecifier && checker.getSymbolAtLocation(owner.moduleSpecifier);
+        if (module?.exports?.has(ts.InternalSymbolName.ExportStar))
+          return exported(module, (decl.propertyName ?? decl.name).text);
+      }
+      symbol = checker.getImmediateAliasedSymbol(symbol);
+    }
+    return symbol;
+  }
+
+  // A receiver without a symbol (e.g. a call result) can still have a
+  // typed method. A receiver rejected by runtime resolution cannot.
+  function lookup(node: ts.Expression, depth = 0): ts.Symbol | undefined | null {
+    if (depth > 24) return null;
+    if (transparentExpression(node)) return lookup(node.expression, depth + 1);
+    if (ts.isPropertyAccessExpression(node)) {
+      const receiver = lookup(node.expression, depth + 1);
+      if (receiver === null) return null;
+      if (receiver?.exports?.has(ts.InternalSymbolName.ExportStar))
+        return exported(receiver, node.name.text) ?? null;
+      const property = checker.getSymbolAtLocation(node.name);
+      return property ? (resolve(property) ?? null) : undefined;
+    }
+    const symbol =
+      ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
+        ? checker.getShorthandAssignmentValueSymbol(node.parent)
+        : checker.getSymbolAtLocation(node);
+    return symbol ? (resolve(symbol) ?? null) : undefined;
+  }
+  const value = lookup(ref);
+  return ambiguous || budget < 0 ? undefined : (value ?? undefined);
 }

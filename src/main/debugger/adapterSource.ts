@@ -1,7 +1,7 @@
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { adapterFile, type Adapter, type SourcePoint, type DebugFrame } from '../../shared/debugger.js';
 import { validate } from '../validation.js';
-import { label, type Project } from './source.js';
+import { label, sourceVersions, type Project } from './source.js';
 import { object, type Body } from './adapterChannel.js';
 
 export function validLine(n: unknown): n is number {
@@ -39,45 +39,37 @@ export async function stack(project: Project, adapter: Adapter, reply: Body, cur
   const frames: DebugFrame[] = [];
   const rows = reply.stackFrames;
   if (!Array.isArray(rows)) throw new Error('The adapter returned an invalid stack.');
-  const lines = new Map<string, number>();
-  const hashes = new Map<string, string>();
+  const files = new Map<string, { lines: number; raw: string; hash: string } | undefined>();
   for (const [depth, row] of rows.slice(0, 64).entries()) {
     if (frames.length === 24 || !current()) break;
     if (!object(row) || !object(row.source) || !validLine(row.line)) continue;
     const path = sourcePath(project.root, row.source);
     if (!path || !adapterFile(adapter, path)) continue;
     try {
-      if (!lines.has(path)) {
-        if (lines.size >= 8) continue;
-        lines.set(path, 0);
+      if (!files.has(path)) {
+        if (files.size >= 8) continue;
+        files.set(path, undefined);
         const detail: unknown = await project.query({ type: 'detail', path });
         if (!current()) break;
         if (!object(detail) || typeof detail.lines !== 'number' || detail.lines < 1) continue;
         // detail supplies the line count. The source query checks the file stamp.
         await checkPoint(project, adapter, { path, line: 1 });
-        lines.set(path, detail.lines);
+        if (!current()) break;
+        files.set(path, { lines: detail.lines, ...sourceVersions(project, path) });
       }
-      if (row.line > lines.get(path)!) continue;
+      const file = files.get(path);
+      if (!file || row.line > file.lines) continue;
       const checksums = row.source.checksums;
       if (checksums !== undefined) {
         if (!Array.isArray(checksums) || checksums.length > 16) continue;
         const sha = checksums.filter((v) => v?.algorithm === 'SHA256');
-        if (sha.length) {
-          if (!hashes.has(path)) {
-            const hash = await project.query({ type: 'fileVersion', path });
-            if (typeof hash !== 'string') continue;
-            hashes.set(path, hash);
-          }
-          if (
-            !sha.every((s) => typeof s.checksum === 'string' && hashes.get(path) === s.checksum.toLowerCase())
-          )
-            continue;
-        }
+        if (!sha.every((s) => typeof s.checksum === 'string' && file.raw === s.checksum.toLowerCase()))
+          continue;
       }
       frames.push({
         depth,
         path,
-        hash: hashes.get(path),
+        hash: file.hash,
         line: row.line,
         column: validLine(row.column) ? row.column : 1,
         name: label(row.name) || 'Anonymous',

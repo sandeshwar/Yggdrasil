@@ -140,3 +140,24 @@ it.each([160, 161, 256])('round trips a valid %i character package version', (le
   writeFileSync(join(dir, 'long.ygg.json'), JSON.stringify(shard));
   expect(readCatalog(dir)[0].packages[0].version).toBe(version);
 });
+
+it('round trips prerelease ranges without exporting credentials or build metadata', () => {
+  const shard = snapshot('app', {
+    'api/package.json': { name: 'api', version: '2.0.0-beta.2' },
+    'web/package.json': {
+      name: 'web',
+      optionalDependencies: {
+        api: '^2.0.0-beta.1',
+        remote: 'https://token@private.local',
+        other: '1.0.0+private',
+        custom: 'npm:private',
+      },
+    },
+  });
+  const json = JSON.stringify(shard);
+  expect(json).not.toMatch(/private|token/);
+  const map = dependencyMap([validateShard(JSON.parse(json))]);
+  const api = map.modules.find((m) => m.name === 'api')!;
+  expect(map.dependents(api)[0]).toMatchObject({ requested: '^2.0.0-beta.1', status: 'compatible' });
+  expect(map.impact(api).paths).toHaveLength(1);
+});

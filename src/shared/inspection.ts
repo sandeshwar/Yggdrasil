@@ -45,14 +45,16 @@ export function inspect(index: KnowledgeIndex & Neighbors, path: string): Inspec
       .slice(0, 150);
     if (!item.target && isLocalImport(detail.language, item.specifier))
       issues.push({ title: 'Unresolved import', detail: label, path, line: item.line });
-    if (detail.language !== 'Python' && item.target && seen.has(item.specifier) && !item.typeOnly)
+    if (!item.target || item.typeOnly) continue;
+    const key = JSON.stringify([item.specifier, item.target, item.loader]);
+    if (detail.language !== 'Python' && seen.has(key))
       issues.push({
         title: 'Repeated module',
         detail: 'Check whether separate imports from ' + label + ' are needed.',
         path,
         line: item.line,
       });
-    if (item.target && !item.typeOnly) seen.add(item.specifier);
+    seen.add(key);
   }
   const source = index.readSource(path);
   const own = codeWindows(source);

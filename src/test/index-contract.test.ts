@@ -3,7 +3,7 @@ import fs, { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { MemoryIndex } from '../renderer/browser/memory.js';
-import { checkBoundaries, type BoundaryPolicy } from '../shared/boundaries.js';
+import { checkBoundaries, type BoundaryPolicy, type BoundaryReport } from '../shared/boundaries.js';
 import { dependencyMap, validateShard } from '../shared/catalog.js';
 import { dataflow, isDataflowQuery } from '../shared/dataflow.js';
 import { knowledge, isKnowledgeQuery } from '../shared/knowledge.js';
@@ -312,8 +312,10 @@ it('keeps type-only re-export chains out of both runtime analyses', async () => 
 it.each([
   ["import type Ghost = require('./lib'); import Live = require('./lib');", 'Ghost.run()', 'Live.run()'],
   ["import {Ghost, Live} from './public';", 'Ghost.run()', 'Live.run()'],
+  ["import type * as Ghost from './lib'; import * as Live from './lib';", '(Ghost).run()', '(Live).run()'],
+  ["import type * as Ghost from './lib'; import * as Live from './lib';", 'Ghost!.run()', 'Live!.run()'],
   ["import * as api from './public';", 'api.Ghost.run()', 'api.Live.run()'],
-])('excludes erased namespace aliases in both compiler passes for %s', async (imports, erased, live) => {
+])('excludes erased namespace aliases in both compiler passes for %s %s', async (imports, erased, live) => {
   await checkHosts(
     {
       'lib.ts': 'export function run(){return 1}',
@@ -355,5 +357,207 @@ it('follows ordered Node export conditions and distinguishes a blocked loader fr
         'lib/fallback.js',
         'lib/fallback.js',
       ]),
+  );
+});
+
+it('reports stale text candidates until the next refresh', () => {
+  desktopProject({ 'a.ts': 'console.log("quokka")' }, (db, root) => {
+    const investigate = () => runAnalysis(db, { type: 'investigate', query: 'quokka' });
+    expect(investigate()).toMatchObject({ partial: false, matches: [{ path: 'a.ts' }] });
+    writeFileSync(join(root, 'a.ts'), 'console.log("quokka") // changed');
+    expect(investigate()).toMatchObject({ partial: true, matches: [] });
+    db.refresh();
+    expect(investigate()).toMatchObject({ partial: false, matches: [{ path: 'a.ts' }] });
+  });
+});
+
+it('resolves legacy main directories and respects exact export filenames', async () => {
+  await checkHosts(
+    {
+      'lib/package.json': '{"name":"lib","main":"./sub"}',
+      'lib/sub/index.js': '',
+      'lib/index.js': '',
+      'fallback/package.json': '{"name":"fallback","main":"./absent"}',
+      'fallback/index.js': '',
+      'exact/package.json':
+        '{"name":"exact","exports":{".":"./file","./js":"./file.js","./ts":"./typed.js"}}',
+      'exact/file.js': '',
+      'exact/typed.ts': '',
+      'entry.cts':
+        "require('lib');require('fallback');require('exact');require('exact/js');require('exact/ts');require('./exact/file')",
+    },
+    (index) =>
+      expect(index.detail('entry.cts').imports.map((i) => i.target)).toEqual([
+        'lib/sub/index.js',
+        'fallback/index.js',
+        undefined,
+        'exact/file.js',
+        'exact/typed.ts',
+        'exact/file.js',
+      ]),
+  );
+});
+
+it('only treats value bindings as shadows of require', async () => {
+  await checkHosts(
+    {
+      'lib.js': '',
+      'types.ts': 'export type require = string',
+      'a.cts': "import type {require} from './types';require('./lib')",
+      'b.cts': "import {type require} from './types';require('./lib')",
+      'c.cts': "import {require} from './types';require('./lib')",
+    },
+    (index) => {
+      for (const file of ['a.cts', 'b.cts', 'c.cts'])
+        expect(index.detail(file).imports.some((i) => i.target === 'lib.js')).toBe(file !== 'c.cts');
+    },
+  );
+});
+
+it('reports repeated imports only within the same loader and resolved target', async () => {
+  await checkHosts(
+    {
+      'dual/package.json': '{"name":"dual","exports":{"import":"./client.mts","require":"./server.cts"}}',
+      'dual/client.mts': '',
+      'dual/server.cts': '',
+      'entry.ts': "import server = require('dual');\nimport {one} from 'dual';\nimport {two} from 'dual';",
+    },
+    (index) =>
+      expect(
+        runAnalysis(index, { type: 'inspect', path: 'entry.ts' }).issues.filter(
+          (i) => i.title === 'Repeated module',
+        ),
+      ).toMatchObject([{ line: 3 }]),
+  );
+});
+
+it.each([true, false])(
+  'excludes a type-only wildcard from runtime edges (value sibling %s)',
+  async (sibling) => {
+    await checkHosts(
+      {
+        'lib.ts': 'export function ghost(){return 1};export function live(){return 2}',
+        'barrel.ts': "export type * from './lib';" + (sibling ? "export {live} from './lib'" : ''),
+        'entry.ts': "import {ghost,live} from './barrel';\nexport function test(){return [ghost(),live()]}",
+      },
+      (index) => {
+        for (const semantic of [true, false]) {
+          const graph = knowledge(index, { type: 'knowledge', path: 'entry.ts', semantic });
+          expect(graph.edges.filter((e) => e.kind === 'calls').map((e) => e.label)).toEqual(
+            sibling ? ['live'] : [],
+          );
+        }
+        const flow = dataflow(index, { type: 'dataflow', path: 'entry.ts' });
+        expect(flow.edges.filter((e) => e.kind === 'result').map((e) => flow.nodes[e.to].label)).toEqual(
+          sibling ? ['live()'] : [],
+        );
+      },
+    );
+  },
+);
+
+it('checks runtime boundaries through ambient require declarations and respects local loaders', async () => {
+  const files = {
+    'db/file.js': 'module.exports = 1',
+    'mock.cts': 'export = (path:string) => path',
+    'src/fn.cts': "declare function require(path:string): unknown; require('../db/file')",
+    'src/var.cts': "declare const require: (path:string) => unknown; require('../db/file')",
+    'src/alias.cts': "import require = require('../mock'); require('../db/file')",
+    'src/param.cts': "function run({require}) { require('../db/file') }",
+  };
+  const verify = (report: BoundaryReport) => {
+    expect(report.partial).toBe(false);
+    expect(report.findings.map((item) => item.from).sort()).toEqual(['src/fn.cts', 'src/var.cts']);
+  };
+  desktopProject(files, (index) =>
+    verify(checkBoundaries(index.sources(''), index.resolvedImports(), policy)),
+  );
+  verify((await browserProject(files)).execute({ type: 'boundaries', policy }) as BoundaryReport);
+});
+
+it('uses the nested package main for legacy directory subpaths', async () => {
+  await checkHosts(
+    {
+      'pkg/package.json': '{"name":"pkg"}',
+      'pkg/util/package.json': '{"main":"./impl"}',
+      'pkg/util/impl/index.js': '',
+      'pkg/util/index.js': '',
+      'entry.cjs': "require('pkg/util'); require('./pkg/util')",
+    },
+    (index) =>
+      expect(index.detail('entry.cjs').imports.map((i) => i.target)).toEqual([
+        'pkg/util/impl/index.js',
+        'pkg/util/impl/index.js',
+      ]),
+  );
+});
+
+it('keeps directory mains inside the package and prefers a runtime index over declarations', async () => {
+  await checkHosts(
+    {
+      'pkg/package.json': '{"name":"pkg","main":"."}',
+      'pkg/index.js': '',
+      'pkg.js': '',
+      'fallback/package.json': '{"name":"fallback","main":"absent","types":"./types.d.ts"}',
+      'fallback/types.d.ts': '',
+      'fallback/index.js': '',
+      'lib/package.json': '{"name":"lib","exports":"./index.js"}',
+      'lib/index.js': '',
+      'entry.cjs': "require('pkg'); require('fallback'); require('lib/'); require('lib')",
+    },
+    (index) =>
+      expect(index.detail('entry.cjs').imports.map((i) => i.target)).toEqual([
+        'pkg/index.js',
+        'fallback/index.js',
+        undefined,
+        'lib/index.js',
+      ]),
+  );
+});
+
+it.each([
+  ["export type * from './a'; export * from './b'", 'b.ts'],
+  ["export * from './b'; export type * from './a'", 'b.ts'],
+  ["export type * from './b'; export * from './b'", 'b.ts'],
+  ["export * from './a'; export * from './b'", undefined],
+  ["export * from './b'; export * from './a'", undefined],
+  ["export * from './a'; export * from './b'; export {run} from './b'", 'b.ts'],
+  ["export * from './a'; export * from './b'; export {other as run} from './c'", 'c.ts'],
+  ["export * from './b'; export * from './same'", 'b.ts'],
+  ["export * from './a'; export * from './b'; import {other} from './c'; export {other as run}", 'c.ts'],
+  ["export {run} from './mixed'", 'b.ts'],
+  ["export * from './mixed'", 'b.ts'],
+  ["import './a'; export * from './forward'; export * from './b'", undefined],
+  ["export * from './a'; export * from './b'; export function run(){return 4}", 'barrel.ts'],
+])('resolves only unique runtime wildcard targets for %s', async (barrel, target) => {
+  await checkHosts(
+    {
+      'a.ts': 'export function run(){return 1}',
+      'b.ts': 'export function run(){return 2}',
+      'c.ts': 'export function other(){return 3}',
+      'same.ts': "export {run} from './b'",
+      'mixed.ts': "export type * from './a'; export * from './b'",
+      'forward.ts': "export {run} from './conflict'",
+      'conflict.ts': "export * from './a'; export * from './b'",
+      'types.ts': 'export interface Options { flag: boolean }',
+      'barrel.ts': "export type * from './types';" + barrel,
+      'entry.ts':
+        "import {run as invoke, type Options} from './barrel'; import * as api from './barrel'; export function probe(opts: Options){return [invoke(),api.run()]}",
+    },
+    (index) => {
+      const expected = target ? [target, target] : [];
+      for (const semantic of [true, false]) {
+        const graph = knowledge(index, { type: 'knowledge', path: 'entry.ts', semantic });
+        const paths = (kind: string) =>
+          graph.edges.filter((e) => e.kind === kind).map((e) => graph.nodes.find((n) => n.id === e.to)?.path);
+        if (semantic) expect(paths('types')).toContain('types.ts');
+        expect(paths('calls')).toEqual(expected);
+        if (!target) expect(graph.unresolved.map((s) => s.label)).toEqual(['invoke', 'api.run']);
+      }
+      const graph = dataflow(index, { type: 'dataflow', path: 'entry.ts' });
+      expect(graph.edges.filter((e) => e.kind === 'result').map((e) => graph.nodes[e.from].path)).toEqual(
+        expected,
+      );
+    },
   );
 });

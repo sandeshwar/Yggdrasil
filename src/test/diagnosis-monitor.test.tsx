@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantBridge } from '../shared/assistant';
 import type { Diagnosis, LabBridge } from '../shared/diagnosis';
 import type { IndexStatus, Workspace } from '../shared/platform';
+import type { RepoInfo } from '../shared/repositories';
 import { diagnosisEditor, type Editor } from '../renderer/assistant/diagnosisEditor';
 import { DiagnosisPanel } from '../renderer/assistant/Diagnosis';
 
@@ -14,7 +15,14 @@ const workspace: Workspace = {
   summary: { files: 2, symbols: 1, edges: 1, skipped: 0, updated: 1, languages: [] },
 };
 const primary = { alias: 'r0', name: 'Shop', files: 2 };
-const library = { alias: 'r1', name: 'Library', files: 3 };
+const library = {
+  alias: 'r1',
+  name: 'Library',
+  files: 3,
+  packageName: 'prices',
+  entry: 'price.js',
+  verificationEntry: 'price.js',
+};
 const initial = 'export const price = 3';
 const updated = 'export const price = 4';
 const query = { repo: 'r1', path: 'price.ts', line: 1 };
@@ -143,7 +151,8 @@ it('expires a primary verdict when a linked package mapping changes, even outsid
   lab.list.mockResolvedValueOnce([primary, { ...library, files: 4 }]);
   await update();
   expect(apply).toBeEnabled();
-  lab.list.mockResolvedValueOnce([primary, { ...library, packageName: 'prices', entry: 'price.js' }]);
+  // Navigation still suggests price.js after exports blocks the package root.
+  lab.list.mockResolvedValueOnce([primary, { ...library, verificationEntry: undefined }]);
   await update();
   expect(apply).toBeDisabled();
   expect(screen.getByText('Run isolated check')).toBeDisabled();
@@ -164,7 +173,14 @@ it('keeps Apply enabled after project preflight errors and declined confirmation
 it('blocks Apply after an interrupted project check until a passing rerun', async () => {
   const { lab, bridge, check, apply } = await projectPanel();
   const passed = { status: 'passed' as const, code: 0, truncated: false, output: 'ok' };
-  const result = { image: 'fixture', suite: 'node' as const, count: 1, before: passed, after: passed };
+  const result = {
+    image: 'fixture',
+    suite: 'node' as const,
+    count: 1,
+    excluded: 2,
+    before: passed,
+    after: passed,
+  };
   lab.checkProject
     .mockResolvedValueOnce(result)
     .mockResolvedValueOnce({ interrupted: 'Project check exceeded the log limit.' })
@@ -174,6 +190,7 @@ it('blocks Apply after an interrupted project check until a passing rerun', asyn
 
   await check();
   expect(screen.getByText(/Proposal · passed/)).toBeInTheDocument();
+  expect(screen.getByText(/Excluded indexed files or folders: 2/)).toBeInTheDocument();
   await check();
   expect(screen.getByRole('alert')).toHaveTextContent(/log limit/);
   expect(screen.queryByText(/Proposal · passed/)).toBeNull();
@@ -257,7 +274,7 @@ describe('Auri linked source updates', () => {
   it('ignores obsolete reads and disables stale preview use after external unlink', async () => {
     const { lab, update } = await panel();
     let finish!: (value: string[]) => void;
-    let older!: (value: (typeof library)[]) => void;
+    let older!: (value: RepoInfo[]) => void;
     lab.source.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -384,6 +401,62 @@ describe('diagnosis editor transitions', () => {
       expect(screen.queryByText('Original probe failed')).toBeNull();
     },
   );
+
+  it('preserves local check edits across proposal revisions without sharing them with repair', async () => {
+    const { lab } = await panel();
+    selectDraft();
+    const shared = "import {price} from 'r1/price'; assert(price === 4);";
+    const local = shared + ' assert(price > 0); // local-only';
+    const change = {
+      path: 'r1/price.ts',
+      revision: updated,
+      reason: 'price',
+      diff: { rows: [], additions: 1, deletions: 1, truncated: false },
+    };
+    const result = { summary: 'price', evidence: [], checks: [], plan: { id: 'one', changes: [change] } };
+    lab.diagnose.mockResolvedValue(result);
+    const verified = {
+      before: { status: 'failed' as const, message: 'reproduced', diagnostics: [] },
+      after: { status: 'passed' as const, message: 'fixed', diagnostics: [] },
+    };
+    lab.verify.mockResolvedValue(verified);
+    fireEvent.change(screen.getByLabelText('Regression probe'), { target: { value: shared } });
+    fireEvent.click(screen.getByText(/Review local changes/));
+    const check = await screen.findByLabelText('Local check');
+    expect(check).toHaveValue(shared);
+    fireEvent.click(screen.getByText('Run isolated check'));
+    await screen.findByText(/The check reproduced the bug/);
+    const apply = () => screen.getByText('Apply verified changes…');
+    expect(apply()).toBeEnabled();
+    fireEvent.change(check, { target: { value: local } });
+    expect(apply()).toBeDisabled();
+    fireEvent.click(screen.getByText('Edit proposal locally'));
+    expect(screen.getByLabelText('Regression probe')).toHaveValue(shared);
+    fireEvent.change(draft(), { target: { value: updated + ';' } });
+    fireEvent.click(screen.getByText(/Review local changes/));
+    expect(await screen.findByLabelText('Local check')).toHaveValue(local);
+    expect(apply()).toBeDisabled();
+    fireEvent.click(screen.getByText('Run isolated check'));
+    await screen.findByText(/The check reproduced the bug/);
+    expect(lab.verify).toHaveBeenLastCalledWith('one', local);
+    fireEvent.click(screen.getByText('Revise investigation'));
+    lab.diagnose.mockResolvedValueOnce({
+      ...result,
+      repair: { baseline: verified.before, attempts: [], verified },
+    });
+    fireEvent.click(screen.getByText('Run repair loop'));
+    const fixed = await screen.findByLabelText('Local check');
+    expect(fixed).toHaveValue(shared);
+    expect(fixed).toHaveAttribute('readonly');
+    expect(lab.diagnose.mock.lastCall?.[0].repair?.probe).toBe(shared);
+    expect(JSON.stringify(lab.diagnose.mock.calls)).not.toContain('local-only');
+    fireEvent.click(screen.getByText('Edit proposal locally'));
+    fireEvent.click(screen.getByText(/Review local changes/));
+    expect(await screen.findByLabelText('Local check')).toHaveValue(local);
+    fireEvent.click(screen.getByText('Replace local check with regression probe'));
+    expect(screen.getByLabelText('Local check')).toHaveValue(shared);
+    expect(apply()).toBeDisabled();
+  });
 
   it('clears verification on edit and ignores late verdicts for the previous plan', () => {
     const file = { repo: 'r0', path: 'price.ts', start: 1, text: initial, editable: true, index: 1 };

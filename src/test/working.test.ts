@@ -236,6 +236,35 @@ describe('working changes', { timeout: 20000 }, () => {
     expect(existsSync(join(root, 'ran.txt'))).toBe(false);
   });
 
+  it('detects type-only changes on clauses and individual named exports in both review modes', () => {
+    const file = 'public.ts';
+    save('lib.ts', 'export class Price {}');
+    const before = [
+      "export { Price as a } from './lib';",
+      "export type { Price as b } from './lib';",
+      "export { Price as c, type Price as d, Price as same } from './lib';",
+    ];
+    const after = [
+      "export type { Price as a } from './lib';",
+      "export { Price as b } from './lib';",
+      "export { type Price as c, Price as d, Price as same } from './lib';",
+    ];
+    save(file, before.join('\n'));
+    commit();
+    save(file, after.join('\n'));
+    index.refresh();
+    const expected = ['a', 'b', 'c', 'd'].map((name, i) => ({
+      kind: 'Export',
+      name,
+      line: Math.min(i + 1, 3),
+      change: 'changed',
+      detail: i % 2 ? 'Export is no longer type-only' : 'Export is now type-only',
+    }));
+    expect(patch(summary('unstaged'), file).contracts).toEqual(expected);
+    commit();
+    expect(review(root, index, { type: 'review', path: file }).patch?.contracts).toEqual(expected);
+  });
+
   it('recognizes exported bindings through nested destructuring and reports genuine removals', () => {
     const path = 'orders.ts';
     save(path, 'export const total=10, value=1, first=0, rest=[], gone=1;');
@@ -386,4 +415,35 @@ it('limits contract analysis and reports partial data rather than fabricated rem
   const changes = contractChanges(file, declarations, '');
   expect(changes.contractsLimited).toBe(true);
   expect(changes.contracts).toHaveLength(60);
+});
+
+it('tracks explicitly type-only local bindings through export lists and aliases', () => {
+  const file = {
+    path: 'api.ts',
+    status: 'M' as const,
+    additions: 1,
+    deletions: 1,
+    binary: false,
+    indexed: true,
+    modeChanged: false,
+  };
+  const before = "import { Price as P } from './lib'; export { P as publicPrice };";
+  const after = "import { type Price as P } from './lib'; export { P as publicPrice };";
+  expect(contractChanges(file, before, after).contracts).toMatchObject([
+    { name: 'publicPrice', change: 'changed', detail: 'Export is now type-only' },
+  ]);
+  expect(
+    contractChanges(file, 'export interface Price {}', 'interface Price {} export { Price };').contracts,
+  ).toEqual([]);
+  expect(
+    contractChanges(file, 'interface Price {} const Price = 1; export { Price };', 'export const Price = 1;')
+      .contracts,
+  ).toEqual([]);
+  expect(
+    contractChanges(
+      file,
+      "type Price = number; export { Price } from './lib';",
+      "export { Price } from './lib';",
+    ).contracts,
+  ).toEqual([]);
 });

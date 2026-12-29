@@ -1,5 +1,14 @@
 import type { Session } from '../session.js';
 import type { Repositories } from './repositories.js';
+import { samePackageMappings } from '../../shared/repositories.js';
+
+// A different worker can commit without advancing this session's local
+// revision. Query each participating cache after an asynchronous wait, then
+// repeat the synchronous revision and file checks before using the result.
+export async function checkGenerations(primary: Session, snapshots: readonly { session: Session }[] = []) {
+  const sessions = new Set([primary, ...snapshots.map(({ session }) => session)]);
+  await Promise.all([...sessions].map((session) => session.checkGeneration?.()));
+}
 
 // Keep the original session as well as its counter. A replacement worker can
 // have the same revision, and idle reconciliations do not advance the counter.
@@ -27,13 +36,7 @@ export function pinRepositories(repos: Repositories, aliases?: string[]) {
   // checkout acquiring a duplicate package name.
   function checkRevision() {
     const current = repos.list({ forVerification: true });
-    if (
-      current.length !== listed.length ||
-      listed.some(({ alias, packageName, entry }) => {
-        const item = current.find((repo) => repo.alias === alias);
-        return !item || item.packageName !== packageName || item.entry !== entry;
-      })
-    )
+    if (!samePackageMappings(listed, current))
       throw new Error('Package resolution changed. Review the source again.');
     for (const check of checks) check();
   }

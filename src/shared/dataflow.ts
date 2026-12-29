@@ -43,7 +43,10 @@ export type ValueEdge = Position & {
   /** The exact call site allows argument and result traversal to be paired. */
   site?: number;
   /** Static field access through an object, array or destructured binding. */
-  field?: { action: 'put' | 'take'; key: string };
+  field?:
+    | { action: 'put' | 'take'; key: string }
+    | { action: 'putFrom'; minimum: number }
+    | { action: 'slice'; start: number };
 };
 export type DataflowResult = {
   version: 1;

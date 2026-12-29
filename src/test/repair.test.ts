@@ -11,7 +11,7 @@ import type { Session } from '../main/session.js';
 import type { DiagnosisRequest } from '../shared/diagnosis.js';
 import type { VerificationFile } from '../shared/verification.js';
 import * as projects from '../main/assistant/projectChecks.js';
-import { containerArgs, eligible, projectChecks } from '../main/assistant/projectChecks.js';
+import { containerArgs, eligible, projectChecks, projectSnapshot } from '../main/assistant/projectChecks.js';
 import type { Change } from '../main/assistant/edits.js';
 
 // The verification engine runs for real. Bypass only the compiled worker entry
@@ -424,7 +424,14 @@ describe('isolated project checks', () => {
     const { plan } = await assistant.diagnose(req);
     const id = plan!.id;
     const passed = { status: 'passed' as const, code: 0, truncated: false, output: 'ok' };
-    const result = { image: 'fixture', suite: 'node' as const, count: 1, before: passed, after: passed };
+    const result = {
+      image: 'fixture',
+      suite: 'node' as const,
+      count: 1,
+      excluded: 0,
+      before: passed,
+      after: passed,
+    };
     vi.spyOn(projects, 'projectChecks')
       .mockResolvedValueOnce(result)
       .mockImplementationOnce(async (_session, _changes, _image, _suite, _signal, consent) => {
@@ -458,7 +465,7 @@ describe('isolated project checks', () => {
     const { plan } = await assistant.diagnose(req);
     const id = plan!.id;
     const after = { status: 'failed' as const, code: 1, truncated: false, output: 'fail' };
-    const result = { image: 'fixture', suite: 'node' as const, count: 1, before: after, after };
+    const result = { image: 'fixture', suite: 'node' as const, count: 1, excluded: 0, before: after, after };
     run
       .mockResolvedValueOnce(result)
       .mockResolvedValueOnce(null)
@@ -470,6 +477,57 @@ describe('isolated project checks', () => {
     expect(confirm).not.toHaveBeenCalled();
     await assistant.checkProject(id, 'node:24', 'node', permission);
     expect(await assistant.write(id, false)).toBe(true);
+  });
+  it('keeps tokenizer tests and tokenization folders in both snapshots without reading credential files', async () => {
+    const source: Record<string, string> = {
+      'parser.test.js': '// passing test',
+      'tokenizer.test.js': 'throw new Error("regression")',
+      'tokenization/tokenize.ts': 'export const split = (s: string) => s.split(" ");',
+    };
+    const excluded = [
+      'credentials.json',
+      'accessToken.json',
+      'auth-token.js',
+      'tokenizer.secret.js',
+      'tokenizer-token.ts',
+      'token.json',
+    ];
+    const read: string[] = [];
+    const session = {
+      query: async (q: { type: string; dir: string; path: string }) => {
+        if (q.type === 'list') {
+          if (q.dir === 'tokenization') return [{ path: 'tokenization/tokenize.ts' }];
+          if (q.dir) throw new Error('Read excluded directory');
+          return [
+            ...['parser.test.js', 'tokenizer.test.js', ...excluded].map((path) => ({ path })),
+            { directory: true, path: 'tokenization' },
+            { directory: true, path: 'secrets' },
+          ];
+        }
+        read.push(q.path);
+        return [source[q.path]];
+      },
+    } as unknown as Session;
+    const result = await projectSnapshot(session, [], new AbortController().signal);
+    expect(read).toEqual(Object.keys(source));
+    expect(Object.fromEntries(result.before)).toEqual(source);
+    expect(result.after).toEqual(result.before);
+    expect(result.excluded).toBe(excluded.length + 1);
+  });
+  it('checks the 50,000 line snapshot limit on a short final page and the proposal', async () => {
+    let count = 50000;
+    const session = {
+      query: async (q: { type: string; start: number; count: number }) =>
+        q.type === 'list' ? [{ path: 'large.js' }] : Array(Math.min(q.count, count - q.start + 1)).fill('a'),
+    } as unknown as Session;
+    const run = (changes: Parameters<typeof projectSnapshot>[1] = []) =>
+      projectSnapshot(session, changes, new AbortController().signal);
+    const { before } = await run();
+    const text = before[0][1];
+    expect(text.split('\n')).toHaveLength(count);
+    await expect(run([{ file: 'large.js', before: text, after: text + '\nb' }])).rejects.toThrow(/50,000/);
+    count++;
+    await expect(run()).rejects.toThrow(/50,000/);
   });
   it('limits file selection and Docker arguments', () => {
     for (const name of [

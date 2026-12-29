@@ -38,10 +38,6 @@ export function Recorded({
   const [live, listen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const job = useRef<Job>();
-  // Automatic refresh replaces the workspace object while a local import
-  // can be pending. Manual workspace changes remount the viewer.
-  const currentSession = useRef(session);
-  currentSession.current = session;
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState('');
   const [capture, setCapture] = useState(() => captures.get(session));
@@ -58,8 +54,8 @@ export function Recorded({
   useEffect(() => stop, [stop]);
 
   function save(next?: Capture) {
-    if (next) captures.set(currentSession.current, next);
-    else captures.delete(currentSession.current);
+    if (next) captures.set(session, next);
+    else captures.delete(session);
     setCapture(next);
   }
   function load(file: File) {
@@ -181,7 +177,7 @@ export function Recorded({
             listen(false);
           }}
           clear={() => {
-            if (captures.get(currentSession.current)?.live) save();
+            if (captures.get(session)?.live) save();
           }}
         />
       )}

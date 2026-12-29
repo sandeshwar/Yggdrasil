@@ -4,7 +4,8 @@ import { codeWindows } from './inspection.js';
 
 export type InvestigationQuery = { type: 'investigate'; query: string };
 export interface ResearchIndex {
-  search(mode: SearchMode, query: string, limit: number): Hit[];
+  summary?(): { warnings?: string[] };
+  search(mode: SearchMode, query: string, limit: number, dir?: string, onIncomplete?: () => void): Hit[];
   detail(path: string): Detail;
   readSource(path: string): string;
 }
@@ -58,13 +59,15 @@ export function investigate(index: ResearchIndex, query: string): Investigation 
     imports: [],
     duplicates: [],
     scanned: 0,
-    partial: false,
+    partial: !!index.summary?.().warnings?.length,
   };
   const ranked = new Map<string, { lead: Lead; best: number; weights: Map<string, number> }>();
   for (const term of terms) {
     const key = term.toLowerCase();
     for (const mode of ['symbols', 'files', 'text'] as const) {
-      const hits = index.search(mode, term, 41);
+      const hits = index.search(mode, term, 41, '', () => {
+        result.partial = true;
+      });
       if (hits.length > 40) result.partial = true;
       for (const hit of hits.slice(0, 40)) {
         const { path, line, label } = hit;
@@ -187,7 +190,9 @@ export function investigationBrief(data: Investigation) {
   return [
     'Feature investigation · ' + data.terms.join(' / '),
     'Ranked literal matches and static imports. Confirm behavior and test coverage separately.',
-    ...(data.partial ? ['Results limited by search, graph or source budgets.'] : []),
+    ...(data.partial
+      ? ['Results may be incomplete due to index warnings, unavailable source or analysis limits.']
+      : []),
     '',
     'Matches',
     ...rows(data.matches),

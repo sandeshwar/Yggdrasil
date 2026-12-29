@@ -3,12 +3,14 @@ import { Worker } from 'node:worker_threads';
 import type { IndexStatus, Progress, Query, Workspace, Project, Results } from '../shared/platform.js';
 import { validate } from './validation.js';
 
+// Internal worker request, never accepted by the public query validator.
+export type WorkerQuery = Query | { type: 'checkGeneration' };
 type Pending = {
   started: number;
   resolve: (value: unknown) => void;
   reject: (e: Error) => void;
   timer?: ReturnType<typeof setTimeout>;
-  query: Query | null;
+  query: WorkerQuery | null;
   hints?: string[];
 };
 
@@ -77,7 +79,7 @@ export class Session {
       workerData: { root, dbPath, profileKey, signal: this.flag, continuous: !!onUpdate },
       resourceLimits: { maxOldGenerationSizeMb: 1536, stackSizeMb: 8 },
     });
-    this.worker.on('message', ({ id, progress, error, result, monitor, dirty }) => {
+    this.worker.on('message', ({ id, progress, error, result, monitor, dirty, stale }) => {
       if (this.closed) return;
       // A queued scan can report its old setting after the user has paused.
       if (monitor && (this.requested === undefined || monitor.enabled === this.requested))
@@ -101,7 +103,7 @@ export class Session {
       this.metrics.observe(!entry.query, performance.now() - entry.started, !!error);
       // Advance before dispatching the next queued read. A no-op reconciliation
       // has no result, while a failed scan may have changed the index.
-      if (!entry.query && (result || error)) this.revision++;
+      if (stale || (!entry.query && (result || error))) this.revision++;
       if (error) entry.reject(new Error(error));
       else entry.resolve(result);
       this.dispatchNext();
@@ -110,7 +112,7 @@ export class Session {
     this.worker.once('exit', () => this.close('Index stopped. Reopen the workspace.'));
   }
 
-  private call<T>(query: Query | null, hints?: string[]): Promise<T> {
+  private call<T>(query: WorkerQuery | null, hints?: string[]): Promise<T> {
     if (this.closed) return Promise.reject(new Error('Index offline. Reopen the workspace.'));
     if (this.pending.size >= 128) return Promise.reject(new Error('Index busy. Please retry.'));
     const id = ++this.serial;
@@ -145,6 +147,10 @@ export class Session {
   async load(): Promise<Workspace> {
     const data = await this.call<Pick<Workspace, 'summary' | 'entry'>>(null);
     return { ...this.project, ...data };
+  }
+
+  checkGeneration() {
+    return this.call<void>({ type: 'checkGeneration' });
   }
 
   query(q: unknown) {

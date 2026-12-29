@@ -114,6 +114,15 @@ describe('navigation', () => {
       { file: '/Test App/@vue/foo bar.ts', line: 42 },
     ]);
   });
+  it('preserves scoped relative paths and anonymous Firefox locations', () => {
+    expect(
+      parseFrames('@acme/pay.ts:4:7\n@https://shop.example/src/pay.ts:3:8\ncheckout@file:///src/foo.ts:2'),
+    ).toEqual([
+      { file: '@acme/pay.ts', line: 4 },
+      { file: 'https://shop.example/src/pay.ts', line: 3 },
+      { file: '/src/foo.ts', line: 2 },
+    ]);
+  });
   it('extracts JavaScript, Java, Python, Windows and Go locations in order', () => {
     const sample = [
       '    at method (file:///tmp/src/main.ts:49:16)',

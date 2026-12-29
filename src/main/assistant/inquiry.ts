@@ -91,7 +91,10 @@ export async function inquire(
         { role: 'user', content: JSON.stringify(body) },
       ],
       signal,
-      checkRevision,
+      async () => {
+        await session.checkGeneration?.();
+        checkRevision();
+      },
     );
     signal.throwIfAborted();
     checkRevision();

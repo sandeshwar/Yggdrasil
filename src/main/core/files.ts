@@ -34,6 +34,12 @@ export function signature(stat: fs.Stats): string {
 
 /** Never use a renderer-supplied path directly. Call only for a database row or discovered file. */
 export function readText(root: string, relative: string, expected?: string): string {
+  return readSourceFile(root, relative, expected).text;
+}
+
+// Debugger checksums cover the original bytes, including a possible UTF-8 BOM.
+// Both representations must come from the same validated file descriptor.
+export function readSourceFile(root: string, relative: string, expected?: string) {
   const absolute = checkedPath(root, relative);
   const fd = fs.openSync(
     absolute,
@@ -56,7 +62,7 @@ export function readText(root: string, relative: string, expected?: string): str
       offset += bytesRead;
     }
     if (signature(fs.fstatSync(fd)) !== signature(stat)) throw new Error('File changed during read.');
-    return decodeSource(buffer);
+    return { text: decodeSource(buffer), bytes: buffer };
   } finally {
     fs.closeSync(fd);
   }

@@ -75,7 +75,7 @@ export function publicRange(input: unknown) {
   if (!text(input)) return '';
   const raw = input.replace(/^workspace:/, '').trim();
   if (input.startsWith('workspace:') && ['*', '^', '~'].includes(raw)) return 'workspace:' + raw;
-  return raw && /^[\d<>=~^.xX*|\s-]+$/.test(raw) && semver.validRange(raw)
+  return raw && /^[\dA-Za-z<>=~^.*| -]+$/.test(raw) && semver.validRange(raw)
     ? input.startsWith('workspace:')
       ? 'workspace:' + raw
       : raw

@@ -7,6 +7,7 @@ import {
   type Observation,
 } from '../../shared/assistant.js';
 import { completion, validateSource } from './transport.js';
+import { replacementLength, revisionLength } from '../../shared/diagnosis.js';
 import { validate } from '../validation.js';
 export { completion };
 
@@ -111,7 +112,17 @@ export function parseAnswer(content: string): {
   };
   const answer = obj.answer;
   if (!obj.edit) return { answer, findings, ...extra };
-  const { before, after, reason } = obj.edit;
+  const edit = parseProposal(obj.edit);
+  if (!edit) return { answer, findings, ...extra, note: 'An incomplete or unsafe suggestion was discarded.' };
+  return { answer, findings, ...extra, edit };
+}
+
+export function parseProposal(
+  value: unknown,
+  kind: 'fragment' | 'revision' = 'fragment',
+): Proposal | undefined {
+  if (!value || typeof value !== 'object') return;
+  const { before, after, reason } = value as Partial<Proposal>;
   if (
     typeof before !== 'string' ||
     typeof after !== 'string' ||
@@ -119,14 +130,14 @@ export function parseAnswer(content: string): {
     !reason.trim() ||
     !before.trim() ||
     before.length > 12000 ||
-    after.length > 16000 ||
+    after.length > (kind === 'revision' ? revisionLength : replacementLength) ||
     before === after ||
     /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(before + after)
   )
-    return { answer, findings, ...extra, note: 'An incomplete or unsafe suggestion was discarded.' };
-  return { answer, findings, ...extra, edit: { before, after, reason: reason.slice(0, 1000) } };
+    return;
+  return { before, after, reason: reason.slice(0, 1000) };
 }
-export async function askProvider(req: ModelRequest, signal: AbortSignal, beforeSend?: () => void) {
+export async function askProvider(req: ModelRequest, signal: AbortSignal, beforeSend?: () => Promise<void>) {
   const url = validateRequest(req);
   const messages = [
     { role: 'system', content: systemPrompt },

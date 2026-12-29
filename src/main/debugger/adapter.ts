@@ -109,6 +109,7 @@ export class AdapterTarget {
           if (caps.supportsConfigurationDoneRequest === true) await socket.send('configurationDone');
         }),
       ]);
+      if (this.closed) throw new Error('Debugger disconnected.');
       this.publish({ status: 'attached' });
       const first = this.earlyStop;
       this.earlyStop = undefined;
@@ -144,12 +145,14 @@ export class AdapterTarget {
     if (event === 'terminated' || event === 'exited') return this.close('The debug session ended.');
     if (event === 'breakpoint' && object(body.breakpoint) && validId(body.breakpoint.id)) {
       const result = body.breakpoint;
-      const point = this.points.find((p) => p.id === result.id);
+      const id = body.breakpoint.id;
+      const bound =
+        body.reason !== 'removed' && result.verified === true && validLine(result.line)
+          ? result.line
+          : undefined;
+      const point = this.points.find((p) => p.id === id);
       if (point) {
-        point.bound =
-          body.reason !== 'removed' && result.verified === true && validLine(result.line)
-            ? result.line
-            : undefined;
+        point.bound = bound;
         this.publish();
       }
     }
@@ -160,7 +163,8 @@ export class AdapterTarget {
       return;
     }
     if (event === 'continued') {
-      if (body.allThreadsContinued === false && validId(body.threadId)) this.releaseThread(body.threadId);
+      // Unlike a continue response, an event defaults to just its named thread.
+      if (body.allThreadsContinued !== true && validId(body.threadId)) this.releaseThread(body.threadId);
       else this.running();
     }
     if (event === 'stopped') {
@@ -319,11 +323,11 @@ export class AdapterTarget {
         case 'stepOut': {
           if (!pause?.threads || req.stop !== pause.id) throw new Error(stale);
           const selected = this.threads[pause.threads.selected];
-          const result = await this.socket.send(methods[req.kind], { threadId: selected.id });
-          if (seq === this.sequence) {
+          await this.socket.send(methods[req.kind], { threadId: selected.id }, (result) => {
+            if (seq !== this.sequence) return;
             if (result.allThreadsContinued === false) this.releaseThread(selected.id);
             else this.running();
-          }
+          });
           return;
         }
         case 'add':
@@ -348,10 +352,17 @@ export class AdapterTarget {
     // DAP replaces the complete set for this file on every request.
     const lines = prior.map((p) => p.line).filter((n) => n !== line);
     if (kind === 'add') lines.push(line);
-    const reply = await this.socket!.send('setBreakpoints', {
-      source: { path: join(this.project.root, path) },
-      breakpoints: lines.map((line) => ({ line })),
-    });
+    await this.socket!.send(
+      'setBreakpoints',
+      {
+        source: { path: join(this.project.root, path) },
+        breakpoints: lines.map((line) => ({ line })),
+      },
+      (reply) => this.replaceBreakpoints(path, lines, reply),
+    );
+  }
+
+  private replaceBreakpoints(path: string, lines: number[], reply: Body) {
     const rows = reply.breakpoints;
     if (!Array.isArray(rows) || rows.length !== lines.length || !rows.every(object)) {
       this.close('Unexpected breakpoint response. Check the adapter before reconnecting.');
@@ -361,7 +372,8 @@ export class AdapterTarget {
     for (const [index, n] of lines.entries()) {
       const row = rows[index];
       const bound = row.verified === true ? (validLine(row.line) ? row.line : n) : undefined;
-      this.points.push({ path, line: n, bound, id: validId(row.id) ? row.id : undefined });
+      const id = validId(row.id) ? row.id : undefined;
+      this.points.push({ path, line: n, bound, id });
     }
     this.publish();
   }

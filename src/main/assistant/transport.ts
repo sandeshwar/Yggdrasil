@@ -35,7 +35,7 @@ async function request(
   source: ModelSource,
   signal: AbortSignal,
   body?: string,
-  beforeSend?: () => void,
+  beforeSend?: () => Promise<void>,
 ) {
   const listing = body === undefined;
   const headers: Record<string, string> = {};
@@ -56,7 +56,8 @@ async function request(
   }
   // Token renewal can yield after the evidence was collected.
   signal.throwIfAborted();
-  beforeSend?.();
+  if (beforeSend) await beforeSend();
+  signal.throwIfAborted();
   let response: Response;
   try {
     response = await fetch(url, {
@@ -154,7 +155,7 @@ type ResponseOutput = {
   status?: string;
   error?: unknown;
   output_text?: string;
-  output?: { type?: string; role?: string; content?: TextBlock[] }[];
+  output?: { type?: string; role?: string; status?: string; content?: TextBlock[] }[];
 };
 function textBlocks(blocks: TextBlock[], type: string) {
   return blocks
@@ -163,12 +164,16 @@ function textBlocks(blocks: TextBlock[], type: string) {
     .join('');
 }
 function responseText(result: ResponseOutput) {
-  if (result?.error || (result?.status && result.status !== 'completed')) throw new Error();
-  if (typeof result?.output_text === 'string') return result.output_text;
-  const blocks = result?.output
-    ?.filter((m) => m?.type === 'message' && (!m.role || m.role === 'assistant'))
-    .flatMap((m) => m.content ?? []);
-  return textBlocks(blocks ?? [], 'output_text');
+  if (result.error || (result.status !== undefined && result.status !== 'completed')) throw new Error();
+  const messages =
+    result.output?.filter((m) => m?.type === 'message' && (!m.role || m.role === 'assistant')) ?? [];
+  // Aggregated text can include an unfinished output item.
+  if (messages.some((m) => m.status !== undefined && m.status !== 'completed')) throw new Error();
+  if (typeof result.output_text === 'string') return result.output_text;
+  return textBlocks(
+    messages.flatMap((m) => m.content ?? []),
+    'output_text',
+  );
 }
 
 // Do not interpret partial streamed text as a proposed edit.
@@ -194,7 +199,7 @@ export async function completion(
   req: Connection,
   messages: { role: string; content: string }[],
   signal: AbortSignal,
-  beforeSend?: () => void,
+  beforeSend?: () => Promise<void>,
 ) {
   const text = await request(url, req, signal, JSON.stringify(completionBody(req, messages)), beforeSend);
   const api = providers[req.provider ?? 'chat'].api;
@@ -211,7 +216,8 @@ export async function completion(
         content = textBlocks(result.content, 'text');
       } else {
         const choice = result.choices[0];
-        if (choice.finish_reason && choice.finish_reason !== 'stop') throw new Error();
+        // Some compatible servers omit the field. An explicit null is still in progress.
+        if ('finish_reason' in choice && choice.finish_reason !== 'stop') throw new Error();
         content = choice.message.content;
       }
     }

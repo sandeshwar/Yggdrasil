@@ -219,3 +219,49 @@ it('keeps the applied working range across navigation while a reload is pending'
   expect(screen.getByLabelText('Review folder')).toHaveValue('src');
   expect(screen.getByText('Unstaged')).toHaveAttribute('aria-pressed', 'true');
 });
+
+it('keeps the folder, path, type and next unreviewed set until the comparison changes', async () => {
+  let snapshot: ReviewResult = {
+    ...report,
+    files: [
+      { ...report.files[0], path: 'src/orders.ts' },
+      { ...report.files[0], path: 'lib/orders.ts' },
+      { ...report.files[0], path: 'src/orders.test.ts', status: 'A' },
+      { ...report.files[0], path: 'src/payments.ts' },
+    ],
+  };
+  vi.stubGlobal('yggdrasil', { query: async () => snapshot });
+  const initial = workspace();
+  function show(revision: number) {
+    const project = workspace();
+    continueWorkspace(initial, project);
+    return (
+      <IndexRevision.Provider value={revision}>
+        <Review desktop workspace={project} go={vi.fn()} />
+      </IndexRevision.Provider>
+    );
+  }
+  const tab = render(show(1));
+  fireEvent.click(await screen.findByTitle('src · 3 files'));
+  fireEvent.change(screen.getByLabelText('Filter changed files'), { target: { value: 'orders' } });
+  fireEvent.change(screen.getByLabelText('Change type'), { target: { value: 'M' } });
+  fireEvent.click(screen.getByTitle('Modified · src/orders.ts'));
+  fireEvent.click(screen.getByText('Mark reviewed'));
+  expect(screen.getByText('Next unreviewed')).toBeDisabled();
+  tab.rerender(show(2));
+  await screen.findByText('1 reviewed');
+  expect(screen.getByLabelText('Filter changed files')).toHaveValue('orders');
+  expect(screen.getByLabelText('Change type')).toHaveValue('M');
+  expect(screen.getByTitle('Remove folder filter')).toHaveTextContent('src');
+  expect(screen.getByText('Next unreviewed')).toBeDisabled();
+  expect(screen.queryByTitle('Modified · lib/orders.ts')).toBeNull();
+  expect(screen.queryByTitle('Added · src/orders.test.ts')).toBeNull();
+  expect(screen.queryByTitle('Modified · src/payments.ts')).toBeNull();
+  snapshot = { ...snapshot, head: 'd'.repeat(40) };
+  tab.rerender(show(3));
+  await screen.findByText('0 reviewed');
+  expect(screen.getByLabelText('Filter changed files')).toHaveValue('');
+  expect(screen.getByLabelText('Change type')).toHaveValue('all');
+  expect(screen.queryByTitle('Remove folder filter')).toBeNull();
+  expect(screen.getByTitle('Modified · lib/orders.ts')).toBeVisible();
+});

@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { LocalVariable, SourcePoint } from '../../shared/debugger.js';
 import type { Session } from '../session.js';
 import { validate } from '../validation.js';
-import { readText } from '../core/files.js';
+import { readSourceFile } from '../core/files.js';
 
 export type Project = Pick<Session, 'project' | 'root' | 'query'>;
 export type Script = { path: string; hash: string };
@@ -49,9 +49,19 @@ export async function indexed(project: Project, loc: SourcePoint) {
   if (!Array.isArray(rows) || rows.length !== 1) throw new Error('Choose an existing source line.');
 }
 
-export function matches(project: Project, src: Script) {
-  // readText validates the opened file and enforces the workspace byte limit.
-  return createHash('sha256').update(readText(project.root, src.path)).digest('hex') === src.hash;
+// Protocol checksums cover original bytes. Navigation and stop history use
+// the indexed text fingerprint, which excludes a leading UTF-8 BOM.
+export function sourceVersions(project: Project, path: string) {
+  const { bytes, text } = readSourceFile(project.root, path);
+  const raw = createHash('sha256').update(bytes).digest('hex');
+  const hash =
+    bytes.length === Buffer.byteLength(text) ? raw : createHash('sha256').update(text).digest('hex');
+  return { raw, hash };
+}
+
+export function verifiedVersion(project: Project, src: Script) {
+  const { raw, hash } = sourceVersions(project, src.path);
+  if (raw === src.hash) return hash;
 }
 
 const sensitive =

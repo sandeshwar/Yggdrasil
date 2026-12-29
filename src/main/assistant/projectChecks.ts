@@ -5,14 +5,28 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PAGE_SIZE, type Entry } from '../../shared/platform.js';
-import { suites, type Suite, type ProjectChecks, type ProjectRun } from '../../shared/projectChecks.js';
+import {
+  projectExclusions,
+  suites,
+  type Suite,
+  type ProjectChecks,
+  type ProjectRun,
+} from '../../shared/projectChecks.js';
 import type { Session } from '../session.js';
 import { pinRevision } from './snapshot.js';
 import type { Change } from './edits.js';
 
 const fileLimit = 4000;
+const lineLimit = 50000;
 const sizeLimit = 16 * 1024 * 1024;
 const outputLimit = 32000;
+
+function sensitiveName(name: string) {
+  // Preserve conservative matching for accessToken, token-cache and similar
+  // names, without confusing tokenizer code with stored credentials.
+  const rest = name.replace(/tokeni[sz](?:ers?|ed?|ing|ations?)(?=$|[^a-z0-9])/gi, '');
+  return /(?:credentials?|secrets?|private[-_]?key|tokens?|passwords?|service[-_]?account)/i.test(rest);
+}
 
 export function eligible(path: string) {
   // Keep the test snapshot narrow. Hidden directories, common credential
@@ -22,17 +36,12 @@ export function eligible(path: string) {
     !/[\\:\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(path) &&
     path
       .split('/')
-      .every(
-        (name) =>
-          name &&
-          !name.startsWith('.') &&
-          name !== 'node_modules' &&
-          !/(?:credentials?|secrets?|private[-_]?key|tokens?|passwords?|service[-_]?account)/i.test(name),
-      ) &&
+      .every((name) => name && !name.startsWith('.') && name !== 'node_modules' && !sensitiveName(name)) &&
     /\.(?:[cm]?[jt]sx?|json)$/i.test(path)
   );
 }
 
+type SnapshotChange = Pick<Change, 'file' | 'before' | 'after'>;
 type Version = [string, string][];
 // Ask the existing worker for indexed, stamp-checked text. Neither test
 // containers nor the model can name paths or request additional files.
@@ -45,7 +54,7 @@ function pinProject(session: Session) {
 }
 export async function projectSnapshot(
   session: Session,
-  changes: Change[],
+  changes: SnapshotChange[],
   signal: AbortSignal,
   checkRevision = pinProject(session),
 ) {
@@ -54,6 +63,7 @@ export async function projectSnapshot(
     after: Version = [];
   const pending = new Map(changes.map((change) => [change.file, change]));
   let total = 0,
+    excluded = 0,
     entries = 0,
     reads = 0;
   for (const dir of folders) {
@@ -63,11 +73,14 @@ export async function projectSnapshot(
       checkRevision();
       for (const { directory, path } of page) {
         if (++entries > 12000) throw new Error('Open a smaller project for container checks.');
-        if (directory) {
-          if (eligible(path + '/file.js')) folders.push(path);
+        if (!eligible(directory ? path + '/file.js' : path)) {
+          excluded++;
           continue;
         }
-        if (!eligible(path)) continue;
+        if (directory) {
+          folders.push(path);
+          continue;
+        }
         const lines: string[] = [];
         for (;;) {
           signal.throwIfAborted();
@@ -80,14 +93,16 @@ export async function projectSnapshot(
           })) as string[];
           checkRevision();
           lines.push(...part);
+          if (lines.length > lineLimit) throw new Error('A project file exceeds 50,000 lines.');
           if (part.length < 500) break;
-          if (lines.length > 50000) throw new Error('A project file exceeds 50,000 lines.');
         }
         const original = lines.join('\n');
         const change = pending.get(path);
         if (change && change.before.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') !== original)
           throw new Error('Stale project snapshot. Refresh and try again.');
         const candidate = change ? change.after.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') : original;
+        if (change && candidate.split('\n', lineLimit + 1).length > lineLimit)
+          throw new Error('A project file exceeds 50,000 lines.');
         total += Math.max(Buffer.byteLength(original), Buffer.byteLength(candidate));
         if (total > sizeLimit || before.length >= fileLimit)
           throw new Error('Project checks support 4,000 files and 16 MiB of source.');
@@ -99,7 +114,9 @@ export async function projectSnapshot(
     }
   }
   if (pending.size) throw new Error('One of the changed files cannot be included in the container snapshot.');
-  return { before, after };
+  await session.checkGeneration?.();
+  checkRevision();
+  return { before, after, excluded };
 }
 
 // Only this literal bootstrap and a fixed program/argument tuple run in the
@@ -229,7 +246,7 @@ function docker(
 
 export async function projectChecks(
   session: Session,
-  changes: Change[],
+  changes: SnapshotChange[],
   image: string,
   suite: Suite,
   signal: AbortSignal,
@@ -250,7 +267,7 @@ export async function projectChecks(
   if (!binary || !existsSync('/var/run/docker.sock'))
     throw new Error('Start a local Docker daemon and install the Docker CLI.');
   const checkRevision = pinProject(session);
-  const { before, after } = await projectSnapshot(session, changes, signal, checkRevision);
+  const { before, after, excluded } = await projectSnapshot(session, changes, signal, checkRevision);
   signal.throwIfAborted();
   const config = await mkdtemp(join(tmpdir(), 'auri-docker-'));
   try {
@@ -279,11 +296,13 @@ export async function projectChecks(
       'Each container receives ' +
         before.length +
         ' indexed JS, TS and JSON files from the current project. Tests may read these files and print sensitive data. Use trusted images and projects only.',
+      ...(excluded ? [projectExclusions(excluded)] : []),
       'No host mounts or external network. Logs stay local. No edits will be saved.',
     ].join('\n\n');
     checkRevision();
     if (!(await confirm(detail))) return null;
     const run = async (source: Version) => {
+      await session.checkGeneration?.();
       checkRevision();
       signal.throwIfAborted();
       const name = 'auri-' + randomUUID();
@@ -298,8 +317,9 @@ export async function projectChecks(
     };
     const original = await run(before);
     const proposed = await run(after);
+    await session.checkGeneration?.();
     checkRevision();
-    return { image: id, suite, count: before.length, before: original, after: proposed };
+    return { image: id, suite, count: before.length, excluded, before: original, after: proposed };
   } finally {
     await rm(config, { recursive: true, force: true });
   }

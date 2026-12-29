@@ -1,4 +1,4 @@
-import { followsWorkspace } from './session';
+import { followsWorkspace, workspaceSession } from './session';
 import { selectCallTree } from './flow/captures';
 import { TraceIndicator } from './flow/TraceIndicator';
 import { WatchControl } from './WatchControl';
@@ -310,11 +310,11 @@ export function Workbench({
     if (window.innerWidth < 930) showLeft(false);
     if (window.innerWidth < 760) showRight(false);
   };
-  // An explicit citation can target the already mounted file and line after
+  // An explicit cursor action or citation can target the already mounted file and line after
   // the user has changed the Flow tab or picked another symbol in Impact.
   const [citation, refocus] = useReducer((n: number) => n + 1, 0);
-  const followCitation: Go = (file, next, at) => {
-    if (next === 'Flow') selectCallTree(workspace);
+  const followLocation: Go = (file, next, at) => {
+    if (next === 'Flow') selectCallTree(workspaceSession(workspace));
     if (next === 'Flow' || (next === 'Impact' && at !== undefined)) refocus();
     go(file, next, at);
   };
@@ -657,7 +657,7 @@ export function Workbench({
                             line={line}
                             mode={mode}
                             onMode={setMode}
-                            go={go}
+                            go={followLocation}
                             lookup={(word: string) => find({ mode: 'symbols', query: word })}
                           />
                         ) : (
@@ -675,11 +675,12 @@ export function Workbench({
                       <Pending error={detail.error} />
                     )
                   ) : view === 'Source' ? (
-                    detail.data ? (
+                    !detail.error ? (
                       <Suspense fallback={<Pending />}>
                         <Source
+                          key={path}
                           detail={detail.data}
-                          go={go}
+                          go={followLocation}
                           line={line}
                           lookup={(word) => find({ mode: 'symbols', query: word })}
                         />
@@ -755,7 +756,7 @@ export function Workbench({
               <AuriDock
                 state={auri}
                 workspace={workspace}
-                go={followCitation}
+                go={followLocation}
                 refresh={refresh}
                 stackText={stackText}
               />

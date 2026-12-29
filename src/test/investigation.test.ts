@@ -59,6 +59,15 @@ describe('feature investigation', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+  it('flags an empty investigation when the index could not read a matching file', async () => {
+    const file = new NodeBlob(['console.log("quokka")']) as unknown as Blob;
+    const files = new Map([['source.ts', file]]);
+    vi.spyOn(file, 'arrayBuffer').mockRejectedValueOnce(new Error('read failed'));
+    const run = async () =>
+      investigate(await MemoryIndex.build({ name: 'app', files, skipped: 0 }), 'quokka');
+    expect(await run()).toMatchObject({ partial: true, matches: [] });
+    expect(await run()).toMatchObject({ partial: false, matches: [{ path: 'source.ts' }] });
+  });
   it('bounds the search and separates meaningful terms', () => {
     expect(keywords('Where does getOrder_total work?')).toEqual(['getOrder_total', 'Order', 'total']);
     expect(keywords('one two three four five six seven')).toHaveLength(5);

@@ -71,10 +71,15 @@ function inventory(git: Git, id: string, dir?: string) {
     'Cannot load this Git inventory. Open a smaller committed folder.',
   );
   const result: Tree = new Map();
+  let partial = false;
   for (const row of raw.split('\0')) {
     if (!row) continue;
     const match = /^(\d{6}) (blob|commit) ([0-9a-f]+) +(-|\d+)\t([\s\S]+)$/.exec(row);
     if (!match || !HASH.test(match[3])) throw new Error(malformed);
+    if (!validReviewPath(match[5])) {
+      partial = true;
+      continue;
+    }
     if (
       !['100644', '100755'].includes(match[1]) ||
       !included(match[5]) ||
@@ -83,7 +88,7 @@ function inventory(git: Git, id: string, dir?: string) {
       continue;
     result.set(match[5], { id: match[3], bytes: Number(match[4]) });
   }
-  return result;
+  return { tree: result, partial };
 }
 
 function snapshots(git: Git, before: Tree, after: Tree) {
@@ -217,8 +222,8 @@ function graph(tree: Tree, facts: Facts, sample: ReturnType<typeof snapshots>) {
 }
 
 function architecture(git: Git, mergeBase: string, head: string, dir?: string): ArchitectureProof {
-  const baseTree = inventory(git, mergeBase, dir),
-    headTree = inventory(git, head, dir);
+  const { tree: baseTree, partial: basePartial } = inventory(git, mergeBase, dir),
+    { tree: headTree, partial: headPartial } = inventory(git, head, dir);
   if (dir && !baseTree.size && !headTree.size)
     throw new Error('No eligible files in this folder at either revision. Check the relative path.');
   const sample = snapshots(git, baseTree, headTree);
@@ -249,7 +254,13 @@ function architecture(git: Git, mergeBase: string, head: string, dir?: string): 
     removed: removed.length,
     changes,
     impact: impact.slice(0, page),
-    partial: sample.partial || added.length > page || removed.length > page || impact.length > page,
+    partial:
+      basePartial ||
+      headPartial ||
+      sample.partial ||
+      added.length > page ||
+      removed.length > page ||
+      impact.length > page,
   };
 }
 

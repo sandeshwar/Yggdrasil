@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { createProgram, runtimeSymbol } from '../scriptCompiler.js';
+import { createProgram, runtimeSymbol, transparentExpression } from '../scriptCompiler.js';
 import type { Detail } from '../platform.js';
 import type { DataflowResult, Position, ValueEdge, ValueNode } from '../dataflow.js';
 
@@ -12,6 +12,20 @@ const limit = new Error('Data flow limit.');
 const clean = (s: string) => s.slice(0, 96).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '');
 const identifier = (name?: ts.Node) =>
   name && (ts.isIdentifier(name) || ts.isPrivateIdentifier(name)) ? name.text : undefined;
+
+// Every fixed element (including an array hole) advances the minimum
+// position. A spread may contribute zero or more elements.
+function* positions(items: readonly ts.Expression[]) {
+  let minimum = 0,
+    spread = false;
+  for (const [i, item] of items.entries()) {
+    const variable = ts.isSpreadElement(item);
+    spread ||= variable;
+    yield { i, item, minimum, spread };
+    if (!variable) minimum++;
+  }
+}
+
 function targetLabel(n: ts.Node): string {
   if (ts.isPropertyAccessExpression(n))
     return (
@@ -77,6 +91,14 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
   function field(action: 'put' | 'take', key: string | undefined): ValueEdge['field'] {
     // Keys are identifiers or constant array positions, never string literal contents.
     return key && key.length <= 96 ? { action, key } : undefined;
+  }
+  function bindingField(binding: Binding): ValueEdge['field'] {
+    return binding.restStart === undefined
+      ? field('take', binding.name)
+      : { action: 'slice', start: binding.restStart };
+  }
+  function positionField(offset: number, spread: boolean): ValueEdge['field'] {
+    return spread ? { action: 'putFrom', minimum: Math.max(0, offset) } : field('put', String(offset));
   }
   function link(
     from: number,
@@ -154,7 +176,7 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
             ts.isVariableDeclaration(d) ? 'initialize' : 'default',
             initializer,
             undefined,
-            ts.isBindingElement(d) ? undefined : field('take', e.name),
+            ts.isBindingElement(d) ? undefined : bindingField(e),
           );
       });
     }
@@ -269,10 +291,8 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
       const receiver = resolve(callee, declarations);
       if (receiver !== undefined) link(receiver, id, 'external', callee);
     }
-    let spread = false;
-    for (const [i, arg] of (expr.arguments ?? []).entries()) {
+    for (const { i, item: arg, minimum, spread } of positions(expr.arguments ?? [])) {
       const source = value(arg);
-      spread ||= ts.isSpreadElement(arg);
       if (!fn) link(source, id, 'external', arg);
       else {
         const slot = fn.rest ? Math.min(i, fn.parameters.length - 1) : i;
@@ -286,15 +306,18 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
         }
         const rest = fn.rest && slot === fn.parameters.length - 1;
         for (const param of fn.parameters[slot] ?? []) {
-          if (!rest) link(source, param.id, 'argument', arg, id, field('take', param.name));
+          if (!rest) link(source, param.id, 'argument', arg, id, bindingField(param));
           else {
-            // Only positions before the first spread are known. A destructured
-            // rest parameter consumes its corresponding slot directly.
-            const offset = i - slot - (param.restStart ?? 0);
+            // A spread can be empty, but cannot replace a fixed argument
+            // before it. Rebase that lower bound for a destructured tail.
+            const offset = minimum - slot - (param.restStart ?? 0);
             if (!spread && offset < 0) continue;
-            const position = spread ? undefined : String(offset);
-            if (position && param.name && param.name !== position) continue;
-            link(source, param.id, 'argument', arg, id, param.name ? undefined : field('put', position));
+            if (param.name !== undefined) {
+              if (spread ? Number(param.name) < offset : param.name !== String(offset)) continue;
+              link(source, param.id, 'argument', arg, id);
+            } else {
+              link(source, param.id, 'argument', arg, id, positionField(offset, spread));
+            }
           }
         }
       }
@@ -376,14 +399,7 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
     if (label) return node(expr, 'literal', label);
     if (ts.isCallExpression(expr) || ts.isNewExpression(expr)) return call(expr);
     if (ts.isJsxElement(expr) || ts.isJsxSelfClosingElement(expr) || ts.isJsxFragment(expr)) return jsx(expr);
-    if (
-      ts.isParenthesizedExpression(expr) ||
-      ts.isAsExpression(expr) ||
-      ts.isTypeAssertionExpression(expr) ||
-      ts.isSatisfiesExpression(expr) ||
-      ts.isNonNullExpression(expr)
-    )
-      return value(expr.expression);
+    if (transparentExpression(expr)) return value(expr.expression);
     if (ts.isPropertyAccessExpression(expr) || ts.isElementAccessExpression(expr)) {
       const named = ts.isPropertyAccessExpression(expr);
       const bound = named ? resolve(expr, declarations) : undefined;
@@ -424,11 +440,9 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
       );
     if (ts.isArrayLiteralExpression(expr)) {
       const id = node(expr, 'operation', 'Build array');
-      let spread = false;
-      for (const [i, item] of expr.elements.entries()) {
-        spread ||= ts.isSpreadElement(item);
+      for (const { item, minimum, spread } of positions(expr.elements)) {
         if (!ts.isOmittedExpression(item))
-          link(value(item), id, 'compute', item, undefined, spread ? undefined : field('put', String(i)));
+          link(value(item), id, 'compute', item, undefined, positionField(minimum, spread));
       }
       return id;
     }

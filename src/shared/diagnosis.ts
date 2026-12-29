@@ -7,6 +7,9 @@ export type Scope = { repo: string; path: string; start: number; text: string; e
 export const scopeKey = (file: Pick<Scope, 'repo' | 'path'>) => file.repo + '/' + file.path;
 export const scopeLimit = 8;
 export const scopeLength = 8000;
+export const replacementLength = 16000;
+// The local editor includes unchanged excerpt text around a model replacement.
+export const revisionLength = scopeLength + replacementLength;
 export const attemptLimit = 3;
 export type RepairOptions = {
   probe: string;

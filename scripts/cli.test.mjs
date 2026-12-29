@@ -250,3 +250,36 @@ test('boundary CI includes restored directories and reports unreadable sources a
   }
   assert.equal(run().status, 1);
 });
+
+test('boundary CI distinguishes erased require bindings from runtime shadows', (t) => {
+  const { root } = fixture(t);
+  fs.mkdirSync(path.join(root, 'src'));
+  fs.writeFileSync(path.join(root, 'types.ts'), 'export type require = string');
+  for (const [name, prefix] of Object.entries({
+    clause: "import type {require} from '../types'",
+    specifier: "import {type require} from '../types'",
+    ambient: 'declare const require: (path:string) => unknown',
+    signature: 'declare function require(path:string): unknown',
+    shadow: 'const require = (path:string) => path',
+  }))
+    fs.writeFileSync(path.join(root, 'src', name + '.cts'), prefix + ";const val=require('../db')");
+  const policy = path.join(root, '..', 'boundaries.json');
+  fs.writeFileSync(
+    policy,
+    JSON.stringify({ version: 1, rules: [{ id: 'blocked', from: 'src', to: 'db.ts' }] }),
+  );
+  const result = spawnSync(
+    process.execPath,
+    [fileURLToPath(new URL('./boundaries.mjs', import.meta.url)), root, policy],
+    { encoding: 'utf8' },
+  );
+  assert.equal(result.status, 1, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.partial, false);
+  assert.deepEqual(report.findings.map((finding) => finding.from).sort(), [
+    'src/ambient.cts',
+    'src/clause.cts',
+    'src/signature.cts',
+    'src/specifier.cts',
+  ]);
+});

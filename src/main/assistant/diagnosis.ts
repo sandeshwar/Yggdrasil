@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isBuiltin } from 'node:module';
-import { pinRepositories } from './snapshot.js';
+import { checkGenerations, pinRepositories } from './snapshot.js';
 import type { RepoInfo } from '../../shared/repositories.js';
 import {
   diagnosisBody,
@@ -14,7 +14,7 @@ import {
 } from '../../shared/diagnosis.js';
 import { validate } from '../validation.js';
 import { readText } from '../core/files.js';
-import { completion, parseAnswer, validateRequest, type Proposal } from './provider.js';
+import { completion, parseAnswer, parseProposal, validateRequest, type Proposal } from './provider.js';
 import { prepareEdit, verifyChanges, type Change } from './edits.js';
 import type { Repositories } from './repositories.js';
 import type { Session } from '../session.js';
@@ -55,14 +55,14 @@ function checkScope(f: Scope) {
   if (count > 120) throw new Error('Select at most 120 lines per file.');
   validate({ type: 'source', path: f.path, start: f.start, count });
 }
-function checkedEdits(items: unknown, files: Scope[]): Replacement[] {
+function checkedEdits(items: unknown, files: Scope[], kind: 'fragment' | 'revision'): Replacement[] {
   if (!Array.isArray(items) || items.length > 5) throw new Error('Expected at most five proposed edits.');
   const used = new Set<number>();
   return items.map((item) => {
     if (!item || !Number.isInteger(item.index) || !files[item.index]?.editable || used.has(item.index))
       throw new Error('A proposed edit targeted a read-only, unknown or repeated file.');
     used.add(item.index);
-    const proposal = parseAnswer(JSON.stringify({ answer: 'proposal', edit: item })).edit;
+    const proposal = parseProposal(item, kind);
     if (!proposal) throw new Error('An edit is incomplete, too large or unsafe.');
     return { ...proposal, index: item.index };
   });
@@ -97,7 +97,7 @@ export function parseDiagnosis(raw: string, files: Scope[]): { response: Diagnos
     }),
   };
   try {
-    return { response, edits: checkedEdits(obj.edits ?? [], files) };
+    return { response, edits: checkedEdits(obj.edits ?? [], files, 'fragment') };
   } catch (error) {
     response.notice = String((error as Error).message) + ' No edits staged.';
     return { response, edits: [] };
@@ -110,10 +110,10 @@ function packageMap(listed: RepoInfo[]) {
     if (
       item.packageName &&
       !isBuiltin(item.packageName) &&
-      item.entry &&
+      item.verificationEntry &&
       listed.filter((r) => r.packageName === item.packageName).length === 1
     )
-      packages[item.packageName] = item.alias + '/' + item.entry;
+      packages[item.packageName] = item.alias + '/' + item.verificationEntry;
   }
   return packages;
 }
@@ -196,7 +196,12 @@ export async function prepareDiagnosis(repos: Repositories, request: DiagnosisRe
       start: 1,
       excerpt: '',
     });
-  return { primary, files, snapshots, packages, url, checkRevision };
+  async function recheck() {
+    await checkGenerations(primary, snapshots);
+    signal.throwIfAborted();
+    unchanged(repos, { snapshots, checkRevision });
+  }
+  return { primary, files, snapshots, packages, url, checkRevision, recheck };
 }
 export type Prepared = Awaited<ReturnType<typeof prepareDiagnosis>>;
 export type StagingResult = { response: Diagnosis; trial?: Trial };
@@ -222,7 +227,7 @@ export async function stageDiagnosis(
         { role: 'user', content: JSON.stringify(diagnosisBody(report, files)) },
       ],
       signal,
-      () => unchanged(repos, prepared),
+      prepared.recheck,
     );
     signal.throwIfAborted();
     ({ response, edits } = parseDiagnosis(raw, files));
@@ -237,6 +242,7 @@ export async function stageDiagnosis(
         reason: 'Local revision',
       })),
       files,
+      'revision',
     );
     response = {
       summary: 'Local revisions ready for comparison. No model contacted.',
@@ -244,17 +250,16 @@ export async function stageDiagnosis(
       evidence: [],
     };
   }
-  return stagePlan(repos, prepared, response, edits);
+  return stagePlan(prepared, response, edits);
 }
 
-export function stagePlan(
-  repos: Repositories,
+export async function stagePlan(
   prepared: Prepared,
   response: Diagnosis,
   edits: Replacement[],
-): StagingResult {
+): Promise<StagingResult> {
   const { primary, files, snapshots, packages } = prepared;
-  unchanged(repos, prepared);
+  await prepared.recheck();
   if (!edits.length) return { response };
   try {
     const staged = edits.map((edit) => {

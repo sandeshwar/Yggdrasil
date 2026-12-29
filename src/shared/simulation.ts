@@ -1,3 +1,4 @@
+import { type Graph, connect, reverse, cyclicComponents } from './components.js';
 import { looksLikeTest } from './reports/index.js';
 
 export type ChangeKind = 'move' | 'moveFolder' | 'delete' | 'add' | 'remove' | 'forbid';
@@ -46,65 +47,6 @@ export function validPlan(q: PlanQuery) {
   );
 }
 
-type Graph = Map<string, Set<string>>;
-const connect = (graph: Graph, a: string, b: string) => {
-  const edges = graph.get(a);
-  if (edges) edges.add(b);
-  else graph.set(a, new Set([b]));
-};
-function reverse(graph: Graph) {
-  const reversed: Graph = new Map();
-  for (const [a, targets] of graph) for (const b of targets) connect(reversed, b, a);
-  return reversed;
-}
-// Iterative Kosaraju traversal, with stable identities across folder moves.
-// Avoid recursion even for very deep generated import chains.
-function components(graph: Graph, back: Graph) {
-  const seen = new Set<string>(),
-    order: string[] = [];
-  for (const path of graph.keys()) {
-    if (seen.has(path)) continue;
-    const stack = [{ path, edges: graph.get(path)?.values() }];
-    seen.add(path);
-    while (stack.length) {
-      const last = stack[stack.length - 1];
-      const step = last.edges?.next();
-      if (!step || step.done) {
-        order.push(last.path);
-        stack.pop();
-        continue;
-      }
-      const next = step.value;
-      if (!seen.has(next)) {
-        seen.add(next);
-        stack.push({ path: next, edges: graph.get(next)?.values() });
-      }
-    }
-  }
-  const groups = new Map<string, string[]>();
-  seen.clear();
-  for (const path of order.reverse()) {
-    if (seen.has(path)) continue;
-    const members: string[] = [],
-      stack = [path];
-    seen.add(path);
-    while (stack.length) {
-      const item = stack.pop()!;
-      members.push(item);
-      for (const next of back.get(item) ?? []) {
-        if (!seen.has(next)) {
-          seen.add(next);
-          stack.push(next);
-        }
-      }
-    }
-    if (members.length > 1 || graph.get(path)?.has(path)) {
-      members.sort();
-      groups.set(JSON.stringify(members), members);
-    }
-  }
-  return groups;
-}
 function under(path: string, root: string) {
   return path === root || path.startsWith(root + '/');
 }
@@ -228,8 +170,8 @@ export function simulate(
   }
   const incoming = reverse(before),
     projected = reverse(after);
-  const originalCycles = components(before, incoming),
-    nextCycles = components(after, projected);
+  const originalCycles = cyclicComponents(before, incoming),
+    nextCycles = cyclicComponents(after, projected);
   const violates = (a: string, b: string) => rules.some((r) => under(a, r.from) && under(b, r.to));
   const metrics = (graph: Graph, now: boolean): Metrics => {
     let links = 0,

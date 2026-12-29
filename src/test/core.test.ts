@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -372,4 +373,104 @@ it('keeps generation-bound memory available through an idle full reconciliation'
   write('file.ts', 'export const answer = 43');
   index.refresh(undefined, undefined, []);
   expect(() => index.recall({ ...recall, action: 'save', draft })).toThrow(/index changed/);
+});
+
+it('advances the shared generation during a language rebuild even if the clock stalls', () => {
+  write('app.ts', 'export const port=3');
+  const generation = index.refresh().updated;
+  const other = new DatabaseSync(cache);
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(generation);
+  try {
+    other.exec("UPDATE metadata SET version='old'");
+    write('app.ts', 'export const changed=400');
+    const rebuilt = index.refresh();
+    expect(rebuilt.updated).toBeGreaterThan(generation);
+    expect(rebuilt.reused).toBe(0);
+    expect(index.refresh().updated).toBe(rebuilt.updated);
+  } finally {
+    clock.mockRestore();
+    other.close();
+  }
+});
+
+it('rolls back note mutations when the resulting list cannot be read', () => {
+  write('app.ts', 'export const port=3');
+  const generation = index.refresh().updated;
+  const query = { type: 'recall', workspace: 'repo', generation } as const;
+  const save = {
+    ...query,
+    action: 'save' as const,
+    draft: { title: 'sample', note: 'note', refs: [{ path: 'app.ts', line: 1 }] },
+  };
+  const initial = index.recall(save);
+  index.recall(save);
+  const other = new DatabaseSync(cache);
+  try {
+    other.prepare("UPDATE auri_memory SET refs='invalid' WHERE id=?").run(initial[0].id);
+    const ids = () =>
+      other
+        .prepare('SELECT id FROM auri_memory ORDER BY id')
+        .all()
+        .map((row) => String(row.id));
+    const before = ids();
+    expect(() => index.recall(save)).toThrow();
+    expect(ids()).toEqual(before);
+    expect(() =>
+      index.recall({ ...query, action: 'delete', id: before.find((id) => id !== initial[0].id)! }),
+    ).toThrow();
+    expect(ids()).toEqual(before);
+  } finally {
+    other.close();
+  }
+});
+
+it('rejects an unpinned note write from a worker that missed a generation', () => {
+  write('app.ts', 'export const port=3');
+  index.refresh();
+  const writer = new WorkspaceIndex(root, cache);
+  try {
+    write('app.ts', 'export const port=444');
+    writer.refresh();
+    const query = { type: 'recall', workspace: 'repo' } as const;
+    expect(() =>
+      index.recall({
+        ...query,
+        action: 'save',
+        draft: { title: 'port', note: 'three', refs: [{ path: 'app.ts', line: 1 }] },
+      }),
+    ).toThrow(/index changed/);
+    expect(writer.recall({ ...query, action: 'list' })).toEqual([]);
+  } finally {
+    writer.close();
+  }
+});
+
+it('honors Node module-sync condition ordering and refuses numeric export conditions', () => {
+  write(
+    'lib/package.json',
+    JSON.stringify({
+      name: 'lib',
+      exports: {
+        '.': { 'module-sync': './sync.js', default: './other.js' },
+        './first': { import: './other.js', 'module-sync': './sync.js' },
+        './invalid': { node: { 0: './sync.js', default: './other.js' }, default: './sync.js' },
+        './zero': { '01': './sync.js', default: './other.js' },
+      },
+    }),
+  );
+  write('lib/sync.js', '');
+  write('lib/other.js', '');
+  write(
+    'app.ts',
+    "import 'lib';require('lib');import 'lib/first';require('lib/first');import 'lib/invalid';import 'lib/zero'",
+  );
+  index.refresh();
+  expect(index.detail('app.ts').imports.map((item) => item.target)).toEqual([
+    'lib/sync.js',
+    'lib/sync.js',
+    'lib/other.js',
+    'lib/sync.js',
+    undefined,
+    'lib/other.js',
+  ]);
 });

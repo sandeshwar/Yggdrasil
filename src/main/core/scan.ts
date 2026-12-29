@@ -155,7 +155,17 @@ export function scan(
     function record(kind: 'added' | 'modified' | 'removed', file: string) {
       if (prior && ++changes.total <= 256) changes[kind].push(file);
     }
+    let previousGeneration = 0;
     if (metadata?.version !== LANGUAGE_VERSION) {
+      // A rebuild discards extracted facts, but the generation must still
+      // advance if the clock stalls or moves backwards across an upgrade.
+      const previous = db
+        .prepare(
+          "SELECT CASE WHEN json_valid(summary) THEN json_extract(summary, '$.updated') END AS value FROM metadata",
+        )
+        .get()?.value;
+      if (typeof previous === 'number' && Number.isSafeInteger(previous) && previous > 0)
+        previousGeneration = previous;
       db.exec(`
         DELETE FROM file_index; DELETE FROM symbol_index;
         DELETE FROM files; DELETE FROM symbols; DELETE FROM folders; DELETE FROM dependencies;
@@ -164,6 +174,7 @@ export function scan(
     } else if (typeof metadata.summary === 'string') {
       prior = JSON.parse(metadata.summary) as Summary;
       frameworks = prior.frameworks;
+      previousGeneration = prior.updated;
     }
     // A second session may have refreshed the same on-disk cache. Never
     // reuse paths or import resolvers from a different committed generation.
@@ -332,7 +343,7 @@ export function scan(
       frameworks,
       reused,
       ...stats,
-      updated: prior && unchanged ? prior.updated : Math.max(Date.now(), (prior?.updated ?? 0) + 1),
+      updated: prior && unchanged ? prior.updated : Math.max(Date.now(), previousGeneration + 1),
       symbols: Number(db.prepare('SELECT count(*) AS n FROM symbols').get()?.n),
       edges: Number(db.prepare('SELECT count(*) AS n FROM dependencies WHERE target IS NOT NULL').get()?.n),
       languages:
@@ -352,7 +363,9 @@ export function scan(
     check();
     db.prepare('UPDATE metadata SET summary=?').run(JSON.stringify(summary));
     db.exec('COMMIT');
-    state.changes = changes.total ? changes : undefined;
+    // A delta against another writer's generation omits changes since our
+    // caller's last view. Force navigation to revalidate the whole selection.
+    state.changes = (state.generation === undefined || same) && changes.total ? changes : undefined;
     if (resolver) resolver.read = undefined;
     state.resolver = resolver;
     state.generation = summary.updated;

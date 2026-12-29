@@ -5,6 +5,7 @@ import { extract } from '../../shared/systems/extract.js';
 type Surface = Pick<ContractChange, 'name' | 'kind' | 'line'> & {
   shape?: string;
   required?: number;
+  typeOnly?: boolean;
 };
 const maxEntries = 512;
 const maxChanges = 60;
@@ -20,10 +21,16 @@ function snapshot(path: string, text: string) {
       limited = true;
       return false;
     }
-    if (values.has(key)) {
+    const prior = values.get(key);
+    if (prior) {
       // Several overloads or declarations with the same visible name are
       // ambiguous. Keep the presence signal and suppress shape comparisons.
-      values.set(key, { kind: item.kind, name: item.name, line: item.line });
+      values.set(key, {
+        kind: item.kind,
+        name: item.name,
+        line: item.line,
+        typeOnly: prior.typeOnly && item.typeOnly,
+      });
     } else values.set(key, item);
     return true;
   }
@@ -54,9 +61,13 @@ function snapshot(path: string, text: string) {
   }
   if (/\.[cm]?[jt]sx?$/i.test(path) && text.includes('export')) {
     const tree = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false);
-    function exported(name: string, node: ts.Node) {
+    function exported(
+      name: string,
+      node: ts.Node,
+      typeOnly = ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node),
+    ) {
       const line = tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
-      const fact: Surface = { kind: 'Export', name, line };
+      const fact: Surface = { kind: 'Export', name, line, typeOnly };
       if (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
         const param = node.parameters.filter((p) => !ts.isIdentifier(p.name) || p.name.text !== 'this');
         const required = (p: ts.ParameterDeclaration) =>
@@ -69,11 +80,36 @@ function snapshot(path: string, text: string) {
       }
       add(fact);
     }
-    function binding(name: ts.BindingName) {
-      if (ts.isIdentifier(name)) return exported(name.text, name);
+    // A local export list can precede its declaration. Account for merged
+    // declarations where the same name also has a value binding.
+    const localTypes = new Map<string, boolean>();
+    function local(name: ts.Identifier, typeOnly: boolean) {
+      localTypes.set(name.text, typeOnly && localTypes.get(name.text) !== false);
+    }
+    function binding(name: ts.BindingName, visit: (name: ts.Identifier) => void) {
+      if (ts.isIdentifier(name)) return visit(name);
       for (const element of name.elements) {
         if (limited) break;
-        if (ts.isBindingElement(element)) binding(element.name);
+        if (ts.isBindingElement(element)) binding(element.name, visit);
+      }
+    }
+    for (const node of tree.statements) {
+      if (ts.isImportDeclaration(node) && node.importClause) {
+        const { name, namedBindings, isTypeOnly } = node.importClause;
+        if (name) local(name, isTypeOnly);
+        if (namedBindings && ts.isNamedImports(namedBindings)) {
+          for (const item of namedBindings.elements) local(item.name, isTypeOnly || item.isTypeOnly);
+        } else if (namedBindings) local(namedBindings.name, isTypeOnly);
+      } else if (ts.isVariableStatement(node)) {
+        for (const item of node.declarationList.declarations)
+          binding(item.name, (name) => local(name, false));
+      } else if (ts.isDeclarationStatement(node) && node.name && ts.isIdentifier(node.name)) {
+        local(
+          node.name,
+          ts.isInterfaceDeclaration(node) ||
+            ts.isTypeAliasDeclaration(node) ||
+            (ts.isImportEqualsDeclaration(node) && node.isTypeOnly),
+        );
       }
     }
     for (const statement of tree.statements) {
@@ -86,8 +122,12 @@ function snapshot(path: string, text: string) {
       } else if (ts.isExportDeclaration(statement)) {
         const exports = statement.exportClause;
         if (exports && ts.isNamedExports(exports)) {
-          for (const element of exports.elements) exported(element.name.text, element);
-        } else if (exports) exported(exports.name.text, exports);
+          for (const element of exports.elements) {
+            const name = (element.propertyName ?? element.name).text;
+            const localType = !statement.moduleSpecifier && localTypes.get(name) === true;
+            exported(element.name.text, element, statement.isTypeOnly || element.isTypeOnly || localType);
+          }
+        } else if (exports) exported(exports.name.text, exports, statement.isTypeOnly);
       } else {
         const modifiers = ts.canHaveModifiers(statement) ? ts.getModifiers(statement) : undefined;
         if (!modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
@@ -96,7 +136,7 @@ function snapshot(path: string, text: string) {
           for (const variable of statement.declarationList.declarations) {
             if (ts.isIdentifier(variable.name))
               exported(variable.name.text, variable.initializer ?? variable);
-            else binding(variable.name);
+            else binding(variable.name, (name) => exported(name.text, name));
           }
         } else if (
           ts.isFunctionDeclaration(statement) ||
@@ -125,7 +165,15 @@ export function contractChanges(file: ReviewFile, previous: string, current: str
     for (const [key, prior] of old.values) {
       const value = next.values.get(key);
       if (!value) contracts.push({ kind: prior.kind, name: prior.name, line: prior.line, change: 'removed' });
-      else if (prior.shape !== undefined && value.shape !== undefined && prior.shape !== value.shape) {
+      else if (value.kind === 'Export' && prior.typeOnly !== value.typeOnly) {
+        contracts.push({
+          kind: 'Export',
+          name: value.name,
+          line: value.line,
+          change: 'changed',
+          detail: value.typeOnly ? 'Export is now type-only' : 'Export is no longer type-only',
+        });
+      } else if (prior.shape !== undefined && value.shape !== undefined && prior.shape !== value.shape) {
         const detail =
           prior.required !== value.required
             ? 'Required parameters ' + prior.required + ' → ' + value.required

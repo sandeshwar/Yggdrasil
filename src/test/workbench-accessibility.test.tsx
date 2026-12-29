@@ -114,3 +114,37 @@ it.each(['pending', 'resolved'])(
     expect(screen.getByText('No matching frames yet')).toBeVisible();
   },
 );
+
+it('keeps spaces and scoped directories in stack locations with competing files', async () => {
+  const choose = vi.fn();
+  const paths = ['src/@acme/pay.ts', 'src/acme/pay.ts', 'src/billing fee.ts', 'src/fee.ts'];
+  vi.stubGlobal('yggdrasil', {
+    query: async ({ query }: { query: string }) =>
+      paths.filter((path) => path.includes(query)).map((path) => ({ path, label: path, kind: 'TypeScript' })),
+  });
+  render(
+    <Finder
+      initial={{ mode: 'stack' }}
+      stackText={[
+        '    at /work/shop/src/@acme/pay.ts:2:7',
+        '    at /work/shop/src/billing fee.ts:3:7',
+        'checkout@file:///work/shop/src/@acme/pay.ts:4:7',
+        '    at async C:\\work\\shop\\src\\billing fee.ts:5:7',
+      ].join('\n')}
+      choose={choose}
+      close={vi.fn()}
+      saveStack={vi.fn()}
+    />,
+  );
+  for (const [path, line] of [
+    [paths[0], 2],
+    [paths[2], 3],
+    [paths[0], 4],
+    [paths[2], 5],
+  ] as const) {
+    fireEvent.click(await screen.findByTitle(path + ' · L' + line));
+    expect(choose).toHaveBeenLastCalledWith(expect.objectContaining({ path, line }), 'stack');
+  }
+  expect(screen.queryByTitle('src/acme/pay.ts · L2')).toBeNull();
+  expect(screen.queryByTitle('src/fee.ts · L3')).toBeNull();
+});

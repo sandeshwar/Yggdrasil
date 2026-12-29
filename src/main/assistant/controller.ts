@@ -1,5 +1,5 @@
 import type { EditJournal } from './journal.js';
-import { pinRevision } from './snapshot.js';
+import { checkGenerations, pinRevision } from './snapshot.js';
 import { inquire } from './inquiry.js';
 import type { InquiryRequest } from '../../shared/inquiry.js';
 import type { Session } from '../session.js';
@@ -143,6 +143,7 @@ export class AssistantController {
         if (control.before.status !== 'passed' || control.after.status !== 'passed')
           throw new Error('The private check no longer passes. Review the proposal before continuing.');
       }
+      await checkGenerations(active, plan.snapshots);
       if (active !== this.active() || plan !== this.pending || controller.signal.aborted)
         throw new Error('Verification cancelled or workspace changed.');
       trialFiles(this.repositories, plan);
@@ -247,7 +248,10 @@ export class AssistantController {
         original = readText(session.root, req.path);
       }
       check();
-      const { edit, ...result } = await askProvider(req, controller.signal, check);
+      const { edit, ...result } = await askProvider(req, controller.signal, async () => {
+        await session.checkGeneration?.();
+        check();
+      });
       check();
       const answer: Answer = { ...result, findings: [] };
       for (const finding of result.findings) {
@@ -258,6 +262,7 @@ export class AssistantController {
           /* A model citation outside the active index is never a link. */
         }
       }
+      await session.checkGeneration?.();
       check();
       if (edit) {
         if (!req.excerpt || session.project.id === 'demo')
@@ -324,6 +329,9 @@ export class AssistantController {
       };
       check();
       if (!(await this.confirm(this.describe(edit), undo))) return false;
+      // Confirmation can outlive a commit by a different worker. Check each
+      // participating cache before the final synchronous revision and file checks.
+      if (!undo) await checkGenerations(current, isTrial(edit) ? edit.snapshots : []);
       if (current !== this.active() || edit !== (undo ? this.undo : this.pending))
         throw new Error('Workspace changed. No edit was applied.');
       check();

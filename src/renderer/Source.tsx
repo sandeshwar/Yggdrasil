@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 import {
   EditorView,
   keymap,
@@ -69,7 +69,16 @@ function importTarget(
 }
 
 const block = 500;
+type Position = {
+  path: string;
+  start: number;
+  focus: number;
+  doc: EditorState['doc'];
+  selection: EditorState['selection'];
+  scroll: ReturnType<EditorView['scrollSnapshot']>;
+};
 function Code({
+  position,
   lines,
   start,
   focus,
@@ -77,6 +86,7 @@ function Code({
   lookup,
   go,
 }: {
+  position: MutableRefObject<Position | undefined>;
   lines: string[];
   start: number;
   focus: number;
@@ -87,13 +97,14 @@ function Code({
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView>();
   const [wrap, toggle] = useState(false);
+  const focusedLine = useRef(focus);
   const [word, pick] = useState('');
   const dark = useScheme() === 'dark';
   const themeConfig = useRef(new Compartment()).current;
   const wrapConfig = useRef(new Compartment()).current;
   const actions = useRef({ lookup, go });
   actions.current = { lookup, go };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const language = new Compartment();
     const state = EditorState.create({
       doc: lines.join('\n'),
@@ -163,23 +174,44 @@ function Code({
     }
     window.addEventListener('keydown', find);
     return () => {
+      position.current = {
+        path: detail.path,
+        start,
+        focus: focusedLine.current,
+        doc: view.state.doc,
+        selection: view.state.selection,
+        scroll: view.scrollSnapshot(),
+      };
       window.removeEventListener('keydown', find);
       editor.current = undefined;
       view.destroy();
     };
-  }, [lines, detail, start]);
+  }, [lines, detail, start, position]);
   useLayoutEffect(() => {
     editor.current?.dispatch({ effects: themeConfig.reconfigure(EditorView.darkTheme.of(dark)) });
   }, [dark, themeConfig]);
   useEffect(() => {
     editor.current?.dispatch({ effects: wrapConfig.reconfigure(wrap ? EditorView.lineWrapping : []) });
   }, [wrap]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const view = editor.current;
     if (!view) return;
+    focusedLine.current = focus;
+    const saved = position.current;
+    position.current = undefined;
+    if (
+      saved &&
+      saved.path === detail.path &&
+      saved.start === start &&
+      saved.focus === focus &&
+      saved.doc.eq(view.state.doc)
+    ) {
+      view.dispatch({ selection: saved.selection, effects: saved.scroll });
+      return;
+    }
     const anchor = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, focus - start + 1))).from;
     view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) });
-  }, [focus, lines]);
+  }, [focus, lines, detail, start, position]);
   function atCursor(next: 'Flow' | 'Assist') {
     const state = editor.current?.state;
     go(detail.path, next, state ? start + state.doc.lineAt(state.selection.main.head).number - 1 : focus);
@@ -223,19 +255,33 @@ export default function Source({
   go,
   lookup,
 }: {
-  detail: Detail;
+  detail?: Detail;
   line: number;
   go: Go;
   lookup: (word: string) => void;
 }) {
-  const max = Math.max(detail.lines, 1);
+  // Keep only this page's reading position through a same-file monitor
+  // reload. Never expose old code or import targets while a read is pending.
+  const position = useRef<Position>();
+  const max = Math.max(detail?.lines ?? 1, 1);
   const focus = Math.max(1, Math.min(max, line));
   const start = Math.floor((focus - 1) / block) * block + 1;
-  const { data, error } = useQuery({ type: 'source', path: detail.path, start, count: block });
+  const { data, error } = useQuery(
+    detail ? { type: 'source', path: detail.path, start, count: block } : null,
+  );
+  if (!detail) return <Pending />;
   return (
     <div className="source-pane">
       {data ? (
-        <Code detail={detail} start={start} focus={focus} lines={data} lookup={lookup} go={go} />
+        <Code
+          position={position}
+          detail={detail}
+          start={start}
+          focus={focus}
+          lines={data}
+          lookup={lookup}
+          go={go}
+        />
       ) : (
         <Pending error={error} />
       )}

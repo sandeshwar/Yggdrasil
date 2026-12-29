@@ -161,6 +161,55 @@ describe('reviewed writes', () => {
     const assistant = new AssistantController(() => session, consent);
     return { assistant, file, consent };
   }
+  it.each([null, '', false, 'length', 'tool_calls'])(
+    'discards unfinished Chat Completions edits and revokes prior suggestions (finish_reason = %s)',
+    async (finish_reason) => {
+      const { assistant, file, consent } = reviewedEdit();
+      consent.mockResolvedValue(true);
+      mockModel();
+      const prior = await assistant.ask(req);
+      const content = JSON.stringify({ answer: 'One change.', edit });
+      vi.stubGlobal('fetch', async () =>
+        Response.json({ choices: [{ finish_reason, message: { content } }] }),
+      );
+      await expect(assistant.ask(req)).rejects.toThrow(/complete text response/);
+      await expect(assistant.write(prior.suggestion!.id, false)).rejects.toThrow(/No matching edit/);
+      expect(consent).not.toHaveBeenCalled();
+      expect(fs.readFileSync(file, 'utf8')).toBe(req.excerpt);
+    },
+  );
+  it.each([
+    { status: null },
+    { status: 'completed', message: 'incomplete' },
+    { status: 'completed', message: 'in_progress' },
+  ])('discards unfinished Responses edits (%j) even with aggregated text', async ({ status, message }) => {
+    const { assistant, consent, file } = reviewedEdit();
+    mockModel();
+    const prior = await assistant.ask(req);
+    const text = JSON.stringify({ answer: 'One change.', edit });
+    vi.stubGlobal('fetch', async () =>
+      Response.json({
+        status,
+        output_text: text,
+        output: [{ type: 'message', status: message, content: [{ type: 'output_text', text }] }],
+      }),
+    );
+    await expect(assistant.ask({ ...req, provider: 'responses' })).rejects.toThrow(/complete text response/);
+    await expect(assistant.write(prior.suggestion!.id, false)).rejects.toThrow(/No matching edit/);
+    expect(consent).not.toHaveBeenCalled();
+    expect(fs.readFileSync(file, 'utf8')).toBe(req.excerpt);
+  });
+  it.each(['stop', 'omitted'])('accepts Chat Completions with finish_reason %s', async (reason) => {
+    const { assistant, file, consent } = reviewedEdit();
+    const content = JSON.stringify({ answer: 'One change.', edit });
+    const choice = { message: { content }, ...(reason === 'stop' ? { finish_reason: reason } : {}) };
+    vi.stubGlobal('fetch', async () => Response.json({ choices: [choice] }));
+    const { suggestion } = await assistant.ask(req);
+    expect(await assistant.write(suggestion!.id, false)).toBe(false);
+    consent.mockResolvedValue(true);
+    expect(await assistant.write(suggestion!.id, false)).toBe(true);
+    expect(fs.readFileSync(file, 'utf8')).toBe(edit.after);
+  });
   it.each([
     'max_tokens',
     'model_context_window_exceeded',
@@ -300,6 +349,41 @@ describe('Auri evidence revisions', () => {
       token.mockRestore();
     }
   });
+  it.each(['renewal', 'reply'])(
+    'rejects a shared cache change during %s without a local revision update',
+    async (phase) => {
+      const { assistant, session, confirm } = setup();
+      const fetch = mockModel();
+      const invalidate = () =>
+        Object.assign(session, {
+          checkGeneration: async () => {
+            throw new Error('The workspace index changed.');
+          },
+        });
+      const token = vi.spyOn(chatGPT, 'token').mockImplementationOnce(async () => {
+        if (phase === 'renewal') invalidate();
+        return 'fixture';
+      });
+      fetch.mockImplementationOnce(async () => {
+        invalidate();
+        const output_text = JSON.stringify({ answer: 'One change.', edit });
+        return new Response(
+          'data: ' +
+            JSON.stringify({ type: 'response.completed', response: { status: 'completed', output_text } }) +
+            '\n\n',
+        );
+      });
+      try {
+        await expect(
+          assistant.ask({ ...req, attachments, provider: 'chatgpt', endpoint: providers.chatgpt.endpoint }),
+        ).rejects.toThrow(/index changed/);
+        expect(fetch).toHaveBeenCalledTimes(phase === 'renewal' ? 0 : 1);
+        expect(confirm).not.toHaveBeenCalled();
+      } finally {
+        token.mockRestore();
+      }
+    },
+  );
   it('does not transmit evidence while a reconciliation is still pending after token renewal', async () => {
     const { assistant, session } = setup();
     const fetch = mockModel();
@@ -339,6 +423,21 @@ describe('Auri evidence revisions', () => {
     });
     await expect(assistant.ask({ ...req, attachments })).rejects.toThrow(/Evidence changed/);
     expect(fetch).toHaveBeenCalledOnce();
+  });
+  it('rechecks the shared cache after approval even when the local revision is unchanged', async () => {
+    const { assistant, session, confirm, file } = setup();
+    mockModel();
+    const { suggestion } = await assistant.ask({ ...req, attachments });
+    confirm.mockImplementationOnce(async () => {
+      Object.assign(session, {
+        checkGeneration: async () => {
+          throw new Error('The workspace index changed.');
+        },
+      });
+      return true;
+    });
+    await expect(assistant.write(suggestion!.id, false)).rejects.toThrow(/index changed/);
+    expect(fs.readFileSync(file, 'utf8')).toBe(req.excerpt);
   });
   it('preserves the original evidence revision through native approval', async () => {
     const { assistant, session, confirm, file } = setup();

@@ -9,9 +9,15 @@ export function parseFrames(text: string) {
   const frames: { file: string; line: number }[] = [];
   for (const row of text.split(/\r?\n/)) {
     const python = row.match(/File "([^"]+)", line (\d+)/);
+    // A bare V8 frame has no function delimiter. Preserve the entire path
+    // before considering Firefox's function@location or a single-token frame.
+    // Keep a leading scoped directory such as @acme/. Anonymous Firefox
+    // frames can start with @ followed by a URL or an absolute path.
+    const location = row.trim().replace(/^at\s+(?:async\s+)?|^[^@/\\:\s]+@|^@(?=[a-z]+:|[/\\])/i, '');
     const native =
+      location.match(/^(.+\.[a-zA-Z0-9]+(?:[?#][^():\s]*)?):(\d+)(?::\d+)?$/) ??
       row.match(/\(([^()\r\n]+\.[a-zA-Z0-9]+(?:[?#][^():\s]*)?):(\d+)(?::\d+)?\)/) ??
-      row.match(/(?:^|[\s@])([^()\s@]+\.[a-zA-Z0-9]+(?:[?#][^():\s]*)?):(\d+)(?::\d+)?(?:\)|\s|$)/);
+      row.match(/(?:^|\s)([^()\s]+\.[a-zA-Z0-9]+(?:[?#][^():\s]*)?):(\d+)(?::\d+)?(?:\)|\s|$)/);
     const match = python || native;
     if (!match) continue;
     const file = match[1].replace(/\\/g, '/').replace(/^(?:file:\/\/|webpack:\/\/|\.\/)/, '');

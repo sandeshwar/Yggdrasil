@@ -124,8 +124,8 @@ export class WorkspaceIndex {
     return result;
   }
 
-  search(mode: SearchMode, query: string, limit: number): Hit[] {
-    return search(this.db, this.root, mode, query, bounded(limit, 500));
+  search(mode: SearchMode, query: string, limit: number, dir = '', onIncomplete?: () => void): Hit[] {
+    return search(this.db, this.root, mode, query, bounded(limit, 500), dir, onIncomplete);
   }
 
   *sources(dir: string) {
@@ -193,7 +193,21 @@ export class WorkspaceIndex {
     return result;
   }
   recall(q: RecallQuery) {
-    return recall(this.db, q, this.noteKey);
+    if (q.action === 'list') return recall(this.db, q, this.noteKey);
+    // Validate against the worker's generation under the writer lock. A
+    // failed readback must not leave a saved or deleted note behind.
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const generation = this.incremental.generation;
+      if (generation !== undefined && this.summary().updated !== generation)
+        throw new Error('The workspace index changed. Refresh and retry.');
+      const entries = recall(this.db, q, this.noteKey);
+      this.db.exec('COMMIT');
+      return entries;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   private file(path: string) {

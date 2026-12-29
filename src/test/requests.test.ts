@@ -3,7 +3,9 @@ import { servicePairs, servicePath, traceFile, routeCandidates } from '../shared
 import { parseOTLP, type RecordedSpan } from '../shared/otlp';
 import type { SystemNode } from '../shared/systems';
 import type { FleetHit } from '../shared/fleet';
-import { captures, transferCapture } from '../renderer/flow/captures';
+import type { Workspace } from '../shared/platform';
+import { continueWorkspace, workspaceSession } from '../renderer/session';
+import { captures } from '../renderer/flow/captures';
 function group(service: string, rows: [number, number, number?, number?, number?][]) {
   return {
     resource: { attributes: service ? [{ key: 'service.name', value: { stringValue: service } }] : [] },
@@ -89,9 +91,9 @@ describe('recorded crossings', () => {
     expect(routeCandidates({ ...span, name: 'GET /api/1/2' }, list, '')).toEqual([]);
   });
   it('only transfers local traces to the same workspace during background refresh', () => {
-    const old = { id: 'a' },
-      next = { id: 'a' },
-      other = { id: 'b' };
+    const old = { id: 'a', summary: { updated: 1 } } as Workspace,
+      next = { ...old },
+      other = { ...old, id: 'b' };
     captures.set(old, {
       active: false,
       filename: 'local',
@@ -101,9 +103,12 @@ describe('recorded crossings', () => {
       service: '',
       traces: [],
     });
-    transferCapture(old, other);
-    expect(captures.has(other)).toBe(false);
-    transferCapture(old, next);
-    expect(captures.get(next)).toBe(captures.get(old));
+    continueWorkspace(old, other);
+    expect(captures.has(workspaceSession(other))).toBe(false);
+    expect(captures.has(workspaceSession({ ...old }))).toBe(false);
+    continueWorkspace(old, next);
+    expect(captures.get(workspaceSession(next))).toBe(captures.get(old));
+    captures.delete(workspaceSession(next));
+    expect(captures.has(old)).toBe(false);
   });
 });

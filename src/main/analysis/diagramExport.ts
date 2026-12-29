@@ -2,6 +2,7 @@
  * Export graph structure to diagram formats (Mermaid, PlantUML)
  */
 
+import { cyclicComponents, reverse, type Graph } from '../../shared/components.js';
 import type { GraphNodeType } from '../../shared/types.js';
 
 /**
@@ -53,8 +54,19 @@ interface DiagramWriter {
   edge(from: string, to: string): string;
 }
 
-// Traverse once in breadth-first order. The shortest path from any root
-// determines visibility, even when roots share dependencies.
+// Collapse cycles before deriving roots. Each source component starts
+// at its lexically first member, independent of the input node order.
+function graphRoots(graph: Graph) {
+  const representative = new Map<string, string>();
+  for (const members of cyclicComponents(graph, reverse(graph)).values())
+    for (const key of members) representative.set(key, members[0]);
+  const component = (key: string) => representative.get(key) ?? key;
+  const roots = new Set([...graph.keys()].map(component));
+  for (const [from, targets] of graph)
+    for (const to of targets) if (component(from) !== component(to)) roots.delete(component(to));
+  return roots;
+}
+
 function renderGraph(nodes: GraphNodeType[], options: DiagramExportOptions, writer: DiagramWriter) {
   const { includeOnly, includeFilter, maxDepth = Infinity } = options;
   const ids = includeOnly?.length ? new Set(includeOnly) : undefined;
@@ -80,47 +92,29 @@ function renderGraph(nodes: GraphNodeType[], options: DiagramExportOptions, writ
     used.add(alias);
   }
 
-  let output = '';
-  const depths = new Map<string, number>();
-  if (options.root !== undefined) {
-    if (!visible.has(options.root)) return '';
-    depths.set(options.root, 0);
-  } else {
-    // Derive roots from the same edges we actually traverse. The reverse
-    // lists may contain filtered nodes or be absent in partial snapshots.
-    const roots = new Set(visible.keys());
-    for (const node of visible.values()) for (const target of node.imports) roots.delete(target);
-    for (const root of roots) depths.set(root, 0);
-  }
-  const queue = [...depths.keys()];
-  function visit() {
-    for (let i = 0; i < queue.length; i++) {
-      const key = queue[i];
-      const depth = depths.get(key)!;
-      const node = visible.get(key)!;
-      const id = aliases.get(key)!;
-      if (depth <= maxDepth) output += writer.node(id, node);
-      if (options.root !== undefined && depth >= maxDepth) continue;
-      for (const target of new Set(node.imports)) {
-        if (!visible.has(target)) continue;
-        if (!depths.has(target)) {
-          depths.set(target, depth + 1);
-          queue.push(target);
-        }
-        if (depth < maxDepth) output += writer.edge(id, aliases.get(target)!);
-      }
+  const graph: Graph = new Map();
+  for (const [id, node] of visible) graph.set(id, new Set(node.imports.filter((key) => visible.has(key))));
+  if (options.root !== undefined && !visible.has(options.root)) return '';
+  const queue = options.root === undefined ? [...graphRoots(graph)] : [options.root];
+  const depths = new Map(queue.map((key) => [key, 0]));
+  // Multi-source BFS gives shared dependencies their shortest depth.
+  for (const key of queue) {
+    const depth = depths.get(key)!;
+    if (depth >= maxDepth) continue;
+    for (const target of graph.get(key)!) {
+      if (depths.has(target)) continue;
+      depths.set(target, depth + 1);
+      queue.push(target);
     }
-    queue.length = 0;
   }
-  visit();
-  if (options.root !== undefined) return output;
-  // Include disconnected cycles. Nodes beyond the depth limit have
-  // already been marked and cannot become independent roots.
-  for (const key of visible.keys()) {
-    if (depths.has(key)) continue;
-    depths.set(key, 0);
-    queue.push(key);
-    visit();
+  let output = '';
+  for (const [key, node] of visible) {
+    const depth = depths.get(key);
+    if (depth === undefined || depth > maxDepth) continue;
+    const id = aliases.get(key)!;
+    output += writer.node(id, node);
+    if (depth < maxDepth)
+      for (const target of graph.get(key)!) output += writer.edge(id, aliases.get(target)!);
   }
   return output;
 }

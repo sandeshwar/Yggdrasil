@@ -1,4 +1,5 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { continueWorkspace } from '../renderer/session';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { afterEach, it, expect, vi, describe } from 'vitest';
 import { GitHub } from '../main/github.js';
 import { validRepository, validGitHubPath, type GitHubRequest } from '../shared/github';
@@ -310,6 +311,12 @@ describe('GitHub review', { timeout: 15000 }, () => {
     fireEvent.click(screen.getByText('Open local file'));
     await waitFor(() => expect(props.go).toHaveBeenCalledWith('cart.ts', 'Source', 3));
     tab.unmount();
+    // A separately opened workspace with the same id has no saved PR or token.
+    const reopened = render(<GitHubReview {...props} workspace={workspace()} />);
+    expect(screen.getByLabelText('GitHub repository')).toHaveValue('');
+    expect(screen.getByLabelText('GitHub token')).toHaveValue('');
+    expect(screen.queryByText(note.message)).toBeNull();
+    reopened.unmount();
     render(<GitHubReview {...props} />);
     expect(screen.getByText(note.message)).toBeVisible();
     fireEvent.click(screen.getByText('Repository settings'));
@@ -339,6 +346,44 @@ describe('GitHub review', { timeout: 15000 }, () => {
     expect(query).toHaveBeenLastCalledWith({ type: 'review', path: 'cart.ts', base, head });
     expect(props.ask).not.toHaveBeenCalled();
   });
+  it.each(['Open local file', 'Ask Auri about local code', 'Review patch with Auri'])(
+    'invalidates a pending %s handoff when the local index changes',
+    async (action) => {
+      const { props, query, tab } = setup();
+      fireEvent.change(screen.getByLabelText('Pull request number'), { target: { value: '5' } });
+      fireEvent.click(screen.getByText('Open PR'));
+      const button = await screen.findByText(action);
+      const patch = action === 'Review patch with Auri';
+      if (patch) query.mockResolvedValueOnce({ kind: 'checkout', head, match: true, path: 'cart.ts' });
+      let finish!: () => void;
+      query.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () =>
+              resolve(
+                patch
+                  ? { base, head, patch: { path: 'cart.ts', matchesWorkspace: true } }
+                  : { kind: 'checkout', head, match: true, path: 'cart.ts' },
+              );
+          }),
+      );
+      fireEvent.click(button);
+      await waitFor(() => expect(query).toHaveBeenCalledTimes(patch ? 2 : 1));
+      const next = { ...props.workspace, summary: { ...props.workspace.summary, updated: 1 } };
+      continueWorkspace(props.workspace, next);
+      // A bridge reply can also settle before the monitor render commits.
+      const beforeRender = action === 'Ask Auri about local code';
+      if (beforeRender) await act(async () => finish());
+      tab.rerender(<GitHubReview {...props} workspace={next} />);
+      expect(await screen.findByRole('alert')).toHaveTextContent('workspace changed');
+      if (!beforeRender) await act(async () => finish());
+      expect(props.go).not.toHaveBeenCalled();
+      expect(props.ask).not.toHaveBeenCalled();
+      expect(props.onAnalyze).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText('Open local file'));
+      await waitFor(() => expect(props.go).toHaveBeenCalledWith('cart.ts', 'Source', 1));
+    },
+  );
   it('does not open a workspace file when the loaded head cannot be confirmed', async () => {
     const { props, query } = setup();
     query.mockResolvedValueOnce({ kind: 'checkout', head: base, match: true, path: 'cart.ts' });
