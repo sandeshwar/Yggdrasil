@@ -101,6 +101,61 @@ it('prefills an owner, requests a review and keeps unsent notes through remote a
   expect(request).toHaveBeenCalledTimes(count);
 });
 
+it('lets a downgraded viewer discard a local draft and disconnect without publishing', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('yggdrasil', { query: async () => 'b'.repeat(64) });
+  let role: 'contributor' | 'viewer' = 'contributor';
+  let connected = true;
+  const request = vi.fn<BoardBridge['request']>(async (req) => {
+    if (req.kind === 'leave') connected = false;
+    if (!connected) return { events: [] };
+    return {
+      room: 'room',
+      events: [],
+      team: {
+        central: true,
+        project: 'payments',
+        name: 'Alex',
+        role,
+        members: [
+          { name: 'Alex', role },
+          { name: 'Sam', role: 'reviewer' },
+        ],
+      },
+    };
+  });
+  render(
+    <Board
+      initial="cart.ts"
+      workspace="local"
+      bridge={{ request }}
+      files={[]}
+      ask={vi.fn()}
+      go={vi.fn()}
+      back={vi.fn()}
+    />,
+  );
+  await tick();
+  await tick();
+  input('Review note', 'Check rounding');
+  expect(screen.getByText('Request review')).toBeEnabled();
+  role = 'viewer';
+  await tick(3000);
+  expect(screen.getByText('Disconnect')).toBeDisabled();
+  expect(screen.getByLabelText('Review note')).toHaveValue('Check rounding');
+  expect(screen.getByLabelText('Review note')).toBeDisabled();
+  expect(screen.getByText('Request review')).toBeDisabled();
+  fireEvent.submit(screen.getByText('Request review').closest('form')!);
+  fireEvent.click(screen.getByText('Discard draft'));
+  expect(screen.queryByText('Unsent drafts')).toBeNull();
+  expect(screen.getByText('Disconnect')).toBeEnabled();
+  fireEvent.click(screen.getByText('Disconnect'));
+  await tick();
+  expect(request).toHaveBeenCalledWith({ workspace: 'local', kind: 'leave' });
+  expect(request.mock.calls.some(([req]) => req.kind === 'publish')).toBe(false);
+  expect(screen.getByText('Connect team board')).toBeInTheDocument();
+});
+
 it('previews a test importer and returns to the original linked file without changing the selection', async () => {
   const source = vi.fn(async () => ['original source']);
   const query = vi.fn(async () => ['test source']);

@@ -1,6 +1,6 @@
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { SystemLink, SystemNode, SystemsResult } from '../../shared/systems';
+import type { SystemLink, SystemsResult } from '../../shared/systems';
 import { number } from '../ui';
 
 const labels: Record<SystemLink['kind'], string> = {
@@ -29,7 +29,7 @@ function groupByFile(data: SystemsResult, linked: boolean) {
   return Array.from(groups.values()).sort((a, b) => b.edges.length - a.edges.length);
 }
 const size = 8;
-type Props = { data: SystemsResult; linked: boolean; open: (from: SystemNode, to: SystemNode) => void };
+type Props = { data: SystemsResult; linked: boolean; open: (edge: SystemLink) => void };
 export function Connections({ data, linked, open }: Props) {
   const [expanded, toggle] = useState(false);
   const [term, change] = useState('');
@@ -85,7 +85,7 @@ export function Connections({ data, linked, open }: Props) {
               title={from + ' → ' + to}
               onClick={() => {
                 toggle(false);
-                open(data.nodes[edges[0].from], data.nodes[edges[0].to]);
+                open(edges[0]);
               }}
             >
               <small>

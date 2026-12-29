@@ -13,3 +13,7 @@ export type ProjectChecks = {
   before: ProjectRun;
   after: ProjectRun;
 };
+
+// Preflight errors reject. A decline returns null. Once approved, an
+// interrupted run must reach the renderer even when there are no exit codes.
+export type ProjectCheckResult = ProjectChecks | { interrupted: string } | null;

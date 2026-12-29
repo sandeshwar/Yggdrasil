@@ -73,19 +73,23 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function provider(...answers: (number | 'invalid' | 'readonly' | 'throws' | 'constant')[]) {
+type ModelEdit = { index: number; before: string; after: string };
+function provider(...answers: (number | 'invalid' | 'readonly' | 'throws' | 'constant' | ModelEdit[])[]) {
   const fetch = vi.fn(async (_url: URL, _init: RequestInit) => {
     const answer = answers.shift();
     if (!answer) throw new Error('Unexpected call');
-    const edit = {
-      index: answer === 'readonly' ? 1 : 0,
-      reason: 'Correct the unit price',
-      before: answer === 'invalid' ? 'missing' : 'q*2',
-      after: answer === 'throws' ? 'bad()' : answer === 'constant' ? '16' : 'q*' + answer,
-    };
+    const edits = Array.isArray(answer)
+      ? answer
+      : [
+          {
+            index: answer === 'readonly' ? 1 : 0,
+            before: answer === 'invalid' ? 'missing' : 'q*2',
+            after: answer === 'throws' ? 'bad()' : answer === 'constant' ? '16' : 'q*' + answer,
+          },
+        ];
     const content = JSON.stringify({
       summary: 'Pricing mismatch',
-      edits: [edit],
+      edits: edits.map((edit) => ({ ...edit, reason: 'Correct the unit price' })),
       probe: 'assert(true)',
       verified: true,
     });
@@ -308,6 +312,31 @@ describe('fixed-probe repair', () => {
     expect(fetch).toHaveBeenCalledTimes(4);
     expect(confirm).not.toHaveBeenCalled();
   });
+  it('stops before a third request when different replacements stage identical files', async () => {
+    const { assistant } = fixture();
+    const fetch = provider(3, [{ index: 0, before: 'return q*2', after: 'return q*3' }], 4);
+    const result = await assistant.diagnose(req);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(result.notice).toMatch(/repeated a previous proposal/);
+    expect(result.repair?.attempts.map((x) => x.outcome.status)).toEqual(['failed', 'error']);
+    expect(result.plan).toBeUndefined();
+  }, 20000);
+  it('recognizes a repeated multi-file proposal regardless of edit order', async () => {
+    const { assistant, root, original } = fixture();
+    const second = { ...scope, path: 'wholesale.js' };
+    writeFileSync(join(root, second.path), original);
+    const retail = { index: 0, before: 'q*2', after: 'q*3' };
+    const wholesale = { index: 1, before: 'q*2', after: 'q*5' };
+    const fetch = provider([retail, wholesale], [wholesale, retail], 4);
+    const result = await assistant.diagnose({
+      ...req,
+      files: [scope, second],
+      repair: { attempts: 3, probe: "import 'r0/wholesale'; " + req.repair!.probe },
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(result.notice).toMatch(/repeated a previous proposal/);
+    expect(result.plan).toBeUndefined();
+  }, 20000);
   it('checks file freshness after a model response and before any retry', async () => {
     const { assistant, path } = fixture();
     const fetch = provider(3, 4);
@@ -333,6 +362,61 @@ describe('fixed-probe repair', () => {
   });
 });
 describe('isolated project checks', () => {
+  it('preserves verification when preflight fails before native confirmation', async () => {
+    const { assistant } = fixture();
+    provider(4);
+    const { plan } = await assistant.diagnose(req);
+    const permission = vi.fn(async () => true);
+    await expect(assistant.checkProject(plan!.id, 'bad image', 'node', permission)).rejects.toThrow(
+      /Docker image/,
+    );
+    expect(permission).not.toHaveBeenCalled();
+    expect(await assistant.write(plan!.id, false)).toBe(true);
+  });
+  it('keeps a verified proposal applicable when the initial project check is declined', async () => {
+    const { assistant } = fixture();
+    provider(4);
+    const { plan } = await assistant.diagnose(req);
+    const id = plan!.id;
+    vi.spyOn(projects, 'projectChecks').mockImplementationOnce(
+      async (_session, _changes, _image, _suite, _signal, consent) => {
+        expect(await consent('Run project checks?')).toBe(false);
+        return null;
+      },
+    );
+    expect(await assistant.checkProject(id, 'node:24', 'node', async () => false)).toBeNull();
+    expect(await assistant.write(id, false)).toBe(true);
+  });
+  it('blocks writes after an approved runner error until a project rerun passes', async () => {
+    const { assistant, confirm, path, original } = fixture();
+    provider(4);
+    const { plan } = await assistant.diagnose(req);
+    const id = plan!.id;
+    const passed = { status: 'passed' as const, code: 0, truncated: false, output: 'ok' };
+    const result = { image: 'fixture', suite: 'node' as const, count: 1, before: passed, after: passed };
+    vi.spyOn(projects, 'projectChecks')
+      .mockResolvedValueOnce(result)
+      .mockImplementationOnce(async (_session, _changes, _image, _suite, _signal, consent) => {
+        expect(await consent('Run project checks?')).toBe(true);
+        throw new Error('Project check exceeded the log limit.');
+      })
+      .mockRejectedValueOnce(new Error('Docker unavailable.'))
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(result);
+    const check = (approved = true) => assistant.checkProject(id, 'node:24', 'node', async () => approved);
+    await check();
+    expect(await check()).toEqual({ interrupted: 'Project check exceeded the log limit.' });
+    await expect(assistant.write(id, false)).rejects.toThrow(/project check/);
+    await assistant.verify(id, req.repair!.probe);
+    await expect(check()).rejects.toThrow(/Docker unavailable/);
+    expect(await check(false)).toBeNull();
+    await expect(assistant.write(id, false)).rejects.toThrow(/project check/);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(readFileSync(path, 'utf8')).toBe(original);
+    await check();
+    expect(await assistant.write(id, false)).toBe(true);
+    expect(readFileSync(path, 'utf8')).toContain('q*4');
+  });
   it('requires successful verification, rejects stale tokens and blocks applying after a failed project run', async () => {
     const { assistant, confirm } = fixture();
     const run = vi.spyOn(projects, 'projectChecks');

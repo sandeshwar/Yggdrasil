@@ -1,6 +1,6 @@
 import type { Connection, Observation, Suggestion } from './assistant.js';
 import type { RepoInfo, RepoSearch } from './repositories.js';
-import type { ProjectChecks, Suite } from './projectChecks.js';
+import type { ProjectCheckResult, Suite } from './projectChecks.js';
 import type { VerificationResult, VerificationOutcome } from './verification.js';
 
 export type Scope = { repo: string; path: string; start: number; text: string; editable: boolean };
@@ -55,7 +55,7 @@ export type LabBridge = {
   search(workspace: string, query: string): Promise<RepoSearch>;
   source(workspace: string, repo: string, path: string, start: number, count: number): Promise<string[]>;
   diagnose(req: DiagnosisRequest): Promise<Diagnosis>;
-  checkProject(id: string, image: string, suite: Suite): Promise<ProjectChecks | null>;
+  checkProject(id: string, image: string, suite: Suite): Promise<ProjectCheckResult>;
   verify(id: string, probe: string): Promise<VerificationResult>;
   cancel(): void;
 };

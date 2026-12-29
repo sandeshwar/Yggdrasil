@@ -12,7 +12,7 @@ import type { DiagnosisRequest } from '../../shared/diagnosis.js';
 import type { Repositories } from './repositories.js';
 import { repair, testOriginal } from './repair.js';
 import { projectChecks } from './projectChecks.js';
-import type { Suite } from '../../shared/projectChecks.js';
+import type { ProjectCheckResult, Suite } from '../../shared/projectChecks.js';
 import { verify } from './verify.js';
 
 function isTrial(batch: Batch): batch is Trial {
@@ -150,7 +150,12 @@ export class AssistantController {
       this.running = undefined;
     }
   }
-  async checkProject(id: string, image: string, suite: Suite, confirm: (detail: string) => Promise<boolean>) {
+  async checkProject(
+    id: string,
+    image: string,
+    suite: Suite,
+    confirm: (detail: string) => Promise<boolean>,
+  ): Promise<ProjectCheckResult> {
     const plan = this.pending;
     const active = this.active();
     const repositories = this.repositories;
@@ -167,6 +172,7 @@ export class AssistantController {
       throw new Error('First verify a proposal in just the primary workspace.');
     const controller = (this.running = new AbortController());
     const timer = setTimeout(() => controller.abort(), 135000);
+    let approved = false;
     const check = () => {
       controller.signal.throwIfAborted();
       if (active !== this.active() || plan !== this.pending)
@@ -182,7 +188,7 @@ export class AssistantController {
         suite,
         controller.signal,
         async (detail) => {
-          const approved = await confirm(detail);
+          approved = await confirm(detail);
           check();
           return approved;
         },
@@ -191,8 +197,10 @@ export class AssistantController {
       if (results) plan.suiteFailed = results.after.status !== 'passed';
       return results;
     } catch (error) {
-      if (controller.signal.aborted) throw new Error('Project checks cancelled or timed out.');
-      throw error;
+      const failure = controller.signal.aborted ? new Error('Project checks cancelled or timed out.') : error;
+      if (!approved) throw failure;
+      plan.suiteFailed = true;
+      return { interrupted: failure instanceof Error ? failure.message : 'Project checks interrupted.' };
     } finally {
       clearTimeout(timer);
       this.running = undefined;
@@ -297,7 +305,7 @@ export class AssistantController {
           if (!edit.verified || !this.repositories)
             throw new Error('Run a successful regression check on this proposal before applying it.');
           if (edit.suiteFailed)
-            throw new Error('The project check failed. Rerun the suite or revise the proposal.');
+            throw new Error('The project check failed or did not finish. Rerun it or revise the proposal.');
           trialFiles(this.repositories, edit);
         }
         for (const [i, alias] of edit.aliases.entries()) {

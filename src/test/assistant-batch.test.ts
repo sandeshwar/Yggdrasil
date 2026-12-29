@@ -123,6 +123,28 @@ describe('coordinated edits', () => {
     assertFiles(files, 'before');
   });
 
+  it.each([false, true])('retries a rolled-back undo with external edit = %s', (external) => {
+    const files = [fixture(), fixture()];
+    const undo = commitBatch(files);
+    const rename = fs.renameSync;
+    const calls = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (to === files[1].absolute) throw new Error('temporary lock');
+      rename(from, to);
+    });
+    expect(() => commitBatch(undo)).toThrow(/were restored/);
+    calls.mockRestore();
+    assertFiles(files, 'after');
+    if (external) {
+      fs.writeFileSync(files[0].absolute, 'outside edit');
+      expect(() => commitBatch(undo)).toThrow(/changed/);
+      expect(fs.readFileSync(files[0].absolute, 'utf8')).toBe('outside edit');
+      assertFiles([files[1]], 'after');
+    } else {
+      commitBatch(undo);
+      assertFiles(files, 'before');
+    }
+  });
+
   it('checks the next destination again after each rename', () => {
     const first = fixture(),
       last = fixture();

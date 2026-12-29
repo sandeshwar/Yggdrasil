@@ -1,11 +1,9 @@
 import { useState } from 'react';
 import { ArrowRight, ArrowUpRight, CornerDownLeft, Download, GitBranch, Plus, X } from 'lucide-react';
-import type { Workspace } from '../../shared/platform';
 import type { ChangeKind, PlanEdit, PlanResult, PlanQuery } from '../../shared/simulation';
 import { download, number, Pending, useQuery, type Go } from '../ui';
 import './simulation.css';
 
-const plans = new WeakMap<Workspace, PlanQuery>();
 const kinds: Record<ChangeKind, string> = {
   move: 'Move or rename file',
   moveFolder: 'Move folder',
@@ -182,10 +180,14 @@ function Results({ data, go, stage }: { data: PlanResult; go: Go; stage: (path: 
   );
 }
 
-export function Simulator({ workspace, path, go }: { workspace: Workspace; path: string; go: Go }) {
-  const [plan, setPlan] = useState<PlanQuery>(
-    () => plans.get(workspace) ?? { type: 'simulation', edits: [], excludeTypes: false },
-  );
+type Props = {
+  plan: PlanQuery;
+  setPlan: (plan: PlanQuery) => void;
+  path: string;
+  go: Go;
+};
+
+export function Simulator({ plan, setPlan, path, go }: Props) {
   const { data, error } = useQuery(plan);
   const [kind, change] = useState<ChangeKind>('move');
   const [from, source] = useState(path);
@@ -201,9 +203,7 @@ export function Simulator({ workspace, path, go }: { workspace: Workspace; path:
     160,
   ).data;
   function update(edits: PlanEdit[], excludeTypes = plan.excludeTypes) {
-    const next = { ...plan, edits, excludeTypes };
-    plans.set(workspace, next);
-    setPlan(next);
+    setPlan({ ...plan, edits, excludeTypes });
   }
   const canAdd =
     !!from.trim() && (!needsTarget || (!!to.trim() && from.trim() !== to.trim())) && plan.edits.length < 24;

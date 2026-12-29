@@ -33,7 +33,7 @@ afterEach(() => {
   });
 });
 
-async function panel() {
+async function panel(previewTarget = query) {
   let notify!: (event: IndexStatus) => void;
   const unsubscribe = vi.fn();
   vi.stubGlobal('yggdrasil', {
@@ -52,8 +52,8 @@ async function panel() {
     link: vi.fn(),
     unlink: vi.fn(),
     search: vi.fn(),
-    verify: vi.fn(),
-    checkProject: vi.fn(),
+    verify: vi.fn<LabBridge['verify']>(),
+    checkProject: vi.fn<LabBridge['checkProject']>(),
   } satisfies LabBridge;
   const bridge = {
     loadConnection: vi.fn(),
@@ -72,7 +72,7 @@ async function panel() {
     <DiagnosisPanel
       workspace={workspace}
       initial={{ question: 'Price?', samples: [] }}
-      previewTarget={query}
+      previewTarget={previewTarget}
       lab={lab}
       bridge={bridge}
       connection={{ endpoint: 'http://localhost', model: 'local', key: '' }}
@@ -95,6 +95,74 @@ function selectDraft() {
   fireEvent.click(screen.getByText('Add excerpt'));
   fireEvent.change(draft(), { target: { value: 'manual draft' } });
 }
+
+async function projectPanel() {
+  const { lab, bridge } = await panel({ ...query, repo: 'r0' });
+  fireEvent.click(allow());
+  fireEvent.click(screen.getByText('Add excerpt'));
+  lab.diagnose.mockResolvedValue({
+    summary: 'Pricing mismatch',
+    checks: [],
+    evidence: [],
+    plan: { id: 'price', changes: [] },
+  });
+  lab.verify.mockResolvedValue({
+    before: { status: 'failed', message: 'Bug reproduced', diagnostics: [] },
+    after: { status: 'passed', message: 'Fixed', diagnostics: [] },
+  });
+  fireEvent.click(screen.getByText('Ask for diagnosis'));
+  fireEvent.click(await screen.findByText('Run isolated check'));
+  fireEvent.click(await screen.findByText('Run project tests in Docker'));
+  fireEvent.change(screen.getByLabelText('Local Docker image'), { target: { value: 'node:24' } });
+  const apply = screen.getByText('Apply verified changes…');
+  const check = () =>
+    act(async () => {
+      fireEvent.click(screen.getByText('Review project checks…'));
+    });
+  return { lab, bridge, check, apply };
+}
+
+it('keeps Apply enabled after project preflight errors and declined confirmation', async () => {
+  const { lab, check, apply } = await projectPanel();
+  lab.checkProject.mockRejectedValueOnce(new Error('Docker unavailable.')).mockResolvedValueOnce(null);
+  await check();
+  expect(screen.getByRole('alert')).toHaveTextContent('Docker unavailable.');
+  expect(apply).toBeEnabled();
+  await check();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(apply).toBeEnabled();
+});
+
+it('blocks Apply after an interrupted project check until a passing rerun', async () => {
+  const { lab, bridge, check, apply } = await projectPanel();
+  const passed = { status: 'passed' as const, code: 0, truncated: false, output: 'ok' };
+  const result = { image: 'fixture', suite: 'node' as const, count: 1, before: passed, after: passed };
+  lab.checkProject
+    .mockResolvedValueOnce(result)
+    .mockResolvedValueOnce({ interrupted: 'Project check exceeded the log limit.' })
+    .mockRejectedValueOnce(new Error('Docker unavailable.'))
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(result);
+
+  await check();
+  expect(screen.getByText(/Proposal · passed/)).toBeInTheDocument();
+  await check();
+  expect(screen.getByRole('alert')).toHaveTextContent(/log limit/);
+  expect(screen.queryByText(/Proposal · passed/)).toBeNull();
+  expect(apply).toBeDisabled();
+  await check();
+  expect(screen.getByRole('alert')).toHaveTextContent('Docker unavailable.');
+  expect(apply).toBeDisabled();
+  await check();
+  expect(screen.getByText(/rerun it or revise the proposal/i)).toBeVisible();
+  expect(apply).toBeDisabled();
+  fireEvent.click(apply);
+  expect(bridge.apply).not.toHaveBeenCalled();
+  await check();
+  expect(apply).toBeEnabled();
+  expect(screen.queryByText(/rerun it or revise the proposal/i)).toBeNull();
+});
+
 describe('Auri linked source updates', () => {
   it('refreshes the matching preview, preserves an unsaved range and clears edit permission only on changed text', async () => {
     const { lab, bridge, update, unmount, unsubscribe } = await panel();

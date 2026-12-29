@@ -1,6 +1,6 @@
 import { watch, type FSWatcher, realpathSync } from 'node:fs';
 import { relative, sep } from 'node:path';
-import { EXCLUDED_DIRS, EXCLUDED_FILE } from '../../shared/exclusions.js';
+import { EXCLUDED_FILE } from '../../shared/exclusions.js';
 
 // Register only the directories discovery actually enters. Recursive fs.watch
 // can allocate one watch per *file* on Linux and enter ignored directories.
@@ -58,8 +58,9 @@ export class DirectoryMonitor {
       const handle = watch(directory, { persistent: false }, (_, name) => {
         if (!this.handles.has(handle)) return;
         if (!name || /[\\/\x00-\x1f:\uFFFD]/.test(name) || name === '.' || name === '..') this.enqueue();
-        else if (!EXCLUDED_DIRS.has(name) && !EXCLUDED_FILE.test(name))
-          this.enqueue(dir ? dir + '/' + name : name);
+        // A name such as "build" can be an indexed file, even after deletion.
+        // Discovery handles directory exclusions when reconciling membership.
+        else if (!EXCLUDED_FILE.test(name)) this.enqueue(dir ? dir + '/' + name : name);
       });
       this.handles.add(handle);
       handle.on('error', () => {

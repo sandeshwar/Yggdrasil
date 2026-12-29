@@ -6,13 +6,16 @@ import {
   type BoundaryPolicy,
   type BoundaryRule,
 } from '../../shared/boundaries';
-import type { Workspace } from '../../shared/platform';
 import { download, message, number, Pending, useQuery, type Go } from '../ui';
 import './simulation.css';
 
-const policies = new WeakMap<Workspace, BoundaryPolicy>();
-export default function Boundaries({ workspace, go }: { workspace: Workspace; go: Go }) {
-  const [policy, setPolicy] = useState(() => policies.get(workspace));
+type Props = {
+  policy?: BoundaryPolicy;
+  setPolicy: (policy?: BoundaryPolicy) => void;
+  go: Go;
+};
+
+export default function Boundaries({ policy, setPolicy, go }: Props) {
   const [error, warn] = useState('');
   const picker = useRef<HTMLInputElement>(null);
   const pending = useRef(0);
@@ -26,8 +29,6 @@ export default function Boundaries({ workspace, go }: { workspace: Workspace; go
   const report = query.data;
   function replace(next?: BoundaryPolicy) {
     pending.current++;
-    if (next) policies.set(workspace, next);
-    else policies.delete(workspace);
     setPolicy(next);
     warn('');
   }

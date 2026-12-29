@@ -9,8 +9,16 @@ export function hubServer(file: string, readPolicy: () => string) {
     policy = accessPolicy(source);
   const store = new HubStore(file);
   policy = accessPolicy(source, store.directory.list());
+  function refreshPolicy() {
+    const next = readPolicy();
+    if (next !== source) {
+      policy = accessPolicy(next, store.directory.list());
+      source = next;
+    }
+  }
   const sweep = setInterval(() => {
     try {
+      refreshPolicy();
       store.cleanup(policy.retentionDays);
     } catch {
       console.error('Team storage maintenance failed.');
@@ -63,11 +71,7 @@ export function hubServer(file: string, readPolicy: () => string) {
           if (bytes > 1048576) throw new Failure(413);
           chunks.push(chunk);
         }
-        const next = readPolicy();
-        if (next !== source) {
-          policy = accessPolicy(next, store.directory.list());
-          source = next;
-        }
+        refreshPolicy();
         if (scim) {
           if (!policy.canProvision(match[1])) throw new Failure(401);
           let data;

@@ -1,0 +1,188 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { App } from '../renderer/App';
+import { checkBoundaries } from '../shared/boundaries';
+import type { DebugBridge, DebugRequest, DebugState } from '../shared/debugger';
+import type { Detail, IndexStatus, Query, Workspace } from '../shared/platform';
+import { simulate } from '../shared/simulation';
+
+vi.mock('../renderer/systems/Systems', () => ({ Systems: () => null }));
+vi.mock('../renderer/Source', () => ({ default: () => <div>Source editor</div> }));
+
+const detail: Detail = {
+  path: 'cart.js',
+  language: 'JavaScript',
+  bytes: 20,
+  lines: 1,
+  imports: [],
+  dependents: [],
+  symbols: [],
+};
+const workspace: Workspace = {
+  id: 'shop',
+  name: 'Shop',
+  location: 'repo',
+  entry: detail.path,
+  summary: { files: 2, symbols: 0, edges: 0, skipped: 0, languages: [], updated: 1 },
+};
+const title = document.title;
+const methods = [
+  [HTMLElement.prototype, 'scrollIntoView'],
+  [HTMLDialogElement.prototype, 'showModal'],
+  [HTMLDialogElement.prototype, 'close'],
+] as const;
+const originals = methods.map(([proto, key]) => Object.getOwnPropertyDescriptor(proto, key));
+beforeEach(() => {
+  vi.stubGlobal('innerWidth', 680);
+  for (const [proto, key] of methods)
+    Object.defineProperty(proto, key, { value: vi.fn(), configurable: true });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  document.title = title;
+  methods.forEach(([proto, key], i) => {
+    if (originals[i]) Object.defineProperty(proto, key, originals[i]!);
+    else Reflect.deleteProperty(proto, key);
+  });
+});
+
+async function open(query: (q: Query) => Promise<unknown>, bridge?: DebugBridge) {
+  const listeners = new Set<(status: IndexStatus) => void>();
+  const status = { id: workspace.id, enabled: true, watching: 1, limited: false };
+  vi.stubGlobal('yggdrasil', {
+    query,
+    debugger: bridge,
+    onProgress: () => () => {},
+    open: async (id: string) =>
+      id === 'demo' ? workspace : { ...workspace, name: 'Other checkout', location: 'other' },
+    refresh: async () => ({ ...workspace, summary: { ...workspace.summary, updated: 4 } }),
+    monitor: {
+      status: async () => status,
+      subscribe: (fn: (status: IndexStatus) => void) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+    },
+  });
+  render(<App desktop />);
+  await screen.findByText('Shop');
+  return (updated: number) => {
+    const next = {
+      ...workspace,
+      summary: { ...workspace.summary, updated },
+      changes: { added: [], removed: [], modified: ['other.js'], total: 1 },
+    };
+    act(() => {
+      for (const listener of listeners) listener({ ...status, workspace: next });
+    });
+  };
+}
+
+it('keeps the debugger attached during a detail reload and detaches once on leaving Flow', async () => {
+  let notify!: (state: DebugState) => void;
+  const request = vi.fn(async ({ kind, workspace, connection }: DebugRequest) => {
+    if (kind === 'attach')
+      notify({ workspace, connection, status: 'attached', started: false, breakpoints: [], stops: [] });
+  });
+  let resolve!: (value: Detail) => void;
+  const pending = new Promise<Detail>((done) => {
+    resolve = done;
+  });
+  const load = vi.fn(async () => detail);
+  const update = await open(
+    async (q) => {
+      if (q.type === 'detail') return load();
+      if (q.type === 'source') return ['return total;'];
+    },
+    {
+      request,
+      onChange: (fn) => {
+        notify = fn;
+        return () => {};
+      },
+    },
+  );
+  fireEvent.click(screen.getByText('Flow'));
+  fireEvent.click(await screen.findByText('Live debugger', {}, { timeout: 10000 }));
+  fireEvent.change(screen.getByLabelText('Node inspector URL'), {
+    target: { value: 'ws://127.0.0.1:9229/1b0b282f-9683-48a7-8d24-3182d91227f4' },
+  });
+  fireEvent.click(screen.getByText('Attach debugger'));
+  await screen.findByText('Attached');
+  const { connection } = request.mock.calls[0][0];
+  load.mockImplementationOnce(() => pending);
+  update(2);
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  expect(screen.getByText('Attached')).toBeInTheDocument();
+  expect(request).toHaveBeenCalledOnce();
+  await act(async () => resolve({ ...detail }));
+  expect(await screen.findByText('return total;')).toBeInTheDocument();
+  expect(request).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByText('Source'));
+  await screen.findByText('Source editor');
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request).toHaveBeenLastCalledWith({ kind: 'detach', connection, workspace: workspace.id });
+}, 15000);
+
+it.each(['Refresh index', 'Open folder'])(
+  'rechecks drafts after an automatic revision while in Source and clears them on %s',
+  async (action) => {
+    const files = [detail, { path: 'other.js' }];
+    const link = { from: 'other.js', to: detail.path, line: 1, typeOnly: false, relative: true };
+    let imports: (typeof link)[] = [];
+    const update = await open(async (q) => {
+      if (q.type === 'detail') return detail;
+      if (q.type === 'simulation') return simulate(files, imports, q);
+      if (q.type === 'boundaries') return checkBoundaries(files, imports, q.policy);
+    });
+    fireEvent.click(screen.getByText('Architecture', { selector: 'button' }));
+    fireEvent.click(await screen.findByText('Boundaries', {}, { timeout: 10000 }));
+    await screen.findByText('Add rule');
+    for (const [name, value] of [
+      ['Rule ID', 'cart'],
+      ['From', 'other.js'],
+      ['To', detail.path],
+    ])
+      fireEvent.change(screen.getByLabelText(name), { target: { value } });
+    fireEvent.click(screen.getByText('Add rule'));
+    await screen.findByText('No violations found');
+    fireEvent.click(screen.getByText('Refactoring simulator'));
+    fireEvent.change(await screen.findByLabelText('New path'), { target: { value: 'checkout.js' } });
+    fireEvent.click(screen.getByLabelText('Exclude type-only imports'));
+    fireEvent.click(screen.getByText('Add to plan'));
+    const jump = await screen.findByTitle('Open cart.js', {}, { timeout: 5000 });
+    expect(screen.getByText('Import review · 0')).toBeInTheDocument();
+    fireEvent.click(jump);
+    await screen.findByText('Source editor');
+
+    imports = [link];
+    update(2);
+    fireEvent.click(screen.getByTitle('Back (Alt+Left)'));
+    expect(await screen.findByLabelText('Exclude type-only imports')).toBeChecked();
+    expect(screen.getByTitle('Remove change 1')).toBeInTheDocument();
+    await screen.findByText('Import review · 1');
+    fireEvent.click(screen.getByText('Boundaries'));
+    await screen.findByText('Errors found');
+    expect(screen.getByLabelText('Remove rule cart')).toBeInTheDocument();
+    imports = [];
+    update(3);
+    await screen.findByText('No violations found');
+
+    if (action === 'Refresh index') {
+      fireEvent.click(screen.getByTitle(action));
+      await waitFor(() => expect(screen.queryByLabelText('Remove rule cart')).not.toBeInTheDocument());
+    } else {
+      fireEvent.click(screen.getByText(action));
+      await screen.findByText('Other checkout');
+      fireEvent.click(screen.getByText('Architecture', { selector: 'button' }));
+      fireEvent.click(await screen.findByText('Boundaries'));
+    }
+    await screen.findByText('Add rule');
+    expect(screen.queryByLabelText('Remove rule cart')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Refactoring simulator'));
+    expect(await screen.findByLabelText('Exclude type-only imports')).not.toBeChecked();
+    expect(screen.queryByTitle('Remove change 1')).not.toBeInTheDocument();
+  },
+  15000,
+);

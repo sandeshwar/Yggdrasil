@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import type { Workspace } from '../shared/platform';
-import { checkBoundaries, type BoundaryQuery } from '../shared/boundaries';
+import { useState } from 'react';
+import { checkBoundaries, type BoundaryPolicy, type BoundaryQuery } from '../shared/boundaries';
 import Boundaries from '../renderer/simulation/Boundaries';
 
 it('checks imports, opens the exact site, asks Auri and clears the rule', async () => {
@@ -16,7 +16,11 @@ it('checks imports, opens the exact site, asks Auri and clears the rule', async 
   Object.defineProperty(window, 'yggdrasil', { configurable: true, value: { query } });
   try {
     const go = vi.fn();
-    render(<Boundaries workspace={{ id: 'demo' } as Workspace} go={go} />);
+    function Editor() {
+      const [policy, setPolicy] = useState<BoundaryPolicy>();
+      return <Boundaries policy={policy} setPolicy={setPolicy} go={go} />;
+    }
+    render(<Editor />);
     for (const [name, value] of [
       ['Rule ID', 'page'],
       ['From', 'views'],

@@ -150,7 +150,7 @@ export function DiagnosisPanel({
   useEffect(() => {
     setOriginal(undefined);
   }, [workspace, drafts, repairProbe]);
-  const [project, showProject] = useState<ProjectChecks>();
+  const [project, showProject] = useState<ProjectChecks | 'interrupted'>();
   const [results, outcomes] = useState<VerificationResult>();
   const [error, fail] = useState('');
   const [busy, setBusy] = useState('');
@@ -250,7 +250,7 @@ export function DiagnosisPanel({
   );
   const ready = !!report.trim() && files.length > 0;
   const plan = result?.plan;
-  const projectFailed = project?.after.status === 'failed';
+  const projectFailed = project === 'interrupted' || project?.after.status === 'failed';
   const verified = results?.before.status === 'failed' && results.after.status === 'passed';
   const term = query.trim() || report.trim().replace(/\s+/g, ' ').slice(0, 256);
   function top() {
@@ -496,14 +496,18 @@ export function DiagnosisPanel({
                 </p>
                 {verified && files.every((f) => f.repo === 'r0') && (
                   <ProjectCheckPanel
-                    results={project}
+                    results={project === 'interrupted' ? undefined : project}
                     disabled={!!busy}
                     run={(image, suite) =>
                       run(
                         'Checking project',
                         () => lab.checkProject(plan.id, image, suite),
                         (data) => {
-                          if (data) showProject(data);
+                          if (!data) return;
+                          if ('interrupted' in data) {
+                            showProject('interrupted');
+                            fail(data.interrupted);
+                          } else showProject(data);
                         },
                       )
                     }
@@ -511,8 +515,10 @@ export function DiagnosisPanel({
                 )}
                 {projectFailed && (
                   <p className="warning">
-                    The proposed version failed the project check. Rerun it or revise the proposal before
-                    saving.
+                    {project === 'interrupted'
+                      ? 'The project check did not finish.'
+                      : 'The proposed version failed the project check.'}{' '}
+                    Rerun it or revise the proposal before saving.
                   </p>
                 )}
                 <button

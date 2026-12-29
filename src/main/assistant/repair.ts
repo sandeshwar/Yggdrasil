@@ -147,10 +147,10 @@ export async function repair(
       return { response };
     }
     const targets = edits.map((e) => scopeKey(files[e.index]));
-    const next = edits
-      .map(({ index, before, after }) => ({ index, before, after }))
-      .sort((a, b) => a.index - b.index);
-    const fingerprint = JSON.stringify(next);
+    const staged = trial.changes
+      .map(({ after }, i) => [targets[i], after])
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const fingerprint = JSON.stringify(staged);
     if (seen.has(fingerprint)) {
       delete response.plan;
       response.notice = 'The model repeated a previous proposal. Stopped without staging edits.';
@@ -199,6 +199,9 @@ export async function repair(
     }
     // Compiler diagnostics, execution messages, file contents outside the
     // approved excerpts and absolute paths must never enter provider feedback.
+    const next = edits
+      .map(({ index, before, after }) => ({ index, before, after }))
+      .sort((a, b) => a.index - b.index);
     retry = { status: result.after.status === 'failed' ? 'failed' : 'error', edits: next };
   }
   throw new Error('Invalid attempt count.');

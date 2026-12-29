@@ -72,6 +72,19 @@ it('follows a request through same-file evidence to tables and foreign keys, wit
   expect(query).toHaveBeenCalledWith({ type: 'systems', dir: 'db' });
 }, 15000);
 
+it('returns from a connected table to the exact foreign-key reference', async () => {
+  const { go, ask } = await setup();
+  fireEvent.click(await screen.findByText('Connections by file', {}, { timeout: 5000 }));
+  fireEvent.change(await screen.findByLabelText('Find connected files'), { target: { value: 'references' } });
+  fireEvent.click(screen.getByTitle('db/schema.sql → db/schema.sql'));
+  fireEvent.click(screen.getByRole('button', { name: 'Back to previous system location' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Open source' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Open source' }));
+  expect(go).toHaveBeenCalledWith('db/schema.sql', 'Source', 4);
+  fireEvent.click(screen.getByRole('button', { name: 'Ask Auri' }));
+  expect(ask).toHaveBeenCalledWith('db/schema.sql', 4);
+}, 15000);
+
 it(
   'only reads linked source by alias, supports opt-out and explicit unlink',
   { timeout: 15000 },

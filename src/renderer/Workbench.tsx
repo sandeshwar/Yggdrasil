@@ -19,6 +19,8 @@ import {
   Bookmark,
   AudioLines,
 } from 'lucide-react';
+import type { BoundaryPolicy } from '../shared/boundaries';
+import type { PlanQuery } from '../shared/simulation';
 import type { Workspace } from '../shared/platform';
 import { api, Logo, number, Pending, useQuery, type Go } from './ui';
 import { ThemePicker } from './Appearance';
@@ -157,6 +159,9 @@ export function Workbench({
   }, [workspace]);
   const recorded = useRecording(workspace);
   const auri = useAuri({ path, line }, start?.auri, workspace);
+  // App remounts Workbench on open and manual refresh, but keeps it across index updates.
+  const [policy, setPolicy] = useState<BoundaryPolicy>();
+  const [plan, setPlan] = useState<PlanQuery>({ type: 'simulation', edits: [], excludeTypes: false });
   const [profileLoaded, loadProfile] = useState(view === 'Profile');
   useEffect(() => {
     if (view === 'Profile') loadProfile(true);
@@ -550,9 +555,9 @@ export function Workbench({
                           </button>
                         </div>
                         {current.boundaries ? (
-                          <Boundaries workspace={workspace} go={go} />
+                          <Boundaries policy={policy} setPolicy={setPolicy} go={go} />
                         ) : current.simulation ? (
-                          <Simulator workspace={workspace} path={path} go={go} />
+                          <Simulator plan={plan} setPlan={setPlan} path={path} go={go} />
                         ) : (
                           <Systems
                             workspace={workspace}
@@ -619,9 +624,9 @@ export function Workbench({
                       </div>
                     </Suspense>
                   ) : view === 'Zoom' || view === 'Flow' ? (
-                    detail.data ? (
+                    detail.data || (view === 'Flow' && !detail.error) ? (
                       <Suspense fallback={<Pending />}>
-                        {view === 'Zoom' ? (
+                        {view === 'Zoom' && detail.data ? (
                           <SemanticMap
                             scope={current.zoom}
                             onScope={(zoom) =>
@@ -656,7 +661,7 @@ export function Workbench({
                             ask={(path, line, incident) => auri.open({ path, line, task: 'Debug', incident })}
                             workspace={workspace}
                             key={path}
-                            detail={detail.data}
+                            detail={detail.data ?? { path }}
                             line={line}
                             go={go}
                           />

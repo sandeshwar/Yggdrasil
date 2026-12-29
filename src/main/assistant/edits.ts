@@ -239,6 +239,9 @@ function restore({ recovery, reverse }: Target) {
     checkCopy(recovery);
     fs.renameSync(recovery.name, reverse.absolute);
     recovery.consumed = true;
+    // Rename can change ctime. Keep the identity of our open recovery copy,
+    // never a replacement another writer might put at the destination.
+    recovery.stat = fs.fstatSync(fd);
   } finally {
     try {
       if (!recovery.consumed && changedMode) fs.fchmodSync(fd, 0o600);
@@ -308,6 +311,13 @@ export function commitBatch(changes: Change[], journal?: EditJournal): Change[] 
         'Rollback incomplete. Review the affected files before continuing. ' + failed.join(', '),
       );
     if (pending && fs.existsSync(journal!.file)) journal!.finish();
+    // The controller retains this batch for a retry, including failed Undo.
+    // Refresh only restored files after the entire rollback has succeeded.
+    for (const { change, recovery } of targets) {
+      if (!recovery.consumed) continue;
+      change.inode = recovery.stat.ino;
+      change.stamp = signature(recovery.stat);
+    }
     if (targets.some((t) => t.proposed.consumed))
       throw new Error('Batch failed. Prior replacements were restored. Refresh the workspace.');
     throw error;

@@ -82,6 +82,8 @@ export function Board(props: Props) {
     version: draft.version,
   };
   const [syncError, report] = useState('');
+  const canPublish =
+    !readOnly && !busy && !full && !!version.data && !syncError && !stale && validNote(change);
   const open = latest.filter((e) => e.state !== 'Reviewed');
   const filtered = latest
     .filter((row) => !assigned || row.assignee === assigned)
@@ -130,7 +132,7 @@ export function Board(props: Props) {
   async function run(kind: 'service' | 'connect' | 'managed' | 'leave' | 'publish') {
     if (busy) return;
     const room = snapshot?.room;
-    if (kind === 'publish' && (!room || stale || !validNote(change) || full)) return;
+    if (kind === 'publish' && (!room || !canPublish)) return;
     wait(true);
     fail('');
     generation.current++;
@@ -174,7 +176,9 @@ export function Board(props: Props) {
                 drafts.size
                   ? syncError && team?.central
                     ? 'Disconnect and discard drafts'
-                    : 'Discard or post drafts before disconnecting'
+                    : readOnly
+                      ? 'Discard drafts before disconnecting'
+                      : 'Discard or post drafts before disconnecting'
                   : undefined
               }
               onClick={() => run('leave')}
@@ -357,14 +361,14 @@ export function Board(props: Props) {
                     ) : (
                       <p role="status">Checking source…</p>
                     )}
-                    {!readOnly && (version.data || drafts.has(path)) && (
+                    {((!readOnly && version.data) || drafts.has(path)) && (
                       <form
                         onSubmit={(e) => {
                           e.preventDefault();
                           void run('publish');
                         }}
                       >
-                        <fieldset disabled={busy || full || !version.data}>
+                        <fieldset disabled={readOnly || busy || full || !version.data}>
                           <div className="board-fields">
                             <label>
                               Your name
@@ -465,12 +469,7 @@ export function Board(props: Props) {
                           )}
                         </fieldset>
                         <div className="board-actions">
-                          <button
-                            className="primary"
-                            disabled={
-                              busy || full || !version.data || !!syncError || stale || !validNote(change)
-                            }
-                          >
+                          <button className="primary" disabled={!canPublish}>
                             {active && !old ? 'Post update' : 'Request review'}
                           </button>
                           {drafts.has(path) && (

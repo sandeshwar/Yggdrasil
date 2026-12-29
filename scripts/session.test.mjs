@@ -211,6 +211,22 @@ test(
     write('lib.ts', 'export const restored=1');
     const restored = await next((w) => w.changes.added.includes('lib.ts'));
     assert.equal(restored.summary.edges, 1);
+
+    // A regular file can share a name with an excluded directory.
+    write('build', 'initial');
+    await next((w) => w.changes.added.includes('build'));
+    write('build', 'updated script');
+    await next((w) => w.changes.modified.includes('build'));
+    assert.deepEqual(await worker.query({ type: 'source', path: 'build', start: 1, count: 1 }), [
+      'updated script',
+    ]);
+    fs.unlinkSync(path.join(root, 'build'));
+    await next((w) => w.changes.removed.includes('build'));
+    fs.mkdirSync(path.join(root, 'build'));
+    write('build/output.ts', 'export const ignoredOutput = 1;');
+    write('added.ts', 'export const added = 1;');
+    await next((w) => w.changes.added.includes('added.ts'));
+    await assert.rejects(worker.query({ type: 'detail', path: 'build/output.ts' }), /not in the active/);
   },
 );
 

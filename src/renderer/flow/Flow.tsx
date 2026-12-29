@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import type { Entity, KnowledgeQuery, KnowledgeResult, Relation } from '../../shared/knowledge';
 import { focused } from '../../shared/knowledge/focus';
-import type { Detail, Workspace } from '../../shared/platform';
+import type { Workspace } from '../../shared/platform';
 import { api, base, download, type Go, number, Pending, useQuery } from '../ui';
 import { Recorded, recordedActive, suspendTrace } from './Recorded';
 import { DataFlow } from './DataFlow';
@@ -22,7 +22,7 @@ import { LiveDebugger } from '../debugger/LiveDebugger';
 const activeValues = new WeakSet<object>();
 
 interface Props {
-  detail: Detail;
+  detail: { path: string; language?: string };
   workspace?: Workspace;
   ask?: (path: string, line: number, incident: IncidentInput) => void;
   go: Go;
@@ -76,7 +76,9 @@ function Investigation({ detail, go, line, workspace, ask }: Props) {
     direction,
     semantic: detail.language === 'TypeScript' || detail.language === 'JavaScript',
   };
-  const { data, error } = useQuery(recorded || values || live ? null : request);
+  // The debugger only needs the path while the new index's file detail loads.
+  const loading = detail.language === undefined;
+  const { data, error } = useQuery(loading || recorded || values || live ? null : request);
   const incoming = direction === 'in';
   const snapshot = useMemo(() => {
     if (!data || !entry || !data.nodes.some((node) => node.id === entry)) return data;
@@ -84,9 +86,10 @@ function Investigation({ detail, go, line, workspace, ask }: Props) {
   }, [data, path, depth, direction, entry]);
   const nodes = useMemo(() => new Map(snapshot?.nodes.map((node) => [node.id, node])), [snapshot]);
   const root = snapshot && nodes.get(snapshot.root);
+  if (loading && !live) return <Pending />;
   const calls = snapshot
     ? snapshot.mode === 'calls'
-    : ['JavaScript', 'TypeScript', 'Python', 'Go'].includes(detail.language);
+    : ['JavaScript', 'TypeScript', 'Python', 'Go'].includes(detail.language ?? '');
   const choices =
     snapshot?.nodes.filter((item) => item.path === path && (item.kind === 'file' || item.callable)) ?? [];
   function focus(node: Entity) {

@@ -54,9 +54,16 @@ export class HubStore {
       cutoff = now - days * 86400000;
     this.db.prepare('DELETE FROM reviews WHERE at<?').run(cutoff);
     this.db.prepare('DELETE FROM audit WHERE at<?').run(cutoff);
+    // A live replacement needs its predecessor to stay current until commit or abort.
     this.db
-      .prepare('UPDATE generations SET published=0,expires=0 WHERE published>0 AND published<?')
-      .run(cutoff);
+      .prepare(
+        `UPDATE generations AS prior SET published=0,expires=0
+        WHERE published>0 AND published<? AND NOT EXISTS (
+          SELECT 1 FROM generations AS stage
+          WHERE stage.project=prior.project AND stage.previous=prior.id AND stage.published=0 AND stage.expires>?
+        )`,
+      )
+      .run(cutoff, now);
     const old = this.db
       .prepare('SELECT id FROM generations WHERE published=0 AND expires<? LIMIT 1')
       .get(now);
@@ -265,12 +272,13 @@ export class HubStore {
     const stage = this.db
       .prepare('SELECT * FROM generations WHERE id=? AND project=? AND owner=? AND published=0 AND expires>?')
       .get(generation, project, actor.name, now);
-    requireInput(stage && stage.previous === current(), 409);
+    requireInput(stage, 409);
     if (kind === 'abort') {
       this.db.prepare('UPDATE generations SET expires=0 WHERE id=?').run(generation);
       this.record(actor.name, 'abort', project);
       return { aborted: true };
     }
+    requireInput(stage.previous === current(), 409);
     if (kind === 'append') {
       requireInput(
         Array.isArray(definitions) &&

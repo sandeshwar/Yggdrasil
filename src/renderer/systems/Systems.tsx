@@ -349,14 +349,14 @@ function Explorer({
             <Connections
               data={data}
               linked={linked}
-              open={(from, to) => {
+              open={({ from, to, line }) => {
                 changeStatus('all');
                 changeKind('all');
                 find('');
                 skip(0);
                 travel([
-                  { id: from.id, line: from.line },
-                  { id: to.id, line: to.line },
+                  { id: from, line },
+                  { id: to, line: data.nodes[to].line },
                 ]);
               }}
             />

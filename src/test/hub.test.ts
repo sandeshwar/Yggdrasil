@@ -5,8 +5,9 @@ import { randomBytes, generateKeyPairSync } from 'node:crypto';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { SignJWT } from 'jose';
-import { accessPolicy, hashed } from '../main/hub/access.js';
+import { accessPolicy, hashed, type Principal } from '../main/hub/access.js';
 import { HubStore } from '../main/hub/store.js';
 import { hubServer } from '../main/hub/server.js';
 import { Client, connection } from '../main/hub/client.js';
@@ -175,6 +176,44 @@ it('binds access tokens to a configured issuer, subject, token type and audience
   await expect(policy.authenticate(await jwt(audience, 'JWT'))).rejects.toThrow();
   await expect(policy.authenticate(await jwt(audience, 'at+jwt', '-60s'))).rejects.toThrow();
 });
+it.each(['extended', 'unreadable', 'invalid'])('protects idle Hub records when policy is %s', (mode) => {
+  const dir = mkdtempSync(join(tmpdir(), 'yg-retention-'));
+  const file = join(dir, 'hub.sqlite');
+  const members = [{ name: 'ci', tokenHash: hashed(token()), projects: { payments: 'publisher' } }];
+  const initial = JSON.stringify({ retentionDays: 1, members });
+  const read = vi.fn(() => initial);
+  vi.useFakeTimers();
+  const server = hubServer(file, read);
+  const db = new DatabaseSync(file);
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  cleanup.push(async () => {
+    log.mockRestore();
+    vi.useRealTimers();
+    db.close();
+    server.close();
+    await once(server, 'close');
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const insert = db.prepare("INSERT INTO audit(at,actor,action,project) VALUES(?,?,'begin',?)");
+  insert.run(Date.now() - 86400000 + 100, 'ci', project);
+  insert.run(Date.now() - 31 * 86400000, 'old', project);
+  read.mockImplementation(() => {
+    if (mode === 'unreadable') throw new Error('Policy unavailable');
+    if (mode === 'invalid') return JSON.stringify({ retentionDays: 1, members: [] });
+    return JSON.stringify({ retentionDays: 30, members });
+  });
+  const actors = () =>
+    db
+      .prepare('SELECT actor FROM audit ORDER BY id')
+      .all()
+      .map((row) => row.actor);
+  vi.advanceTimersByTime(5000);
+  expect(actors()).toEqual(mode === 'extended' ? ['ci'] : ['ci', 'old']);
+  read.mockReturnValue(initial);
+  vi.advanceTimersByTime(5000);
+  expect(actors()).toEqual([]);
+});
+
 it('ages out published records using the configured retention period', async () => {
   const secret = token();
   const auth = accessPolicy(
@@ -199,6 +238,59 @@ it('ages out published records using the configured retention period', async () 
     vi.useRealTimers();
   }
   expect(read()).toMatchObject({ projects: [] });
+});
+
+const publisher: Principal = { name: 'ci', role: () => 'publisher', projects: [], members: () => [] };
+it.each(['commit', 'abort', 'expire'])('keeps the prior publication through a live lease until %s', (end) => {
+  const store = new HubStore(':memory:');
+  vi.useFakeTimers();
+  cleanup.push(() => {
+    vi.useRealTimers();
+    store.close();
+  });
+  const read = () => store.run({ ...publisher, projects: [project] }, { kind: 'search', term: '', project });
+  const first = store.run(publisher, { ...begin, expected: 0 }) as object;
+  store.run(publisher, { kind: 'commit', project, ...first });
+  vi.setSystemTime(Date.now() + 86400000 - 100);
+  const next = 'b'.repeat(40);
+  const lease = store.run(publisher, { ...begin, revision: next, expected: 1 }) as object;
+  vi.advanceTimersByTime(200);
+  store.cleanup(1);
+  expect(read()).toMatchObject({ projects: [{ revision }] });
+  expect(() => store.run(publisher, begin)).toThrow();
+  if (end === 'commit') {
+    store.run(publisher, { kind: 'append', project, ...lease, offset: 0, definitions: [symbol] });
+    store.run(publisher, { kind: 'commit', project, ...lease });
+    expect(read()).toMatchObject({ projects: [{ revision: next, symbols: 1 }] });
+  } else {
+    if (end === 'abort') store.run(publisher, { kind: 'abort', project, ...lease });
+    else vi.advanceTimersByTime(900000);
+    store.cleanup(1);
+    expect(read()).toMatchObject({ projects: [] });
+    expect(store.run(publisher, begin)).toHaveProperty('generation');
+  }
+});
+
+it('allows only the owner to abort a lease invalidated by an earlier sweep', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'yg-lease-'));
+  const file = join(dir, 'hub.sqlite');
+  const store = new HubStore(file);
+  const db = new DatabaseSync(file);
+  cleanup.push(() => {
+    db.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const start = () => store.run(publisher, { ...begin, expected: 0 }) as object;
+  store.run(publisher, { kind: 'commit', project, ...start() });
+  const lease = start();
+  db.exec('UPDATE generations SET published=0,expires=0 WHERE published>0');
+  const abort = { kind: 'abort', project, ...lease };
+  expect(() => store.run(publisher, { kind: 'commit', project, ...lease })).toThrow();
+  expect(() => store.run({ ...publisher, name: 'other' }, abort)).toThrow();
+  expect(start).toThrow();
+  expect(store.run(publisher, abort)).toEqual({ aborted: true });
+  expect(start()).toHaveProperty('generation');
 });
 
 it('provisions a restricted user and disables a still-valid identity token through SCIM', async () => {
