@@ -41,6 +41,55 @@ fn typed_runtime_overrides_block_fixes() {
 }
 
 #[test]
+fn named_exports_resolve_the_module_binding_before_checking_overrides() {
+    let css = ":root{--ink:red}.card{color:red;background:var(--paper);border-color:var(--paperr)}";
+    for source in [
+        "export const palette = { ink: 'blue', paper: 'yellow' };",
+        "const palette = { ink: 'blue', paper: 'yellow' }; export { palette };",
+        "export { colors as palette }; const colors = { ink: 'blue', paper: 'yellow' };
+         function example() { const colors = { paperr: 'black' }; }",
+    ] {
+        let p = Project::new(&[
+            ("colors.js", source),
+            ("app.js", "import { palette as theme } from './colors.js';
+                for (const [key, value] of Object.entries(theme)) {
+                    document.documentElement.style.setProperty('--' + key, value);
+                }"),
+            ("app.css", css),
+        ]);
+        p.missing(&["paperr"]);
+        p.audit(&["--fix"]);
+        assert_eq!(p.read("app.css"), css, "{source}");
+    }
+}
+
+#[test]
+fn reexports_and_type_exports_do_not_expose_same_named_local_objects() {
+    Project::new(&[
+        ("colors.ts", "const palette = { ghost: 'red' }; const types = { typo: 'red' };
+            export { palette } from './other'; export { type types };"),
+        ("app.ts", "import { palette, types } from './colors';
+            Object.keys(palette).forEach(k => el.style.setProperty('--' + k, v));
+            Object.keys(types).forEach(k => el.style.setProperty('--' + k, v));"),
+        ("app.css", ".card{color:var(--ghost);fill:var(--typo)}"),
+    ]).missing(&["ghost", "typo"]);
+}
+
+#[test]
+fn literal_registrations_block_only_the_registered_property() {
+    let script = Script(r#"window.CSS.registerProperty({
+        syntax: '<color>', inherits: false, "name": '--ink', initialValue: 'blue'
+    });
+    // CSS.registerProperty({ name: '--paper' });
+    const example = "CSS.registerProperty({ name: '--paper' })";
+    other.registerProperty({ name: '--paper' });
+    function demo(CSS) { CSS.registerProperty({ name: '--paper' }); }"#);
+    script.fixed(":root{--ink:red;--paper:white}.card{color:red;background:white}",
+        ":root{--ink:red;--paper:white}.card{color:red;background:var(--paper)}");
+    script.missing(".card{color:var(--ink);fill:var(--paper)}", &["paper"]);
+}
+
+#[test]
 fn typed_keys_and_function_parameters_keep_template_typos_visible() {
     Script("const p = { ink: 'blue' };
         Object.keys(p).forEach((k: string, i: number) => el.style.setProperty(`--a-${k}`,p[k]));

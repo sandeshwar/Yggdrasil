@@ -13,6 +13,7 @@ const nodeBuiltins = new Set(
     : __YGGDRASIL_NODE_BUILTINS__,
 );
 
+const runtimeSuffixes = ['.js', '.json', '.node'];
 const suffixes = ['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs', '.d.ts', '.json'];
 const replacements = new Map([
   ['.js', ['.ts', '.tsx', '.d.ts', '.jsx']],
@@ -21,6 +22,7 @@ const replacements = new Map([
   ['.cjs', ['.cts']],
 ]);
 
+type Loader = 'import' | 'require' | 'commonjs';
 type Manifest = Record<string, unknown>;
 function record(value: unknown): Manifest | undefined {
   if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value as Manifest;
@@ -72,7 +74,8 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
     if (!['package.json', 'tsconfig.json', 'jsconfig.json'].includes(name)) continue;
     const text = readConfig(file);
     if (!text) continue;
-    const dir = path.dirname(file) === '.' ? '' : path.dirname(file);
+    // Keep "." for the root, matching path.join when a relative import reaches it.
+    const dir = path.dirname(file);
     try {
       if (name === 'package.json') {
         const manifest = record(JSON.parse(text));
@@ -97,18 +100,26 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
     }
   }
 
-  function findFile(base: string) {
-    const target = findTarget(base);
-    if (target) return target;
-    for (const suffix of suffixes) {
+  function findFile(base: string, runtime = false) {
+    if (runtime) {
+      if (files.has(base)) return base;
+    } else {
+      const target = findTarget(base);
+      if (target) return target;
+    }
+    for (const suffix of runtime ? runtimeSuffixes : suffixes) {
       if (files.has(base + suffix)) return base + suffix;
     }
   }
 
-  function findDirectory(base: string, loader: string) {
+  function findDirectory(base: string, loader: Loader, runtime = false) {
     const pkg = manifests.get(base);
     if (pkg) {
-      const entries = loader === 'require' ? [pkg.main, pkg.source] : [pkg.source, pkg.module, pkg.main];
+      const entries = runtime
+        ? [pkg.main]
+        : loader === 'import'
+          ? [pkg.source, pkg.module, pkg.main]
+          : [pkg.main, pkg.source];
       for (const entry of entries) {
         if (!bounded(entry)) continue;
         const target = path.join(base, entry);
@@ -118,22 +129,37 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
           continue;
         }
         const match =
-          findFile(target) ?? (entry === pkg.main ? findFile(path.join(target, 'index')) : undefined);
+          findFile(target, runtime) ??
+          (entry === pkg.main ? findFile(path.join(target, 'index'), runtime) : undefined);
         if (match) return match;
       }
     }
+    // The runtime only tries actual index files before source-only hints.
+    const index = path.join(base, 'index');
+    if (runtime) {
+      for (const ext of runtimeSuffixes) if (files.has(index + ext)) return index + ext;
+      return;
+    }
     return (
-      findFile(path.join(base, 'index')) ??
+      findFile(index) ??
       (pkg && bounded(pkg.types) ? findFile(path.join(base, pkg.types)) : undefined) ??
       findFile(path.join(base, 'src/index'))
     );
   }
 
-  function findEntry(base: string, loader: string) {
-    return findFile(base) ?? findDirectory(base, loader);
+  function findEntry(base: string, loader: Loader, request = base) {
+    // Final dot segments and named package roots force directory lookup.
+    const directory = base.endsWith('/') || /(?:^|\/)\.{1,2}$/.test(request);
+    if (base.endsWith('/')) base = base.slice(0, -1);
+    function lookup(runtime: boolean) {
+      return (directory ? undefined : findFile(base, runtime)) ?? findDirectory(base, loader, runtime);
+    }
+    // A plain CommonJS caller tries runtime files and directories before
+    // heuristic TS/bundler candidates. Preserve TS import-assignment lookup.
+    return (loader === 'commonjs' ? lookup(true) : undefined) ?? lookup(false);
   }
 
-  function findAlias(from: string, id: string, loader: string) {
+  function findAlias(from: string, id: string, loader: Loader) {
     for (const dir of ancestors(from)) {
       let current =
         configs.get(path.join(dir, 'tsconfig.json')) ?? configs.get(path.join(dir, 'jsconfig.json'));
@@ -159,12 +185,12 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
   }
 
   return (from: string, raw: string, member?: string) => {
-    const loader = member === 'require' ? 'require' : 'import';
+    const loader = member !== 'require' ? 'import' : /\.[cm]?js$/i.test(from) ? 'commonjs' : 'require';
     const id = raw.split('?')[0];
     if (!id || id.startsWith('/') || id.includes(':') || id.includes('\\')) return;
     if (id.startsWith('./') || id.startsWith('../') || id === '.' || id === '..') {
       const file = path.join(path.dirname(from), id);
-      return findEntry(file, loader);
+      return findEntry(file, loader, id);
     }
     if (nodeBuiltins.has(id)) return;
     if (configs.size) {
@@ -180,11 +206,11 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
     if (exports != null) {
       // A trailing slash denotes a subpath, not the exported package root.
       if (id.endsWith('/')) return;
-      const entry = packageExport(exports, loader, subpath);
+      const entry = packageExport(exports, loader === 'import' ? 'import' : 'require', subpath);
       return entry && findTarget(path.join(pkg, entry));
     }
     // Legacy subpaths have their own file and directory lookup, including
     // a nested package.json. The named root already identifies a directory.
-    return subpath ? findEntry(path.join(pkg, subpath), loader) : findDirectory(pkg, loader);
+    return subpath ? findEntry(path.join(pkg, subpath), loader, subpath) : findEntry(pkg, loader, '.');
   };
 }

@@ -1,3 +1,4 @@
+import type { Location } from './navigation';
 import { AskAuri } from './AskAuri';
 import { Removal } from './Removal';
 import { review } from '../shared/reports/brief';
@@ -210,18 +211,22 @@ export function Impact({
   workspace,
   excludeTypes,
   setExcludeTypes,
+  filters,
+  setFilters,
   detail,
   target,
   choose,
   go,
   onMap,
 }: {
-  detail: Detail;
+  detail: Detail | Pick<Detail, 'path'>;
   citation?: number;
   line: number;
   workspace: Workspace;
   excludeTypes: boolean;
   setExcludeTypes: (exclude: boolean) => void;
+  filters: Location['impactFilters'];
+  setFilters: (filters: NonNullable<Location['impactFilters']>) => void;
   onMap: (map: Graph) => void;
   target?: string;
   choose: () => void;
@@ -233,25 +238,23 @@ export function Impact({
   const reverse = useQuery(inbound ? { type: 'trace', excludeTypes, path: inbound, target: path } : null);
   const trace = useQuery(target ? { type: 'trace', excludeTypes, path, target } : null);
   const [max, more] = useState(50);
-  const [filter, setFilter] = useState('');
-  const [scope, setScope] = useState('all');
+  const { filter = '', scope = 'all' } = filters ?? {};
   const field = useRef<HTMLInputElement>(null);
   function jump(group: string) {
     resetList();
-    setFilter('');
-    setScope(group);
+    setFilters({ filter: '', scope: group });
     field.current?.focus({ preventScroll: true });
     field.current?.scrollIntoView({ block: 'center' });
   }
   const result = useMemo(
-    () => data && review(workspace, detail, data, excludeTypes),
+    () => data && 'language' in detail && review(workspace, detail, data, excludeTypes),
     [workspace, detail, data, excludeTypes],
   );
   function resetList() {
     more(50);
     from('');
   }
-  if (!data || !result) return <Pending error={error} />;
+  if (!data || !result || !('language' in detail)) return <Pending error={error} />;
   const { findings, brief, direct, tests } = result;
   const needle = filter.trim().toLowerCase();
   const visible = data.affected.filter(
@@ -415,7 +418,7 @@ export function Impact({
             value={filter}
             onChange={(event) => {
               resetList();
-              setFilter(event.target.value);
+              setFilters({ filter: event.target.value, scope });
             }}
           />
           <select
@@ -423,7 +426,7 @@ export function Impact({
             value={scope}
             onChange={(event) => {
               resetList();
-              setScope(event.target.value);
+              setFilters({ filter, scope: event.target.value });
             }}
           >
             <option value="all">All files ({data.affected.length})</option>
@@ -560,6 +563,9 @@ export function History({ path, go, copy }: { path: string; go: Go; copy: (s: st
     <div className="scroll insights">
       <h2>File history</h2>
       <p className="muted">Up to 40 local revisions at this path on the current branch.</p>
+      {data.some((change) => change.reducedWindow) && (
+        <p className="warning">Git retried with a shorter history window.</p>
+      )}
       {data.some((change) => change.shallowSnapshot) && (
         <p className="warning">This checkout is shallow. Earlier changes may be missing.</p>
       )}

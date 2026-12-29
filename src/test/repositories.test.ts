@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   readdirSync,
   readFileSync,
@@ -11,6 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceIndex } from '../main/core/index.js';
 import { validate } from '../main/validation.js';
@@ -612,7 +614,7 @@ describe('package metadata during repair', () => {
       report: 'Wrong price',
       files: [
         { path: 'cart.js', repo: 'r0', text: caller, start: 1, editable: false },
-        { path, repo, text: path === 'price.js' ? original : replacement, start: 1, editable: true },
+        { path, repo, text: path === 'new.js' ? replacement : original, start: 1, editable: true },
       ],
       replacements: [{ index: 1, text: original.replace('2', '4') }],
     };
@@ -637,11 +639,128 @@ describe('package metadata during repair', () => {
     expect(repos.list()[1].entry).toBe(source);
   }
 
+  it('withholds approval if the indexed relative dependency is missing from the selection', async () => {
+    const text = "import {price} from './fee'; export const total = price(4)";
+    folder('ui/shop', { 'cart.ts': text, 'fee.tsx': original, 'fee/index.ts': original });
+    await repos.updatePrimary(await active.load());
+    expect((await repos.detail('r0', 'cart.ts')).imports[0].target).toBe('fee.tsx');
+    const request = proposal('r0', 'fee/index.ts');
+    request.files[0] = { ...request.files[0], path: 'cart.ts', text };
+    vi.spyOn(verification, 'baseline').mockImplementation(
+      async (files, probe, _signal, packages, baselineTargets) =>
+        (await compareVersions({ files, probe, packages, baselineTargets })).before,
+    );
+    const { baseline } = await assistant.diagnose({
+      ...request,
+      replacements: undefined,
+      baselineProbe: probe,
+    });
+    expect(baseline).toMatchObject({ status: 'error', message: expect.stringMatching(/workspace index/) });
+    const { plan } = await assistant.diagnose(request);
+    expect(await assistant.verify(plan!.id, probe)).toMatchObject({
+      before: { status: 'error' },
+      after: { status: 'error' },
+    });
+    await expect(assistant.write(plan!.id, false)).rejects.toThrow(/regression/);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(readFileSync(join(active.root, 'fee/index.ts'), 'utf8')).toBe(original);
+
+    request.files[1].path = 'fee.tsx';
+    request.files.push({ ...request.files[1], path: 'fee/index.ts', editable: false });
+    const correct = await assistant.diagnose(request);
+    const id = correct.plan!.id;
+    expect(await assistant.verify(id, probe)).toMatchObject({
+      before: { status: 'failed' },
+      after: { status: 'passed' },
+    });
+    confirm.mockResolvedValueOnce(false);
+    expect(await assistant.write(id, false)).toBe(false);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(readFileSync(join(active.root, 'fee.tsx'), 'utf8')).toBe(original);
+  });
+
+  async function legacy(main: string, files: Record<string, string> = {}) {
+    folder('api/shop', {
+      'package.json': JSON.stringify({ name: 'my-lib', type: 'module', main }),
+      'index.js': original,
+      ...files,
+    });
+    await repos.refresh('r1');
+    return repos.list()[1];
+  }
+
+  function expectNodeEntry(path: string) {
+    symlinkSync(library, join(folder('ui/shop/node_modules'), 'my-lib'), 'junction');
+    const output = execFileSync(
+      process.execPath,
+      ['--no-warnings', '--input-type=module', '-e', "console.log(import.meta.resolve('my-lib'))"],
+      { cwd: active.root, encoding: 'utf8' },
+    );
+    expect(output.trim()).toBe(pathToFileURL(join(library, path)).href);
+  }
+
+  it.each(['dist/price.js', 'ignored.ts', 'bundle.min.js', 'binary.js'])(
+    'does not offer Apply for an index fallback over an unavailable main %s',
+    async (path) => {
+      const info = await legacy('./' + path, { [path]: path === 'binary.js' ? '\0' : original });
+      expectNodeEntry(path);
+      expect(info.entry).toBe('index.js');
+      expect(info.verificationEntry).toBeUndefined();
+      const { plan } = await assistant.diagnose(proposal('r1', 'index.js'));
+      const result = await assistant.verify(plan!.id, probe);
+      for (const outcome of [result.before, result.after]) {
+        expect(outcome.status).toBe('error');
+        expect(outcome.message).toMatch(/import was unavailable/);
+      }
+      await expect(assistant.write(plan!.id, false)).rejects.toThrow(/regression/);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(readFileSync(join(library, 'index.js'), 'utf8')).toBe(original);
+    },
+  );
+
+  it('never follows a symlink to establish a missing main', async () => {
+    symlinkSync(folder('outside'), join(library, 'linked'), 'junction');
+    const info = await legacy('./linked/absent.js');
+    expect(info.entry).toBe('index.js');
+    expect(info.verificationEntry).toBeUndefined();
+  });
+
+  it('allows a confirmed missing main but rechecks it during approval', async () => {
+    const info = await legacy('./absent.js');
+    expectNodeEntry('index.js');
+    expect(info.verificationEntry).toBe('index.js');
+    expect(info).not.toHaveProperty('missingEntries');
+    const id = await verified('r1', 'index.js');
+    confirm.mockImplementationOnce(async () => {
+      writeFileSync(join(library, 'absent.js'), original);
+      return true;
+    });
+    await expect(assistant.write(id, false)).rejects.toThrow(/Package resolution/);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(readFileSync(join(library, 'index.js'), 'utf8')).toBe(original);
+  });
+
+  it.each(['sub', 'dist'])(
+    'resolves extensionless main ./%s to the file before the directory index',
+    async (main) => {
+      const path = main + '.js';
+      const info = await legacy('./' + main, { [path]: original, [main + '/index.js']: replacement });
+      expectNodeEntry(path);
+      expect(info.verificationEntry).toBe(path);
+      const id = await verified('r1', path);
+      confirm.mockResolvedValueOnce(false);
+      expect(await assistant.write(id, false)).toBe(false);
+      expect(readFileSync(join(library, path), 'utf8')).toBe(original);
+    },
+  );
+
   it.each([
     { './price': './price.js' },
     { '.': null },
     { '.': { require: './price.js' } },
     { '.': { import: null, default: './price.js' } },
+    { '.': { 'node-addons': null, default: './price.js' } },
+    { '.': { 'node-addons': './missing.js', default: './price.js' } },
     { '.': { 'module-sync': null, default: './price.js' } },
     { '.': { 1: './new.js', default: './price.js' } },
     { '.': './missing.js' },
@@ -657,6 +776,34 @@ describe('package metadata during repair', () => {
     }
     await expect(assistant.write(plan!.id, false)).rejects.toThrow(/regression/);
     expect(confirm).not.toHaveBeenCalled();
+    unchanged();
+  });
+
+  it('refuses a fallback-only fix when Node imports the node-addons entry', async () => {
+    folder('api/shop', {
+      'package.json': JSON.stringify({
+        name: 'my-lib',
+        type: 'module',
+        exports: { '.': { 'node-addons': './native.js', default: './price.js' } },
+      }),
+      'native.js': original,
+    });
+    await repos.refresh('r1');
+
+    // Use the package self-reference so the actual ESM loader sees this manifest.
+    const output = execFileSync(
+      process.execPath,
+      ['--input-type=module', '-e', caller + "; console.log(import.meta.resolve('my-lib'), total)"],
+      { cwd: library, encoding: 'utf8' },
+    );
+    expect(output.trim()).toBe(pathToFileURL(join(library, 'native.js')).href + ' 8');
+    const { plan } = await assistant.diagnose(proposal('r1'));
+    const result = await assistant.verify(plan!.id, probe);
+    expect(result.after.status).toBe('error');
+    expect(result.after.message).toMatch(/import was unavailable/);
+    await expect(assistant.write(plan!.id, false)).rejects.toThrow(/regression/);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(repos.list()[1]).toMatchObject({ entry: 'native.js', verificationEntry: 'native.js' });
     unchanged();
   });
 

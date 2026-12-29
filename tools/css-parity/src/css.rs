@@ -1,6 +1,7 @@
 //! Parser for CSS, SCSS, Less and indented Sass, plus selector classification.
 
 use crate::value::{skip_group, skip_string};
+use std::borrow::Cow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dialect {
@@ -44,9 +45,16 @@ impl Block {
     }
 }
 
+#[derive(Debug)]
+pub struct Import {
+    pub path: String,
+    pub conditional: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Parsed {
     pub blocks: Vec<Block>,
+    pub imports: Vec<Import>,
     /// `@apply` class lists with their byte offset.
     pub applies: Vec<(usize, String)>,
     /// Custom property name prefixes built by interpolation (`--c-#{$n}`).
@@ -124,6 +132,132 @@ fn collapse(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+pub fn whitespace(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c')
+}
+
+pub fn name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_') || !c.is_ascii()
+}
+
+/// A hex escape consumes up to six digits and one optional CSS whitespace
+/// character. CRLF counts as one character before newline normalization.
+fn escape(s: &str) -> Option<(char, &str)> {
+    let digits = s.bytes().take(6).take_while(u8::is_ascii_hexdigit).count();
+    if digits == 0 {
+        let c = s.chars().next()?;
+        return (!matches!(c, '\r' | '\n' | '\x0c')).then_some((c, &s[c.len_utf8()..]));
+    }
+    let code = u32::from_str_radix(&s[..digits], 16).ok()?;
+    let rest = &s[digits..];
+    let rest = rest.strip_prefix("\r\n").or_else(|| rest.strip_prefix(whitespace)).unwrap_or(rest);
+    Some((char::from_u32(code).filter(|&c| c != '\0').unwrap_or(char::REPLACEMENT_CHARACTER), rest))
+}
+
+/// Decode only the identifier, never the source buffer. The suffix still
+/// points into the original text so callers can advance by the raw byte count.
+pub fn identifier(s: &str) -> (Cow<'_, str>, &str) {
+    let mut rest = s.trim_start_matches(name_char);
+    let mut name = Cow::Borrowed(&s[..s.len() - rest.len()]);
+    while let Some(after) = rest.strip_prefix('\\') {
+        let Some((c, tail)) = escape(after) else { break };
+        name.to_mut().push(c);
+        rest = tail.trim_start_matches(name_char);
+        name.to_mut().push_str(&tail[..tail.len() - rest.len()]);
+    }
+    (name, rest)
+}
+
+pub fn custom_name(raw: &str) -> Option<Cow<'_, str>> {
+    let (name, rest) = identifier(raw.trim_start_matches(whitespace));
+    (name.starts_with("--") && name.len() > 2 && rest.trim_start_matches(whitespace).is_empty())
+        .then_some(name)
+}
+
+pub fn property(raw: &str, problems: &mut Vec<String>) -> Option<String> {
+    let raw = raw.trim_start_matches(whitespace);
+    if raw.starts_with("--") || raw.starts_with('\\') || raw.starts_with("-\\") {
+        let (name, rest) = identifier(raw);
+        if rest.trim_start_matches(whitespace).is_empty() {
+            return Some(name.into_owned());
+        }
+        if raw.contains('\\') {
+            problems.push("could not resolve an escaped CSS property".into());
+        }
+        return None;
+    }
+    Some(raw.trim_end_matches(whitespace).to_string())
+}
+
+pub fn conditional_media(media: &str) -> bool {
+    let media = media.trim_matches(whitespace);
+    !media.is_empty() && !media.eq_ignore_ascii_case("all")
+}
+
+// A layer changes cascade order, but only supports() and media conditions
+// restrict when an otherwise valid import loads.
+fn conditional_import(tail: &str) -> bool {
+    let tail = tail.trim_start_matches(whitespace);
+    let (keyword, rest) = identifier(tail);
+    if !keyword.eq_ignore_ascii_case("layer") {
+        return conditional_media(tail);
+    }
+    if rest.starts_with('(') {
+        let end = skip_group(rest.as_bytes(), 0);
+        return !rest[..end].ends_with(')') || conditional_media(&rest[end..]);
+    }
+    conditional_media(rest)
+}
+
+/// Only static local CSS dependencies. Keep conditional imports for both
+/// coverage checks and possible overrides.
+fn local_import(statement: &str) -> Option<Import> {
+    let (keyword, rest) = identifier(statement.strip_prefix('@')?);
+    if !keyword.eq_ignore_ascii_case("import") {
+        return None;
+    }
+    let mut raw = rest.trim_start_matches(whitespace);
+    let tail;
+    if raw.starts_with(['"', '\'']) {
+        let end = skip_string(raw.as_bytes(), 0);
+        tail = &raw[end..];
+        raw = &raw[..end];
+    } else {
+        let (function, rest) = identifier(raw);
+        if !function.eq_ignore_ascii_case("url") || !rest.starts_with('(') {
+            return None;
+        }
+        let end = skip_group(rest.as_bytes(), 0);
+        tail = &rest[end..];
+        raw = rest[1..end].strip_suffix(')')?.trim_matches(whitespace);
+    }
+    let quoted = raw.starts_with(['"', '\'']);
+    if quoted {
+        let end = skip_string(raw.as_bytes(), 0);
+        raw = raw[1..end].strip_suffix(&raw[..1])?;
+    }
+    let mut url = String::new();
+    while let Some((part, tail)) = raw.split_once('\\') {
+        url.push_str(part);
+        if quoted && tail.starts_with(['\r', '\n', '\x0c']) {
+            raw = tail.strip_prefix("\r\n").unwrap_or(&tail[1..]);
+            continue;
+        }
+        let (c, rest) = escape(tail)?;
+        url.push(c);
+        raw = rest;
+    }
+    url.push_str(raw);
+    let path = url.split(['?', '#']).next()?.trim();
+    if path.starts_with("//") || path.split('/').next()?.contains(':') {
+        return None;
+    }
+    path.rsplit_once('.')?.1.eq_ignore_ascii_case("css").then(|| Import {
+        path: path.to_string(),
+        conditional: conditional_import(tail),
+    })
+}
+
 fn resolve(parents: &[String], header: &str, problems: &mut Vec<String>) -> Option<Vec<String>> {
     const MAX_COMBINATIONS: usize = 64;
     let parts: Vec<String> = split_top(header, b',')
@@ -154,7 +288,7 @@ fn resolve(parents: &[String], header: &str, problems: &mut Vec<String>) -> Opti
 
 fn valid_prop(p: &str) -> bool {
     if p.starts_with("--") {
-        return p.len() > 2 && !p.contains(char::is_whitespace);
+        return p.len() > 2;
     }
     let p = p.strip_prefix('$').unwrap_or(p);
     let p = p.strip_prefix(['*', '_']).unwrap_or(p);
@@ -193,7 +327,17 @@ impl Builder<'_> {
         if crate::IN_MEMORY && (self.stack.len() >= 64 || header.trim().len() > 4096) {
             return false;
         }
-        let header = collapse(header);
+        let header = header.trim_start_matches(whitespace);
+        let registration = header.strip_prefix('@').map(identifier)
+            .filter(|(rule, name)| rule.eq_ignore_ascii_case("property") && name.starts_with(whitespace));
+        let header = if let Some((_, name)) = registration {
+            match property(name, &mut self.out.problems) {
+                Some(name) => format!("@property {name}"),
+                None => "@property".to_string(),
+            }
+        } else {
+            collapse(header)
+        };
         let parent = self.stack.last();
         let mut block = Block {
             selectors: parent.map(|f| f.block.selectors.clone()).unwrap_or_default(),
@@ -244,10 +388,15 @@ impl Builder<'_> {
     fn statement(&mut self, start: usize, end: usize) {
         let text = self.text;
         let raw = &text[start..end];
-        let lead = raw.len() - raw.trim_start().len();
-        let trimmed = raw.trim();
+        let lead = raw.len() - raw.trim_start_matches(whitespace).len();
+        let trimmed = raw.trim_matches(whitespace);
         if trimmed.is_empty() {
             return;
+        }
+        if self.stack.is_empty() && self.out.blocks.is_empty() {
+            if let Some(import) = local_import(trimmed) {
+                self.out.imports.push(import);
+            }
         }
         if let Some(rest) = trimmed.strip_prefix("@apply ") {
             self.out.applies.push((start + lead + 7, rest.to_string()));
@@ -261,13 +410,14 @@ impl Builder<'_> {
             return;
         }
         let prop_raw = parts[0];
-        let mut prop = prop_raw.trim().to_string();
-        if let Some(cut) = prop.find("#{").or_else(|| prop.find("@{")) {
-            if prop.starts_with("--") {
-                self.out.dynamic_defs.push(prop[..cut].to_string());
+        if let Some(cut) = prop_raw.find("#{").or_else(|| prop_raw.find("@{")) {
+            let (prefix, _) = identifier(&prop_raw[..cut]);
+            if prefix.starts_with("--") {
+                self.out.dynamic_defs.push(prefix.into_owned());
             }
             return;
         }
+        let Some(mut prop) = property(prop_raw, &mut self.out.problems) else { return };
         let prefix = self.stack.last().and_then(|f| f.prop_prefix.clone());
         if let Some(p) = prefix {
             prop = format!("{p}-{prop}");
@@ -527,8 +677,8 @@ fn root_selector(sel: &str, depth: usize) -> Option<Option<String>> {
     seen.then_some(theme)
 }
 
-pub fn classify(block: &Block) -> Scope {
-    let mut scope = Scope::default();
+pub fn classify(block: &Block, conditional: bool) -> Scope {
+    let mut scope = Scope { conditional, ..Scope::default() };
     let mut scheme = None;
     for at in &block.at_rules {
         let a = at.to_ascii_lowercase();

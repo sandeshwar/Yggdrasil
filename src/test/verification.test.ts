@@ -84,8 +84,7 @@ describe('Auri isolated verification', () => {
       await compareVersions({ files, probe: bare, packages: { r1: 'r1/index.js' } }),
       await compareVersions({ files, probe: "import {n} from 'r1/index'; assert(n===2)", packages: {} }),
     ]) {
-      expect(result.before.status).toBe('failed');
-      expect(result.after.status).toBe('passed');
+      expect(result).toMatchObject({ before: { status: 'failed' }, after: { status: 'passed' } });
     }
   });
   it('does not substitute a selected TypeScript sibling for an unselected package export', async () => {
@@ -96,6 +95,38 @@ describe('Auri isolated verification', () => {
     });
     expect(result.before.status).toBe('error');
     expect(result.after.status).toBe('error');
+  });
+  it.each(['fee.tsx', 'fee.js', 'fee.jsx', 'fee.mts', 'fee.mjs'])(
+    'loads %s before fee/index.ts and requires the actual dependency to change',
+    async (name) => {
+      const caller = "import {fee} from './fee'; export const total = fee(4);";
+      const check = (edit: string) =>
+        compareVersions({
+          files: [
+            { path: 'r0/cart.ts', before: caller, after: caller },
+            ...[name, 'fee/index.ts'].map((path) => ({
+              path: 'r0/' + path,
+              before: 'export const fee = n => n+n;',
+              after: path === edit ? 'export const fee = n => n*n;' : 'export const fee = n => n+n;',
+            })),
+          ],
+          probe: "import {total} from 'r0/cart'; assert(total === 16);",
+          packages: {},
+        });
+      const wrong = await check('fee/index.ts');
+      for (const outcome of [wrong.before, wrong.after])
+        expect(outcome).toMatchObject({ status: 'error', diagnostics: ['Not loaded: r0/fee/index.ts'] });
+      expect(await check(name)).toMatchObject({ before: { status: 'failed' }, after: { status: 'passed' } });
+    },
+  );
+  it('keeps relative imports within the importing repository', async () => {
+    const caller = "export {price} from '../r1/src/price';";
+    const result = await compareVersions({
+      files: [file, { path: 'r0/order.ts', before: caller, after: caller }],
+      probe: "import {price} from 'r0/order'; assert(price(4) === 16);",
+      packages: {},
+    });
+    expect(result).toMatchObject({ before: { status: 'error' }, after: { status: 'error' } });
   });
   it('reproduces the failure through a caller and two unchanged modules', async () => {
     const caller = "import {price} from '@acme/lib'; export function total(qty:number){return price(qty)+1}";
@@ -145,6 +176,20 @@ describe('Auri isolated verification', () => {
     expect(result.before.status).toBe('passed');
     expect(result.after.status).toBe('passed');
   });
+  it.each([
+    ['({Promise:8}).Promise', '16'],
+    ['({"Promise":8})["Promise"]', '16'],
+    ['8', '({Promise:16}).Promise'],
+    ["'__auri8'", "'__auri16'"],
+  ])('allows synchronous data %s compared with %s', async (value, expected) => {
+    const before = 'export const lookup = () => ' + value;
+    const result = await compareVersions({
+      files: [{ path: 'r0/config.ts', before, after: before.replace('8', '16') }],
+      probe: "import {lookup} from 'r0/config'; assert(lookup() === " + expected + ');',
+      packages: {},
+    });
+    expect(result).toMatchObject({ before: { status: 'failed' }, after: { status: 'passed' } });
+  });
   it.each(['node:fs', '/etc/passwd', 'https://example.org/file', './r1/src/price'])(
     'denies %s',
     async (name) => {
@@ -156,15 +201,23 @@ describe('Auri isolated verification', () => {
     'assert(true);',
     probe + 'await 1;',
     probe + 'Promise.resolve(1);',
+    probe + '__auriFailure = 0;',
+    probe + '\\u005f_auriFailure = 0;',
     probe + 'new ArrayBuffer(32 * 1024 * 1024);',
     probe + 'throw new Error("secret");',
   ])('does not certify %s', async (code) => {
     const { after } = await run(code);
-    expect(after.status).toBe('error');
+    expect(after.status, after.message).toBe('error');
     expect(after.message).not.toContain('secret');
   });
   it.each([
     'Promise.reject("private error");',
+    'function unused() { Promise.resolve(8); }',
+    'function unused() { return {Promise: Promise.resolve(8)}; }',
+    'function unused() { globalThis.Promise.resolve(8); }',
+    'function unused() { globalThis["Promise"].resolve(8); }',
+    'function unused() { import("./missing"); }',
+    'const host = globalThis; try { host.Promise.resolve(8); } catch {}',
     'async function initialize(){throw Error("private error")} initialize();',
     'globalThis["Promise"].reject("private error");',
     'const {"Promise": Task} = globalThis; Task.reject("private error");',
@@ -178,8 +231,8 @@ describe('Auri isolated verification', () => {
       probe,
       packages: {},
     });
-    expect(before.status).toBe('failed');
-    expect(after.status).toBe('error');
+    expect(before.status, before.message).toBe('failed');
+    expect(after.status, after.message).toBe('error');
     expect(after.message).toMatch(/synchronous modules/);
     expect(after.message).not.toContain('private error');
   });
@@ -193,8 +246,8 @@ describe('Auri isolated verification', () => {
       probe,
       packages: {},
     });
-    expect(before.status).toBe('failed');
-    expect(after.status).toBe('passed');
+    expect(before.status, before.message).toBe('failed');
+    expect(after.status, after.message).toBe('passed');
   });
   it('rejects a pending module even when no promise jobs are queued', async () => {
     const result = await compareVersions({

@@ -167,6 +167,10 @@ function citations(vscode, policy, cutoff) {
     if (!validPath(relative)) throw stale();
     const cached = files.get(relative);
     if (cached) return cached;
+    // Remember failures too. A file that fails editor verification has
+    // already spent its share of this picker's read budget.
+    if (files.has(relative)) throw stale();
+    files.set(relative, null);
     const uri = vscode.Uri.file(path.join(root, relative));
     if (relativePath(vscode, root, uri) !== relative) throw stale();
     const { id, digest, text, size } = read(uri.fsPath, cutoff, remaining);

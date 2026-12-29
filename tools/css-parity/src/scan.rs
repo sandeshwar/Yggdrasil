@@ -1,7 +1,7 @@
 //! Turns one source file into the facts the rules work on.
 
 use crate::color;
-use crate::css::{self, Block, Dialect};
+use crate::css::{self, name_char, Block, Dialect};
 use crate::js::{self, Lexed};
 use crate::value::{self, skip_group, Kind};
 
@@ -49,6 +49,8 @@ pub struct Sheet {
     pub scoped: bool,
     /// `<style>` in a standalone HTML page.
     pub page_only: bool,
+    /// A media attribute restricts the entire sheet, including nested rules.
+    pub conditional: bool,
     /// Ranges filled in at runtime (`${...}`).
     pub dynamic: Vec<(usize, usize)>,
 }
@@ -84,6 +86,7 @@ pub struct VarRef {
 #[derive(Default)]
 pub struct Facts {
     pub sheets: Vec<Sheet>,
+    pub imports: Vec<css::Import>,
     pub inline: Vec<Inline>,
     pub classes: Vec<ClassHit>,
     pub var_refs: Vec<VarRef>,
@@ -106,10 +109,6 @@ pub struct FileScan {
     pub lines: LineIndex,
     pub is_style: bool,
     pub facts: Facts,
-}
-
-fn name_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '-' || c == '_'
 }
 
 pub(crate) fn is_custom_name(s: &str) -> bool {
@@ -141,27 +140,27 @@ fn collect_var_refs(text: &str, base: usize, facts: &mut Facts) {
         }
         let at = i;
         i += 4;
-        while i < b.len() && b[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if !text[i..].starts_with("--") {
+        let raw = text[i..].trim_start_matches(css::whitespace);
+        let (name, rest) = css::identifier(raw);
+        i = text.len() - rest.len();
+        let escaped = raw[..raw.len() - rest.len()].contains('\\');
+        let tail = rest.trim_start_matches(css::whitespace);
+        if rest.starts_with('\\') || (escaped && !interpolation_at(rest) && !tail.starts_with([',', ')'])) {
+            facts.problems.push("could not resolve an escaped CSS reference".into());
             continue;
         }
-        let len = text[i..].find(|c| !name_char(c)).unwrap_or(text.len() - i);
-        let name = &text[i..i + len];
-        let rest = &text[i + len..];
+        if !name.starts_with("--") || name.len() <= 2 {
+            continue;
+        }
         if interpolation_at(rest) {
-            if len > 2 {
-                facts.used_prefixes.push(name.to_string());
-            }
-        } else if len > 2 {
+            facts.used_prefixes.push(name.into_owned());
+        } else {
             facts.var_refs.push(VarRef {
-                name: name.to_string(),
-                fallback: rest.trim_start().starts_with(','),
+                name: name.into_owned(),
+                fallback: tail.starts_with(','),
                 offset: base + at,
             });
         }
-        i += len;
     }
 }
 
@@ -288,9 +287,15 @@ fn find_word<'a>(bare: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 
     })
 }
 
-/// Only read class assignments in an opening JSX tag. An ordinary JS
+fn text_attribute(name: &str) -> bool {
+    let name = name.strip_prefix("v-bind:").or_else(|| name.strip_prefix(':')).unwrap_or(name);
+    matches!(name, "title" | "alt" | "placeholder" | "label" | "id" | "role")
+        || name.starts_with("data-") || name.starts_with("aria-")
+}
+
+/// Only interpret attributes in an opening JSX tag. An ordinary JS
 /// variable named className can hold a lookup key or other application data.
-fn jsx_classes(lx: &Lexed, facts: &mut Facts) {
+fn jsx_attributes(lx: &Lexed, facts: &mut Facts, ignored: &mut std::collections::HashSet<usize>) {
     let bare = &lx.bare;
     let name_char = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '-' | '.' | ':');
     for (at, _) in bare.match_indices('<') {
@@ -323,6 +328,11 @@ fn jsx_classes(lx: &Lexed, facts: &mut Facts) {
             };
             if matches!(name, "className" | "class") {
                 class = Some((a, b));
+            } else if text_attribute(name) {
+                let value = bare[a..b].trim_start();
+                if value.starts_with(['"', '\'', '`']) {
+                    ignored.insert(b - value.len());
+                }
             }
             rest = &bare[end..];
         }
@@ -474,10 +484,9 @@ fn embedded_definitions(text: &str, out: &mut Vec<String>) {
             && !before.ends_with("style=\"") && !before.ends_with("style='") {
             continue;
         }
-        let rest = &text[at..];
-        let len = rest[2..].find(|c| !name_char(c)).map_or(rest.len(), |p| p + 2);
-        if len > 2 && rest[len..].trim_start().starts_with(':') {
-            out.push(rest[..len].to_string());
+        let (name, rest) = css::identifier(&text[at..]);
+        if name.len() > 2 && rest.trim_start_matches(css::whitespace).starts_with(':') {
+            out.push(name.into_owned());
         }
     }
 }
@@ -572,28 +581,37 @@ fn mask_interps(src: &str, s: &js::Str) -> (String, Vec<(usize, usize)>) {
     (String::from_utf8_lossy(&body).into_owned(), dynamic)
 }
 
-fn push_sheet(src: &str, start: usize, end: usize, dialect: Dialect, scoped: bool, page_only: bool, facts: &mut Facts) {
-    let parsed = css::parse(&src[start..end], dialect, false, start);
-    add_parsed(parsed, dialect, scoped, page_only, Vec::new(), facts);
-}
-
-fn add_parsed(parsed: css::Parsed, dialect: Dialect, scoped: bool, page_only: bool, dynamic: Vec<(usize, usize)>, facts: &mut Facts) {
+fn add_parsed(mut parsed: css::Parsed, dialect: Dialect, scoped: bool, page_only: bool, conditional: bool, dynamic: Vec<(usize, usize)>, facts: &mut Facts) {
+    if conditional {
+        for import in &mut parsed.imports {
+            import.conditional = true;
+        }
+    }
+    facts.imports.extend(parsed.imports);
     facts.def_prefixes.extend(parsed.dynamic_defs);
     facts.problems.extend(parsed.problems);
     for (at, list) in &parsed.applies {
         class_list(list, *at, true, false, false, facts);
     }
     if !parsed.blocks.is_empty() {
-        facts.sheets.push(Sheet { blocks: parsed.blocks, dialect, scoped, page_only, dynamic });
+        facts.sheets.push(Sheet { blocks: parsed.blocks, dialect, scoped, page_only, conditional, dynamic });
     }
+}
+
+fn text_assignment(before: &str) -> bool {
+    let Some(left) = before.strip_suffix('=') else { return false };
+    let left = left.trim_end_matches('+').trim_end();
+    let prefix = left.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    prefix.trim_end().ends_with('.') && matches!(&left[prefix.len()..],
+        "textContent" | "innerText" | "outerText" | "nodeValue" | "title" | "alt" | "placeholder")
 }
 
 /// Scans script code. `base` is where `src` starts in the file.
 fn scan_script(src: &str, base: usize, facts: &mut Facts) {
     let lx = js::lex(src);
     let mut local = Facts::default();
-    jsx_classes(&lx, &mut local);
-    let computed = crate::runtime::writes(&lx, base, &mut local.palette_writes);
+    let mut ignored = crate::runtime::writes(&lx, base, &mut local.palette_writes);
+    jsx_attributes(&lx, &mut local, &mut ignored);
 
     let mut groups = Vec::new();
     let mut scanned = 0;
@@ -607,18 +625,20 @@ fn scan_script(src: &str, base: usize, facts: &mut Facts) {
                 let (body, dynamic) = mask_interps(src, s);
                 collect_var_refs(&css::mask_comments(text, true), s.start, &mut local);
                 let parsed = css::parse(&body, Dialect::Scss, true, s.start);
-                add_parsed(parsed, Dialect::Css, true, false, dynamic, &mut local);
+                add_parsed(parsed, Dialect::Css, true, false, false, dynamic, &mut local);
                 continue;
             }
         }
-        // A palette setter defines complete keys, never its literal prefix.
-        if computed.contains(&quote_at) { continue; }
+        if ignored.contains(&quote_at) { continue; }
         let masked;
         let text = if text.contains("/*") {
             masked = css::mask_comments(text, false);
             &masked
         } else { text };
-        collect_var_refs(text, s.start, &mut local);
+        if !text_assignment(before) {
+            collect_var_refs(text, s.start, &mut local);
+        }
+        // Even textContent can install overrides on a dynamically created style element.
         embedded_definitions(text, &mut local.runtime_defs);
         if let Some(after_dashes) = text.strip_prefix("--") {
             let len = after_dashes.find(|c| !name_char(c)).map_or(text.len(), |p| p + 2);
@@ -703,6 +723,7 @@ fn merge(mut local: Facts, base: usize, facts: &mut Facts) {
         }
     }
     facts.sheets.append(&mut local.sheets);
+    facts.imports.append(&mut local.imports);
     facts.inline.append(&mut local.inline);
     facts.classes.append(&mut local.classes);
     facts.var_refs.append(&mut local.var_refs);
@@ -801,13 +822,18 @@ fn attributes(src: &str, mut i: usize) -> (Vec<Attr<'_>>, usize) {
     (out, b.len())
 }
 
-fn inline_css(text: &str) -> Vec<(String, String)> {
+fn inline_css(text: &str, facts: &mut Facts) -> Vec<(String, String)> {
     css::split_top(text, b';')
         .into_iter()
         .filter_map(|decl| {
-            let (k, v) = decl.split_once(':')?;
-            let (k, v) = (k.trim(), v.trim());
-            (!k.is_empty() && !NEUTRAL.contains(&v) && !v.to_ascii_lowercase().contains("var(") && !v.contains('{') && !v.contains("<%")).then(|| (k.to_string(), v.to_string()))
+            let parts = css::split_top(decl, b':');
+            let v = decl.get(parts[0].len() + 1..)?.trim();
+            let k = css::property(parts[0], &mut facts.problems)?;
+            if k.starts_with("--") {
+                facts.runtime_defs.push(k);
+                return None;
+            }
+            (!k.is_empty() && !NEUTRAL.contains(&v) && !v.to_ascii_lowercase().contains("var(") && !v.contains('{') && !v.contains("<%")).then(|| (k, v.to_string()))
         })
         .collect()
 }
@@ -865,8 +891,10 @@ fn scan_markup(src: &str, ext: &str, facts: &mut Facts) {
                     _ => Dialect::Css,
                 };
                 let scoped = has("scoped") || has("module") || ext == "svelte" || (ext == "astro" && !has("is:global"));
+                let conditional = attrs.iter().any(|a| a.name == "media" && css::conditional_media(a.value));
                 collect_var_refs(&css::mask_comments(&src[i..end], dialect != Dialect::Css), i, facts);
-                push_sheet(src, i, end, dialect, scoped, page, facts);
+                let parsed = css::parse(&src[i..end], dialect, false, i);
+                add_parsed(parsed, dialect, scoped, page, conditional, Vec::new(), facts);
             } else {
                 let kind = attrs.iter().find(|a| a.name == "type").map_or("", |a| a.value);
                 if !kind.contains("json") && !kind.contains("template") {
@@ -877,6 +905,7 @@ fn scan_markup(src: &str, ext: &str, facts: &mut Facts) {
             continue;
         }
         for a in &attrs {
+            if text_attribute(&a.name) { continue; }
             let expression = a.value.starts_with('{') || a.name.starts_with(':') || a.name.starts_with("v-bind:");
             let masked_value;
             let text = if a.value.contains("/*") {
@@ -895,13 +924,7 @@ fn scan_markup(src: &str, ext: &str, facts: &mut Facts) {
             }
             match a.name.as_str() {
                 "style" if !a.value.starts_with('{') => {
-                    let props = inline_css(text);
-                    for (k, _) in css::split_top(text, b';').iter().filter_map(|d| d.split_once(':')) {
-                        if k.trim().starts_with("--") {
-                            facts.runtime_defs.push(k.trim().to_string());
-                        }
-                    }
-                    let props: Vec<_> = props.into_iter().filter(|(k, _)| !k.starts_with("--")).collect();
+                    let props = inline_css(text, facts);
                     if !props.is_empty() {
                         facts.inline.push(Inline { kind: "html", offset: tag_start, props });
                     }
@@ -960,7 +983,8 @@ pub fn scan(rel: String, package: String, source: String) -> FileScan {
     };
     if let Some(d) = dialect {
         collect_var_refs(&css::mask_comments(&source, d != Dialect::Css), 0, &mut facts);
-        push_sheet(&source, 0, source.len(), d, lower.contains(".module."), false, &mut facts);
+        let parsed = css::parse(&source, d, false, 0);
+        add_parsed(parsed, d, lower.contains(".module."), false, false, Vec::new(), &mut facts);
     } else if matches!(ext.as_str(), "html" | "htm" | "vue" | "svelte" | "astro") {
         scan_markup(&source, &ext, &mut facts);
     } else {

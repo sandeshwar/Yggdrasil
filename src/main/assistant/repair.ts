@@ -7,7 +7,14 @@ import {
   type RepairRetry,
 } from '../../shared/diagnosis.js';
 import { probeLimit } from '../../shared/verification.js';
-import { parseDiagnosis, prepareDiagnosis, stagePlan, trialFiles, type StagingResult } from './diagnosis.js';
+import {
+  parseDiagnosis,
+  prepareDiagnosis,
+  stagePlan,
+  trialFiles,
+  verificationFiles,
+  type StagingResult,
+} from './diagnosis.js';
 import { completion } from './provider.js';
 import { verifyChanges } from './edits.js';
 import type { Repositories } from './repositories.js';
@@ -32,11 +39,7 @@ export async function testOriginal(
     throw new Error('Choose just a local regression probe.');
   const prepared = await prepareDiagnosis(repos, { ...request, replacements: [] }, signal);
   const { snapshots, packages } = prepared;
-  const files = snapshots.map(({ scope, original }) => ({
-    path: scopeKey(scope),
-    before: original,
-    after: original,
-  }));
+  const files = verificationFiles(snapshots);
   const outcome = await baseline(
     files,
     probe,
@@ -82,11 +85,7 @@ export async function repair(
   const { files, snapshots, packages, url } = prepared;
   const editable = files.filter((f) => f.editable).map(scopeKey);
   if (!url || !editable.length) throw new Error('Allow edits in at least one excerpt.');
-  const originals = snapshots.map(({ scope, original }) => ({
-    path: scopeKey(scope),
-    before: original,
-    after: original,
-  }));
+  const originals = verificationFiles(snapshots);
   const original = await baseline(originals, probe, signal, packages, editable);
   await prepared.recheck();
   const log: RepairLog = { baseline: original, attempts: [] };

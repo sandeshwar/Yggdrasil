@@ -12,6 +12,9 @@ import type { Go } from '../ui';
 import { download, useQuery } from '../ui';
 import './research.css';
 
+export const incompleteSearch =
+  'Search was incomplete. No matches were verified. Refresh the index and try again.';
+
 type Props = {
   selection: Reference;
   search?: { term: string };
@@ -215,7 +218,13 @@ export function Research({ selection, search, go, model, locked, attachments, up
             Find definitions, uses and nearby tests, or inspect a file while keeping your question pinned.
           </p>
         ) : !data.matches.length ? (
-          <p>No matches for {data.terms.join(', ')}. Try a function or file name.</p>
+          data.partial ? (
+            <p role="status" className="warning">
+              {incompleteSearch}
+            </p>
+          ) : (
+            <p>No matches for {data.terms.join(', ')}. Try a function or file name.</p>
+          )
         ) : (
           <>
             <div className="research-actions">

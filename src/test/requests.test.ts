@@ -54,6 +54,39 @@ describe('recorded crossings', () => {
     const crossing = report.rows.find((row) => row.from === 'db')!.calls[0];
     expect(servicePath(crossing).map((s) => s.service)).toEqual(['web', 'api', 'db', 'web']);
   });
+  it.each([319, 320])(
+    'retains different services with %i shared characters in crossings and paths',
+    (length) => {
+      const prefix = 'x'.repeat(length);
+      const traces = parseOTLP(
+        JSON.stringify({
+          resourceSpans: [
+            group(prefix + 'A', [
+              [1, 1],
+              [1, 2, 1],
+              [1, 4, 3],
+            ]),
+            group(prefix + 'B', [[1, 3, 2]]),
+          ],
+        }),
+      );
+      const report = servicePairs(traces);
+      expect(report).toMatchObject({ total: 2, services: 2 });
+      expect(report.rows).toHaveLength(2);
+      const [a, b] = report.rows;
+      expect(a.from).not.toEqual(a.to);
+      expect(b).toMatchObject({ from: a.to, to: a.from });
+      const crossing = report.rows.flatMap((row) => row.calls).find((c) => c.child.id.endsWith('4'))!;
+      const names = servicePath(crossing).map(report.serviceLabel);
+      expect(names).toEqual([
+        report.serviceLabel(crossing.child),
+        report.serviceLabel(crossing.parent),
+        report.serviceLabel(crossing.child),
+      ]);
+      if (length === 320) expect(names.join('')).not.toContain(prefix + 'A');
+    },
+  );
+
   it('measures child P95 using nearest rank and sorts slowest first without overwriting samples', () => {
     const traces = parseOTLP(
       JSON.stringify({
@@ -77,6 +110,9 @@ describe('recorded crossings', () => {
     expect(lookup.matches({ path: 'src/app.ts' } as FleetHit)).toBe(true);
     expect(lookup.matches({ path: 'other/app.ts' } as FleetHit)).toBe(false);
     expect(traceFile('../app.ts')).toBeUndefined();
+    expect(traceFile('%2e%2e%5capp.ts')).toBeUndefined();
+    expect(traceFile('x%0a.ts')).toBeUndefined();
+    expect(traceFile('src/a%23b.js?foo')?.name).toBe('a#b.js');
     expect(traceFile('unsafe\n.ts')).toBeUndefined();
     expect(traceFile('app.ts')?.matches({ path: 'lib/app.ts' } as FleetHit)).toBe(true);
   });

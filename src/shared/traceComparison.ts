@@ -1,4 +1,4 @@
-import type { RecordedSpan, RecordedTrace } from './otlp.js';
+import { sameOperation, type RecordedSpan, type RecordedTrace } from './otlp.js';
 import { traceTiming } from './traceTiming.js';
 
 type Group = {
@@ -38,7 +38,9 @@ export function compareTraces(trace: RecordedTrace, baseline: RecordedTrace) {
       const key = JSON.stringify([
         parent?.id ?? 0,
         span.service,
+        span.serviceKey,
         span.name,
+        span.nameKey,
         orphan || anonymous ? [side, span.id] : null,
       ]);
       const id = keys.get(key) ?? keys.size + 1;
@@ -102,15 +104,16 @@ export function compareTraces(trace: RecordedTrace, baseline: RecordedTrace) {
 }
 
 export function baselineIndex(traces: RecordedTrace[], index: number) {
-  const root = traces[index].spans[0];
+  // Clock skew can put a disconnected child before the actual root.
+  const root = traces[index].spans.find((span) => !span.parent);
   let best = -1,
     score = -1;
   for (const [i, trace] of traces.entries()) {
     if (index === i) continue;
-    const first = trace.spans[0];
-    const related = first.name === root.name && first.service === root.service;
+    const first = trace.spans.find((span) => !span.parent);
+    const related = root && first && sameOperation(first, root);
     const rank =
-      (related ? 8 : 0) + (trace.missing ? 0 : 4) + (trace.errors ? 0 : first.status === 'OK' ? 2 : 1);
+      (related ? 8 : 0) + (trace.missing ? 0 : 4) + (trace.errors ? 0 : first?.status === 'OK' ? 2 : 1);
     if (rank > score) {
       best = i;
       score = rank;

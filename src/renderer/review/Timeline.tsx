@@ -90,10 +90,13 @@ function HistoryWindow({
       <div className="empty">
         <History size={24} />
         <h3>No comparable changes in this window</h3>
+        {data.reducedWindow && <p className="warning">Git retried with a shorter history window.</p>}
         <p>
-          {data.shallow
-            ? 'This checkout is shallow. Earlier commits are unavailable.'
-            : 'Try a broader window or a different branch. Initial snapshots are excluded.'}
+          {data.truncated
+            ? 'Only part of the history was checked. Try an earlier head revision or a smaller folder.'
+            : data.shallow
+              ? 'This checkout is shallow. Earlier commits are unavailable.'
+              : 'Try a different revision or branch. Initial snapshots are excluded.'}
         </p>
       </div>
     );
@@ -165,6 +168,7 @@ function Chart({
           {commits.length} shown · {head} at {history.head.slice(0, 8)}
         </span>
         {history.truncated && <span>Earlier revisions available</span>}
+        {history.reducedWindow && <span className="warning">Git retried with a shorter history window.</span>}
         {history.shallow && <span className="warning">Shallow checkout</span>}
         {!!history.skipped && <span>{number(history.skipped)} changes excluded</span>}
       </div>

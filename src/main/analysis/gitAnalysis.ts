@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import type { Change } from '../../shared/platform.js';
 import { existsSync } from 'fs';
 import { join, dirname } from 'node:path';
-import { regular } from './gitReader.js';
+import { HASH, reader, regular, resolve, type ReadGit } from './gitReader.js';
+import { historyFormat, LogRecords, readLogWindow } from './historyReader.js';
 
 /**
  * Git commit information
@@ -144,39 +145,39 @@ export function parseGitLog(output: string): GitCommit[] {
   return commits;
 }
 
+const listingOptions = ['--no-ext-diff', '--no-textconv', '--no-color', '--no-notes', '--no-decorate', '-z'];
+const malformed = 'Invalid Git history record.';
+const unavailable =
+  'Git history unavailable. Check that Git is installed and this repository has a readable commit.';
+
 export function getFilesChangedInCommit(projectPath: string, commitHash: string): GitFileChange[] {
-  if (!isGitRepository(projectPath)) {
-    return [];
-  }
-
+  if (!isGitRepository(projectPath)) return [];
   if (!/^[0-9a-f]{7,64}$/i.test(commitHash)) throw new Error('Invalid commit.');
-  const diffOutput = run(projectPath, ['show', '--numstat', '--pretty=format:', commitHash, '--']);
-
+  // A single commit must fit in full, including both paths of a rename.
+  const raw = reader(projectPath)(
+    [
+      'show',
+      ...listingOptions,
+      '--root',
+      '--diff-merges=first-parent',
+      '--raw',
+      '--numstat',
+      '--abbrev=12',
+      '--find-renames',
+      '--pretty=format:',
+      // Never let "show" use the listing budget to print a blob.
+      commitHash + '^{commit}',
+      '--',
+    ],
+    'Cannot read the changes in this commit.',
+  );
+  const records = new LogRecords(raw, malformed);
   const changes: GitFileChange[] = [];
-
-  for (const line of diffOutput.split('\n')) {
-    if (!line.trim()) continue;
-
-    const [additions, deletions, filePath] = line.split('\t');
-    if (filePath) {
-      let changeType: 'A' | 'D' | 'M' | 'R' = 'M';
-
-      if (additions === '-' && deletions !== '-') {
-        changeType = 'D'; // Deleted
-      } else if (deletions === '-' && additions !== '-') {
-        changeType = 'A'; // Added
-      }
-
-      changes.push({
-        commitHash,
-        filePath,
-        changeType,
-        additions: additions === '-' ? 0 : parseInt(additions, 10) || 0,
-        deletions: deletions === '-' ? 0 : parseInt(deletions, 10) || 0,
-      });
-    }
+  for (const { path, status, stats } of records.pairedChanges()) {
+    const { additions, deletions } = stats;
+    changes.push({ commitHash, filePath: path, changeType: status, additions, deletions });
   }
-
+  if (!records.done()) throw new Error(malformed);
   return changes;
 }
 
@@ -184,145 +185,164 @@ export function getFilesChangedInCommit(projectPath: string, commitHash: string)
  * Gets recent commits for the project
  */
 export function getRecentCommits(projectPath: string, limit: number = 50): GitCommit[] {
-  if (!isGitRepository(projectPath)) {
-    return [];
-  }
-
-  const logFormat = '%H|%an|%ae|%aI|%s';
-  const logOutput = run(projectPath, [
-    'log',
-    '-n',
-    String(Math.min(100, Math.abs(limit))),
-    '--format=' + logFormat,
-  ]);
-
-  return parseGitLog(logOutput);
-}
-
-function git(root: string, args: string[]) {
-  // Keep parent repository selectors, prompts and optional remote access out of local reads.
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^git_/i.test(key)));
-  return execFileSync(
-    'git',
-    [
-      '--no-pager',
-      '--noglob-pathspecs',
-      '--no-optional-locks',
-      '--no-replace-objects',
-      '-C',
-      root,
-      '-c',
-      'core.fsmonitor=false',
-      '-c',
-      'log.showSignature=false',
-      ...args,
+  if (!isGitRepository(projectPath) || limit === 0) return [];
+  if (!Number.isSafeInteger(limit)) throw new Error('Invalid commit limit.');
+  const git = reader(projectPath);
+  const head = resolve(git, 'HEAD', 'head');
+  const { log } = readLogWindow(
+    git,
+    (count) => [
+      'log',
+      ...listingOptions,
+      '--max-count=' + count,
+      '--format=%H%x00%an%x00%ae%x00%aI%x00%s',
+      head,
+      '--',
     ],
-    {
-      cwd: dirname(process.execPath),
-      timeout: 4000,
-      maxBuffer: 1024 * 1024,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...env, LC_ALL: 'C', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '' },
-    },
+    Math.min(100, Math.abs(limit)),
+    unavailable,
   );
+  const records = new LogRecords(log, malformed);
+  const commits: GitCommit[] = [];
+  while (!records.done()) {
+    const hash = records.take(),
+      author = records.take(),
+      email = records.take(),
+      date = new Date(records.take()),
+      message = records.take();
+    if (!HASH.test(hash) || !Number.isFinite(date.getTime())) throw new Error(malformed);
+    commits.push({ hash, author, email, date, message });
+  }
+  return commits;
 }
-function run(root: string, args: string[]) {
-  return git(root, [args[0], '--no-ext-diff', '--no-textconv', '--no-color', ...args.slice(1)]).toString(
-    'utf8',
-  );
+
+// Keep the discovery probe separate so only Git's "not a repository"
+// diagnostic becomes an empty history. Packages can use an enclosing worktree.
+function worktree(root: string) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^git_/i.test(key)));
+  try {
+    const result = execFileSync(
+      'git',
+      [
+        '--no-pager',
+        '--no-optional-locks',
+        '--no-replace-objects',
+        '-C',
+        root,
+        '-c',
+        'core.fsmonitor=false',
+        'rev-parse',
+        '--is-inside-work-tree',
+        '--is-shallow-repository',
+        '--verify',
+        'HEAD^{commit}',
+      ],
+      {
+        cwd: dirname(process.execPath),
+        timeout: 4000,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          ...env,
+          LC_ALL: 'C',
+          GIT_NO_LAZY_FETCH: '1',
+          GIT_TERMINAL_PROMPT: '0',
+          GIT_ALLOW_PROTOCOL: '',
+        },
+      },
+    );
+    const [inside, shallow, head] = result.toString('utf8').trimEnd().split(/\r?\n/);
+    if (inside !== 'true') return;
+    if (!HASH.test(head)) throw new Error(malformed);
+    return { shallow: shallow === 'true', head };
+  } catch (error) {
+    const failure = error as { status?: number; stderr?: Buffer };
+    if (failure.status === 128 && failure.stderr?.toString().startsWith('fatal: not a git repository'))
+      return;
+    throw new Error(unavailable);
+  }
 }
 
 export function history(root: string, file: string): Change[] {
-  try {
-    // Let Git discover a worktree even when only a package was opened.
-    // Keep -C and the literal pathspec rooted at the selected workspace.
-    const [inside, shallow] = git(root, ['rev-parse', '--is-inside-work-tree', '--is-shallow-repository'])
-      .toString('utf8')
-      .trimEnd()
-      .split(/\r?\n/);
-    if (inside !== 'true') return [];
-    const log = run(root, [
+  return fileHistory(reader(root), root, file);
+}
+
+function fileHistory(git: ReadGit, root: string, file: string): Change[] {
+  const repo = worktree(root);
+  if (!repo) return [];
+  const { log, reducedWindow } = readLogWindow(
+    git,
+    (count) => [
+      // Allow the explicit exclusion below. Both pathspecs keep the file
+      // literal and relative to the opened workspace, including on retries.
+      '--no-literal-pathspecs',
+      '--noglob-pathspecs',
       'log',
-      '--no-notes',
-      '-n',
-      '40',
-      '--format=%x00%H%x00%P%x00%an%x00%aI%x00%s',
+      ...listingOptions,
+      '--max-count=' + count,
+      historyFormat,
       '--root',
       '--diff-merges=first-parent',
       '--raw',
       '--no-renames',
       '--relative',
-      '-z',
+      repo.head,
       '--',
-      // A literal pathspec alone includes descendants. Exclude the directory
-      // before Git applies -n so child-only commits cannot crowd out the file.
+      // Exclude descendants before Git counts commits at a reused path.
       ':(literal)' + file,
       ':(exclude,literal)' + file + '/',
-    ]);
-    // A deletion is a valid snapshot with no blob. Keep the path literal
-    // and distinguish it from an unavailable object or a binary revision.
-    const tokens = log.split('\0');
-    const changes: Change[] = [];
-    let i = 0;
-    while (i < tokens.length - 1) {
-      if (tokens[i++] !== '') throw new Error('Invalid history record.');
-      const hash = tokens[i++],
-        parents = tokens[i++],
-        author = tokens[i++],
-        date = tokens[i++],
-        subject = tokens[i++];
-      let deleted: boolean | undefined;
-      while (i < tokens.length - 1 && tokens[i] !== '') {
-        const meta = /^\n?:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ [ADMT]$/.exec(tokens[i++]);
-        if (!meta) throw new Error('Invalid history record.');
-        const name = tokens[i++];
-        // A symlink stores its target as a blob. Treat a transition out of
-        // regular source as deletion and omit changes between non-files.
-        if (name === file && (regular(meta[1]) || regular(meta[2]))) deleted = !regular(meta[2]);
-      }
-      // A file replaced by a directory still has an exact D entry.
-      if (deleted === undefined) continue;
-      // Git treats a shallow boundary as a root and can list unrelated files.
-      if (shallow === 'true' && !parents) {
-        changes.push({ hash, author: '', date, subject: '', shallowSnapshot: true });
-      } else {
-        changes.push({
-          hash,
-          author,
-          date,
-          subject: subject.slice(0, 400),
-          ...(deleted ? { deleted: true } : {}),
-        });
-      }
+    ],
+    40,
+    unavailable,
+  );
+  const records = new LogRecords(log, malformed);
+  const changes: Change[] = [];
+  for (let record = records.revision(); record; record = records.revision()) {
+    const { hash, parent, author, date, subject } = record;
+    let deleted: boolean | undefined;
+    while (records.peek() !== '') {
+      const meta = /^\n?:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ [ADMT]$/.exec(records.take());
+      if (!meta) throw new Error(malformed);
+      const name = records.take();
+      // A symlink stores its target as a blob. Treat a transition out of
+      // regular source as deletion and omit changes between non-files.
+      if (name === file && (regular(meta[1]) || regular(meta[2]))) deleted = !regular(meta[2]);
     }
-    return changes;
-  } catch (error) {
-    const failure = error as { status?: number; stderr?: Buffer };
-    if (failure.status === 128 && failure.stderr?.toString().startsWith('fatal: not a git repository')) {
-      return [];
+    // A file replaced by a directory still has an exact D entry.
+    if (deleted === undefined) continue;
+    // Git treats a shallow boundary as a root and can list unrelated files.
+    if (repo.shallow && !parent) {
+      changes.push({ hash, author: '', date, subject: '', shallowSnapshot: true });
+    } else {
+      changes.push({
+        hash,
+        author,
+        date,
+        subject: subject.slice(0, 400),
+        ...(deleted ? { deleted: true } : {}),
+      });
     }
-    throw new Error(
-      'Git history unavailable. Check that Git is installed and this repository has a readable commit.',
-    );
   }
+  if (reducedWindow) {
+    const oldest = changes[changes.length - 1];
+    if (!oldest)
+      throw new Error('Git retried with a shorter history window and found no file revisions in it.');
+    oldest.reducedWindow = true;
+  }
+  return changes;
 }
 
 // Compare an indexed worktree file to a recent revision of this same file.
 // cat-file reads a raw object without smudge filters or repository diff drivers.
 export function revisionText(root: string, file: string, revision: string) {
-  const change =
-    /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(revision) &&
-    history(root, file).find((item) => item.hash === revision);
+  const git = reader(root);
+  const change = HASH.test(revision) && fileHistory(git, root, file).find((item) => item.hash === revision);
   if (!change) throw new Error('Select a recent commit listed for this file.');
   if (change.deleted) return '';
-  try {
-    // The ./ prefix makes Git resolve a revision path relative to -C.
-    // Without it a package could be compared against a same-named root file.
-    const previous = git(root, ['cat-file', 'blob', revision + ':./' + file]);
-    if (previous.includes(0)) throw new Error();
-    return new TextDecoder('utf-8', { fatal: true }).decode(previous);
-  } catch {
-    throw new Error('Revision unavailable. Only local UTF-8 blobs up to 1 MiB can be compared.');
-  }
+  // Resolve relative to -C. The shared cat-file path enforces the source
+  // byte limit and rejects binary or invalid UTF-8 before returning text.
+  return git(
+    ['cat-file', 'blob', revision + ':./' + file],
+    'Revision unavailable. Only local UTF-8 blobs up to 1 MiB can be compared.',
+  );
 }

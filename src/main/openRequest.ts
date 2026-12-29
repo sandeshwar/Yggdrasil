@@ -2,8 +2,8 @@ import type { Workspace } from '../shared/platform.js';
 import type { Repositories } from './assistant/repositories.js';
 import type { Session } from './session.js';
 
-// Before activation we can discard a cancelled candidate. Once the primary
-// worker is live, keep it and report any unfinished linked work on its latest snapshot.
+// A cancelled open can discard a new workspace. A replacement for the
+// active cache is different once its primary transaction has committed.
 export class OpenRequest {
   pending?: Session;
   linkedChanged = false;
@@ -16,6 +16,15 @@ export class OpenRequest {
     this.cancelled = true;
     this.pending?.cancel();
     this.refreshing?.cancel();
+  }
+
+  // Called synchronously after load resolves and before switching sessions.
+  // Earlier cancellation rejects load and keeps the previous generation.
+  acceptLoaded(previous?: Session) {
+    if (!this.cancelled) return true;
+    if (!previous || !this.pending || previous.root !== this.pending.root) return false;
+    this.pending.acceptCommittedLoad();
+    return true;
   }
 
   async bind(repositories: Repositories, workspace: Workspace, refresh: boolean) {

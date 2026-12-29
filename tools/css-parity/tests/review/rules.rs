@@ -20,6 +20,37 @@ fn replacements_need_unconditional_document_scope() {
 }
 
 #[test]
+fn style_media_limits_definitions_and_imports_without_hiding_overrides() {
+    let page = r#"<style media="print">@import "tokens.css"; :root{--ink:red;--paper:blue}</style>
+        <style media="all">:root{--paper:white;--accent:lime}</style>
+        <style>.card{color:red;background:white;fill:lime}</style>"#;
+    let p = Project::new(&[
+        ("index.html", page),
+        ("tokens.css", ":root{--shadow:black}"),
+        ("a.css", ".x{color:black}"),
+    ]);
+    assert_eq!(p.fixed("index.html"), page.replace("fill:lime", "fill:var(--accent)"));
+    assert_eq!(p.read("a.css"), ".x{color:black}");
+}
+
+#[test]
+fn conditional_imports_need_an_unconditional_path_from_the_consumer() {
+    let css = r#"@import url("theme/index.css") layer(base) print;
+        :root{--space-sm:var(--size)}.card{color:red;gap:13px}"#;
+    let other = r#"@import "theme/index.css" layer(base);.card{color:red}"#;
+    let p = Project::new(&[
+        ("a.css", css),
+        ("other.css", other),
+        ("theme/index.css", "@import './tokens.css';"),
+        ("theme/tokens.css", "@import './index.css';:root{--ink:red;--size:13px}"),
+        ("view.tsx", r#"<div className="bg-[#f00]" />"#),
+    ]);
+    assert_eq!(p.fixed_sheet(), css);
+    assert_eq!(p.read("other.css"), other.replace("color:red", "color:var(--ink)"));
+    assert_eq!(p.read("view.tsx"), r#"<div className="bg-[#f00]" />"#);
+}
+
+#[test]
 fn aliases_require_a_visible_css_target() {
     let css = ":root{--brand:var(--external);--gap-small:var(--dim);--text-xs:var(--size);--size:13px;--shade:blue}
         .dark{--shade:var(--remote)}

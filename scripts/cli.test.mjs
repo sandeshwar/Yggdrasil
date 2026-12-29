@@ -133,6 +133,11 @@ test('knowledge graph and diagnostics use indexed source and reject malformed CL
   const graph = run('knowledge', 'api.ts', '2');
   assert.equal(graph.mode, 'calls');
   assert.equal(graph.edges[graph.steps[0].edge].label, 'transaction');
+  const outside = exec(['knowledge', 'api.ts', '3', '--callers']);
+  assert.notEqual(outside.status, 0);
+  assert.equal(outside.stdout, '');
+  assert.match(outside.stderr, /outside the indexed file/);
+  assert.equal(run('knowledge', 'api.ts').root, graph.root);
   const callers = run('knowledge', 'db.ts', '1', '--callers');
   assert.equal(callers.edges[callers.steps[0].edge].path, 'api.ts');
   assert.equal(run('inspect', 'db.ts').direct, 1);

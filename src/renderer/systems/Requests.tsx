@@ -5,7 +5,14 @@ import type { RecordedSpan, RecordedTrace } from '../../shared/otlp';
 import type { FleetLocation } from '../../shared/fleet';
 import type { RepoInfo } from '../../shared/repositories';
 import { RESULT_LIMIT } from '../../shared/platform';
-import { routeCandidates, servicePairs, servicePath, traceFile, type Crossing } from '../../shared/requests';
+import {
+  routeCandidates,
+  serviceIdentity,
+  servicePairs,
+  servicePath,
+  traceFile,
+  type Crossing,
+} from '../../shared/requests';
 import { api, IndexRevision, message, number, useQuery } from '../ui';
 import { baselineIndex } from '../../shared/traceComparison';
 import { useDeployment } from '../flow/Deployment';
@@ -57,8 +64,7 @@ function Traffic({ capture, save, ...props }: Props & { capture: Capture; save: 
       (!problems || row.failures) &&
       (row.from + ' ' + row.to).toLowerCase().includes(filter.trim().toLowerCase()),
   );
-  const selected =
-    pick && rows.find((row) => row.from === pick.parent.service && row.to === pick.child.service);
+  const selected = pick && rows.find((row) => row.calls.includes(pick));
   const pair = selected || rows[0];
   const calls = pair?.calls.filter((call) => !problems || call.child.status === 'Error') ?? [];
   const index = Math.max(0, pick ? calls.indexOf(pick) : -1);
@@ -243,6 +249,7 @@ function Traffic({ capture, save, ...props }: Props & { capture: Capture; save: 
                   key={JSON.stringify([call.trace.id, call.child.id, call.index])}
                   {...props}
                   call={call}
+                  serviceLabel={data.serviceLabel}
                   mappings={mappings}
                   map={(service, repo) => {
                     const next = new Map(mappings);
@@ -265,26 +272,26 @@ function CrossingDetail({
   call,
   map,
   mappings,
+  serviceLabel,
   ...props
 }: Props & {
   call: Crossing;
   map: (service: string, repo: string) => void;
   mappings: Map<string, string>;
+  serviceLabel: (span: RecordedSpan) => string;
 }) {
   const path = useMemo(() => servicePath(call), [call]);
   const [source, focus] = useState<'child' | 'parent'>('child');
   const span = call[source];
   const { repos } = props;
-  const alias = repos.find((r) => r.alias === mappings.get(span.service))?.alias ?? '';
+  const service = serviceIdentity(span);
+  const alias = repos.find((r) => r.alias === mappings.get(service))?.alias ?? '';
   return (
     <>
       {path.length > 2 && (
         <div className="req-path wrap">
           {path.length > 8 && '… → '}
-          {path
-            .slice(-8)
-            .map((s) => s.service)
-            .join(' → ')}
+          {path.slice(-8).map(serviceLabel).join(' → ')}
         </div>
       )}
       <div className="req-spans">
@@ -295,10 +302,10 @@ function CrossingDetail({
               key={side}
               aria-pressed={source === side}
               onClick={() => focus(side)}
-              aria-label={(side === 'parent' ? 'Caller' : 'Receiver') + ' · ' + s.service}
+              aria-label={(side === 'parent' ? 'Caller' : 'Receiver') + ' · ' + serviceLabel(s)}
             >
               <small className="wrap">
-                {side === 'parent' ? 'Caller' : 'Receiver'} · {s.service}
+                {side === 'parent' ? 'Caller' : 'Receiver'} · {serviceLabel(s)}
               </small>
               <strong className="wrap">{s.name}</strong>
               <small className={s.status === 'Error' ? 'warning' : ''}>
@@ -312,11 +319,11 @@ function CrossingDetail({
       {repos.length > 1 && (
         <div className="sys-bar req-map">
           <label>
-            Repository for {span.service}
+            Repository for {serviceLabel(span)}
             <select
               value={alias}
               aria-label="Service repository"
-              onChange={(e) => map(span.service, e.target.value)}
+              onChange={(e) => map(service, e.target.value)}
             >
               <option value="">All linked sources</option>
               {repos.map((r) => (

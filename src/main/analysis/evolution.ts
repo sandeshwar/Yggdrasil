@@ -73,6 +73,7 @@ export function evolution(root: string, q: EvolutionQuery): EvolutionResult {
     commits: commits.reverse(),
     skipped: records.skipped,
     truncated: records.truncated,
+    reducedWindow: records.reducedWindow,
     tip: snapshot(git, head, dir, scope),
   };
 }

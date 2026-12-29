@@ -18,6 +18,11 @@ export class UniquePaths {
     this.entries.set(key, duplicate ? undefined : file);
   }
 
+  /** An ambiguous key is present even though get cannot return a unique file. */
+  has(key: string) {
+    return this.entries.has(key);
+  }
+
   get(key: string) {
     return this.entries.get(key);
   }

@@ -105,6 +105,8 @@ export interface Change {
   date: string;
   subject: string;
   shallowSnapshot?: boolean;
+  // Marks the last listed file revision after a shorter Git retry.
+  reducedWindow?: boolean;
   deleted?: boolean;
 }
 export interface Impact {
@@ -135,6 +137,7 @@ export type Query =
   | { type: 'inspect'; path: string }
   | { type: 'list'; dir: string; offset: number }
   | { type: 'search'; mode: SearchMode; query: string }
+  | { type: 'textSearch'; query: string }
   | { type: 'detail'; path: string }
   | { type: 'source'; path: string; start: number; count: number }
   | { type: 'architecture'; dir: string }
@@ -166,6 +169,7 @@ export interface Results {
   timeline: TimelineResult;
   list: Entry[];
   search: Hit[];
+  textSearch: { hits: Hit[]; incomplete: boolean; limited?: boolean };
   detail: Detail;
   source: string[];
   architecture: Graph;

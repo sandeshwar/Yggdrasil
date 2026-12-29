@@ -129,9 +129,10 @@ export function validate(value: unknown): asserts value is Query {
       case 'source':
         if (validPath(q.path) && validLine(q.start) && integer(q.count, 1, 500)) return;
         break;
+      case 'textSearch':
       case 'search':
         if (
-          ['files', 'symbols', 'text'].includes(q.mode) &&
+          (q.type === 'textSearch' || ['files', 'symbols', 'text'].includes(q.mode)) &&
           typeof q.query === 'string' &&
           q.query.length <= 256 &&
           !q.query.includes('\0')

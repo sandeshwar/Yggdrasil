@@ -49,6 +49,8 @@ The importer accepts up to 2 MiB and 10,000 classes. Omit DTDs, custom entity de
 
 ## Limits and checks
 
-The app reads immutable Git objects locally. It reconstructs earlier sizes from a single file inventory and first-parent changes. It excludes initial imports and shallow boundaries from churn. It neither checks out revisions nor runs project code. Each Git subprocess has a four-second limit and a 1 MiB output limit. The shared Git budget is fourteen seconds. When the inventory is unavailable the map uses commit activity and hides file totals and coverage. Try a narrower folder or a shorter window for an oversized history.
+The app reads immutable Git objects locally. It reconstructs earlier sizes from a single file inventory and first-parent changes. It excludes initial imports and shallow boundaries from churn. It neither checks out revisions nor runs project code. Each Git subprocess has a four-second limit. Git listings can use up to 16 MiB. The shared Git budget is fourteen seconds.
+
+If a history window exceeds the time or output limit, Time Machine retries with fewer commits from the same revision. Only complete commits contribute to churn. A shorter window can still reach the start of local history. **Earlier revisions available** appears only when Git returned an additional transition beyond the window. When the inventory is unavailable the map uses commit activity and hides file totals and coverage. Try a narrower folder or a shorter window for an oversized history.
 
 Run `npm run test:run -- src/test/evolution.test.ts src/test/evolution-view.test.tsx` for disposable Git fixtures, playback, report parsing and heatmap checks.

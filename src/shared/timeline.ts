@@ -32,5 +32,6 @@ export interface TimelineResult {
   commits: TimelineCommit[];
   skipped: number;
   truncated: boolean;
+  reducedWindow: boolean;
   shallow: boolean;
 }

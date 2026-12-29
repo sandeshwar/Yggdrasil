@@ -25,25 +25,29 @@ function location(row: string): Pick<Frame, 'file' | 'line' | 'kind'> | undefine
   if (ts) return { file: ts[1], line: Number(ts[2]), kind: 'Diagnostic' };
   const python = /\bFile "([^"]+)", line (\d+)/.exec(row);
   if (python) return { file: python[1], line: Number(python[2]), kind: 'Stack' };
+  // Ignore secondary locations mentioned in a diagnostic message.
+  const frame = row.replace(/(?<=\d):\s*(?:fatal |error|warning|note).*/i, '');
+  // Strip known frame prefixes, then take the coordinates from the right.
+  // A space inside a path must never turn its last word into a filename.
+  const bare = frame.replace(/^(?:at\s+(?:async\s+)?|-->\s+|[^\s@/\\]*@(?=\/|\w+:))/i, '');
   const standard =
-    /\(([^()]+?\.\w+(?:[?#][^():\s]*)?):(\d+)(?::\d+)?\)/.exec(row) ??
-    /(?:^|[\s@])([^()\s]+?\.\w+(?:[?#][^():\s]*)?):(\d+)(?::\d+)?(?=[:)\s]|$)/.exec(row);
+    /\(([^()]+?\.\w+(?:[?#][^():\s]*)?):(\d+)(?::\d+)?\)/.exec(frame) ??
+    /^(.+\.\w+(?:[?#][^():\s]*)?):(\d+)(?::\d+)?(?=[:)\s]|$)/.exec(bare);
   if (standard)
     return {
       file: standard[1],
       line: Number(standard[2]),
-      kind: /:\s*(?:fatal |error|warning|note)/i.test(row) ? 'Diagnostic' : 'Stack',
+      kind: frame === row ? 'Stack' : 'Diagnostic',
     };
 }
 
 export function parseIncident(text: string) {
   if (text.length > incidentLimit) throw new Error('Paste up to 16,000 characters.');
   const rows = text.replace(/\x1b\[[0-9;]*m/g, '').split(/\r\n?|\n/);
-  const frames: Frame[] = [];
+  const locations: Frame[] = [];
   let limited = false;
   let python = false;
   const messages: string[] = [];
-  const seen = new Set<string>();
   for (const [i, raw] of rows.entries()) {
     if (raw.length > 2048) {
       limited = true;
@@ -53,16 +57,19 @@ export function parseIncident(text: string) {
     if (!row) continue;
     if (/^Traceback \(most recent call last\)/.test(row)) python = true;
     const found = location(row);
-    if (found) {
-      const key = found.file + '\0' + found.line;
-      if (!seen.has(key)) {
-        seen.add(key);
-        frames.push({ ...found, row: i + 1 });
-      }
-    }
+    if (found) locations.push({ ...found, row: i + 1 });
     if (!found || found.kind === 'Diagnostic') messages.push(row);
   }
-  if (python) frames.reverse();
+  // Deduplicate in diagnostic priority order. Recursive Python tracebacks
+  // repeat a location, and the last occurrence is the innermost one.
+  if (python) locations.reverse();
+  const seen = new Set<string>();
+  const frames = locations.filter(({ file, line }) => {
+    const key = file + '\0' + line;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   // These terms are for local queries only. Never put them in the model prompt,
   // saved notes or exported report. Prefer a specific error to log headers.
   const error =
@@ -82,12 +89,7 @@ export async function mapFrames(
   const mapped: FrameMap = { frames: [], missing: [], limited: parsed.limited };
   for (const { file, line, row, kind } of parsed.frames) {
     signal.throwIfAborted();
-    let path = file.replace(/\\/g, '/').replace(/^(?:file|webpack):\/\//, '');
-    try {
-      path = decodeURIComponent(path);
-    } catch {
-      /* A filename can contain a literal percent. */
-    }
+    const path = file.replace(/\\/g, '/').replace(/^(?:file|webpack):\/\//, '');
     const candidate = traceFile(path);
     if (!candidate || line < 1 || line > 2000000 || !Number.isSafeInteger(line)) {
       mapped.missing.push({ row, reason: 'Unsupported path or line' });
@@ -103,7 +105,7 @@ export async function mapFrames(
           hits.length >= RESULT_LIMIT
             ? 'File search reached its limit'
             : matches.length
-              ? 'Ambiguous filename'
+              ? 'Ambiguous filename. Include a project-relative path.'
               : 'No matching indexed path',
       });
       continue;

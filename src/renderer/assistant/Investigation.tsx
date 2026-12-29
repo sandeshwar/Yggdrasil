@@ -44,7 +44,10 @@ export function Investigation({
   const id = workspace.id;
   const [question, ask] = useState(initialQuestion ?? '');
   const [pinned, setPinned] = useState(!!initialQuestion);
-  const [results, report] = useState<ResearchResult & { incident?: FailureReport['incident'] }>();
+  const [findings, report] = useState<ResearchResult & { incident?: FailureReport['incident'] }>();
+  const [draftQuestion, setDraftQuestion] = useState<string>();
+  const results =
+    findings?.incident && draftQuestion !== undefined ? { ...findings, question: draftQuestion } : findings;
   const [answer, respond] = useState<InquiryAnswer>();
   const [selected, select] = useState<string[]>([]);
   const [status, setStatus] = useState('');
@@ -137,7 +140,9 @@ export function Investigation({
       }
     }
   }
-  function clearEvidence() {
+  function clearEvidence({ keepQuestion = false } = {}) {
+    // A saved case always starts fresh and never supplies a prompt to the active log.
+    if (!keepQuestion || results?.incident?.resumed) setDraftQuestion(undefined);
     select([]);
     report(undefined);
     respond(undefined);
@@ -150,7 +155,7 @@ export function Investigation({
     generation.current = workspace.summary?.updated;
     if (running.current || results) {
       stop();
-      clearEvidence();
+      clearEvidence({ keepQuestion: true });
       inform(
         incident
           ? 'The index changed. Trace again to review current source.'
@@ -166,7 +171,7 @@ export function Investigation({
   ) {
     if (!incident && !resume) return;
     run(async (signal) => {
-      clearEvidence();
+      clearEvidence({ keepQuestion: !resume });
       const result = await traceFailure(
         api(),
         {
@@ -338,7 +343,7 @@ export function Investigation({
               pin={pin}
               desktop={!!bridge && id !== 'demo'}
               busy={busy}
-              reset={clearEvidence}
+              reset={(reason) => clearEvidence({ keepQuestion: reason === 'options' })}
               run={trace}
             />
           ) : (
@@ -514,7 +519,8 @@ export function Investigation({
                           maxLength={2000}
                           value={results.question}
                           onChange={(event) => {
-                            report({ ...results, question: event.target.value });
+                            const value = event.target.value;
+                            setDraftQuestion(value === findings?.question ? undefined : value);
                             respond(undefined);
                           }}
                         />

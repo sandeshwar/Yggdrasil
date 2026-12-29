@@ -85,6 +85,29 @@ describe('JavaScript family', () => {
     );
   });
 
+  it('follows nested binding names and skips property keys, defaults, holes and local variables', () => {
+    const { symbols } = analyze(
+      'rates.js',
+      [
+        'export const { tax:',
+        '  salesTax, region: { rate: localRate = defaultRate },',
+        '  [key]: [first, , ...tail], ...rest } = rates;',
+        'let [ , { value }, last = 0 ] = input;',
+        'function run({ param }) { const { hidden } = input; }',
+      ].join('\r\n'),
+    );
+    expect(symbols).toEqual([
+      { name: 'salesTax', kind: 'constant', line: 2 },
+      { name: 'localRate', kind: 'constant', line: 2 },
+      { name: 'first', kind: 'constant', line: 3 },
+      { name: 'tail', kind: 'constant', line: 3 },
+      { name: 'rest', kind: 'constant', line: 3 },
+      { name: 'value', kind: 'variable', line: 4 },
+      { name: 'last', kind: 'variable', line: 4 },
+      { name: 'run', kind: 'function', line: 5 },
+    ]);
+  });
+
   it.each(['vue', 'svelte'])('preserves script positions for %s', (extension) => {
     const facts = analyze(
       'View.' + extension,
@@ -119,6 +142,18 @@ describe('JavaScript family', () => {
     expect(resolve('src/a.ts', '../other')).toBe('other/index.js');
     expect(resolve('src/a.ts', 'external')).toBeUndefined();
     expect(resolve('src/a.ts', '../../../other')).toBeUndefined();
+  });
+
+  it('uses the root manifest for dot paths, trailing slashes and package names', () => {
+    const resolve = createResolver(
+      ['package.json', 'index.js', 'lib.js', 'app.cjs', 'test/check.cjs', '..js'],
+      () => '{"name":"root-lib","main":"./lib.js"}',
+    );
+    for (const id of ['.', './', './test/..', 'root-lib']) {
+      expect(resolve('app.cjs', id, 'require')).toBe('lib.js');
+    }
+    expect(resolve('test/check.cjs', '../', 'require')).toBe('lib.js');
+    expect(resolve('app.cjs', '../', 'require')).toBeUndefined();
   });
 
   it('does not select arbitrary workspace packages with duplicate names', () => {
@@ -169,6 +204,23 @@ describe('language-specific navigation', () => {
     expect(resolve('app/api/service.py', '..users')).toBe('app/users/__init__.py');
     expect(resolve('app/api/service.py', 'shared.settings')).toBe('src/shared/settings.py');
     expect(resolve('app/api/service.py', 'os')).toBeUndefined();
+  });
+
+  it('requires a buildable Go representative and retains TypeScript resolution for import assignments', () => {
+    const resolve = createResolver([
+      'cmd/main.go',
+      'pkg/.local.go',
+      'pkg/_old.go',
+      'pkg/pkg_test.go',
+      'other/.local.go',
+      'other/live.go',
+      'app.ts',
+      'config.js',
+      'config.ts',
+    ]);
+    expect(resolve('cmd/main.go', 'pkg')).toBeUndefined();
+    expect(resolve('cmd/main.go', 'other')).toBe('other/live.go');
+    expect(resolve('app.ts', './config', 'require')).toBe('config.ts');
   });
 
   it('navigates Go imports through the closest module, ignoring tests and multiline strings', () => {
@@ -250,6 +302,34 @@ describe('language-specific navigation', () => {
     const result = analyze(file, statement + '\n' + declaration);
     expect(result.symbols[0]).toMatchObject({ name, line: 2 });
     expect(createResolver([file, target])(file, result.imports[0].specifier)).toBe(target);
+  });
+
+  it('separates JVM and C# types while retaining static imports and unique namespaces', () => {
+    const resolve = createResolver(['src/model/Order.cs', 'src/model/Order.java', 'src/model/Item.kt']);
+    for (const from of ['Client.java', 'Client.kt', 'Client.kts', 'Client.scala']) {
+      expect(resolve(from, 'model.Order')).toBe('src/model/Order.java');
+      expect(resolve(from, 'model.Item.newItem')).toBe('src/model/Item.kt');
+      expect(resolve(from, 'model')).toBeUndefined();
+    }
+    for (const from of ['Client.cs', 'Client.csx']) {
+      expect(resolve(from, 'model.Order')).toBe('src/model/Order.cs');
+      expect(resolve(from, 'model')).toBe('src/model/Order.cs');
+    }
+  });
+
+  it('stops at an ambiguous qualified name even when a shorter prefix is unique', () => {
+    const resolve = createResolver([
+      'src/model.java',
+      'a/src/model/Order.java',
+      'b/src/model/Order.kt',
+      'src/model.cs',
+      'a/src/model/Order.cs',
+      'b/src/model/Order.cs',
+    ]);
+    expect(resolve('Client.java', 'model.Order')).toBeUndefined();
+    expect(resolve('Client.scala', 'model.Order.create')).toBeUndefined();
+    expect(resolve('Client.cs', 'model.Order')).toBeUndefined();
+    expect(resolve('Client.cs', 'model')).toBeUndefined();
   });
 
   it('does not infer a C header when the basename has multiple candidates', () => {

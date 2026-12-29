@@ -8,5 +8,5 @@ export function auditCss(index: WorkspaceIndex, dir: string, options?: CssAuditO
   engine ??= new WebAssembly.Module(
     readFileSync(new URL('../../shared/cssParity/engine.wasm', import.meta.url)),
   );
-  return cssParity(index.sources(''), dir, engine, !!index.summary().warnings?.length, options);
+  return cssParity(index, dir, engine, options);
 }

@@ -68,18 +68,18 @@ const managed = scan('slash', ({ symbol, dependency }) => (text, line) => {
   if (result) symbol(result.name, result.kind, line);
 });
 
-function resolveQualified({ paths }: Workspace) {
+function resolveQualified({ paths }: Workspace, family: 'jvm' | 'csharp' = 'jvm') {
   const packages = new UniquePaths();
+  const pattern = family === 'csharp' ? /^(.*)\.cs$/i : /^(.*)\.(?:java|kt|scala)$/i;
   for (const file of paths) {
-    const match = /^(.*)\.(java|kt|cs|scala)$/.exec(file);
+    const match = pattern.exec(file);
     if (!match) continue;
-    const [, stem, extension] = match;
-    const name = stem
+    const name = match[1]
       .replace(/^.*\/(?:java|kotlin|scala|src)\//, '')
       .replace(/^src\/(?:main\/(?:java|kotlin|scala)\/)?/, '');
     packages.add(name.replaceAll('/', '.'), file);
     // C# projects often put the root namespace in the project directory.
-    if (extension === 'cs' && name.includes('/')) {
+    if (family === 'csharp' && name.includes('/')) {
       packages.add(path.dirname(name).replaceAll('/', '.'), file);
     }
   }
@@ -89,8 +89,8 @@ function resolveQualified({ paths }: Workspace) {
     if (specifier.endsWith('.*') && member !== 'static') return;
     let id = specifier;
     while (id) {
-      const file = packages.get(id);
-      if (file) return file;
+      // Only shorten a missing name. Ambiguity cannot be resolved by a prefix.
+      if (packages.has(id)) return packages.get(id);
       const end = id.lastIndexOf('.');
       if (end === -1) return;
       id = id.slice(0, end);
@@ -131,7 +131,12 @@ export const compiledPlugins: LanguagePlugin[] = [
   { name: 'Java', extensions: ['.java'], analyze: java, createResolver: resolveQualified },
   { name: 'Kotlin', extensions: ['.kt', '.kts'], analyze: managed, createResolver: resolveQualified },
   { name: 'Scala', extensions: ['.scala'], analyze: managed, createResolver: resolveQualified },
-  { name: 'C#', extensions: ['.cs', '.csx'], analyze: managed, createResolver: resolveQualified },
+  {
+    name: 'C#',
+    extensions: ['.cs', '.csx'],
+    analyze: managed,
+    createResolver: (workspace) => resolveQualified(workspace, 'csharp'),
+  },
   { name: 'Swift', extensions: ['.swift'], analyze: managed },
   { name: 'C', extensions: ['.c', '.h'], analyze: cpp, createResolver: resolveHeader },
   {

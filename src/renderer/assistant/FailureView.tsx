@@ -17,14 +17,14 @@ export function FailureInput({
   pin: Reference;
   desktop: boolean;
   busy: boolean;
-  reset: () => void;
+  reset: (reason: 'log' | 'options') => void;
   run: (log: string, history: boolean, compiler: boolean) => void;
 }) {
   const [input, write] = useState(incident.debuggerStack?.slice(0, incidentLimit) ?? '');
   const [history, compare] = useState(desktop);
   const [compiler, compile] = useState(false);
   const change = (text: string) => {
-    reset();
+    reset('log');
     write(text);
   };
   return (
@@ -118,7 +118,7 @@ export function FailureInput({
                 type="checkbox"
                 checked={history}
                 onChange={(event) => {
-                  reset();
+                  reset('options');
                   compare(event.target.checked);
                 }}
               />
@@ -129,7 +129,7 @@ export function FailureInput({
                 type="checkbox"
                 checked={compiler}
                 onChange={(event) => {
-                  reset();
+                  reset('options');
                   compile(event.target.checked);
                 }}
               />

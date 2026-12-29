@@ -38,7 +38,7 @@ export const go: LanguagePlugin = {
       if (path.basename(file) === 'go.mod') {
         const moduleName = /^\s*module\s+"?([^\s"]+)/m.exec(readConfig(file) ?? '')?.[1];
         modules.set(dir, moduleName ?? '');
-      } else if (file.endsWith('.go') && !file.endsWith('_test.go')) {
+      } else if (file.endsWith('.go') && !file.endsWith('_test.go') && !/^[._]/.test(path.basename(file))) {
         const prev = entries.get(dir);
         // A Go package can span many files. Choose a stable navigation entry.
         const primary = path.join(dir, path.basename(dir) + '.go');

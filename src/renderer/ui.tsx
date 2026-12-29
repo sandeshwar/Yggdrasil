@@ -31,7 +31,7 @@ export type View =
   | 'Impact'
   | 'History'
   | 'Profile';
-export type Go = (path: string, view?: View, line?: number) => void;
+export type Go = (path: string, view?: View, line?: number, flowSymbol?: string) => void;
 
 export const IndexRevision = createContext<number | string>(0);
 export function useQuery<Q extends Query>(q: Q | null, delay = 0) {

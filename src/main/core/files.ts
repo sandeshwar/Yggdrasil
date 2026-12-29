@@ -93,6 +93,7 @@ export function* discover(
   stats: ScanStats,
   check: () => void,
   visit?: (directory: string) => void,
+  unavailable?: (file: string) => void,
 ): Generator<Candidate> {
   const stack: { dir: string; rules: DirectoryRules }[] = [{ dir: '', rules: new DirectoryRules() }];
   let ignoreCase: boolean | undefined;
@@ -149,11 +150,13 @@ export function* discover(
         stat = fs.lstatSync(path.join(root, file));
       } catch {
         stats.skipped++;
+        unavailable?.(file);
         warn(stats, 'Cannot inspect ' + file);
         continue;
       }
       if (!stat.isFile() || stat.size > MAX_BYTES) {
         stats.skipped++;
+        unavailable?.(file);
         continue;
       }
       yield { path: file, stamp: signature(stat), bytes: stat.size };

@@ -3,6 +3,9 @@ function record(value: unknown) {
     return value as Record<string, unknown>;
 }
 
+// Node 24 enables these conditions for both import and require by default.
+const nodeConditions = new Set(['node', 'node-addons', 'module-sync', 'default']);
+
 // Conditions are ordered. A nested branch without a matching condition
 // permits the next sibling, while an explicit null blocks all fallbacks.
 function selectExport(value: unknown, loader: string, depth = 0): string | null | undefined {
@@ -13,8 +16,7 @@ function selectExport(value: unknown, loader: string, depth = 0): string | null 
   // Node rejects array-index property names since they reorder conditions.
   if (keys.some((key) => /^(0|[1-9]\d{0,9})$/.test(key) && Number(key) < 0xffffffff)) return null;
   for (const key of keys) {
-    // Node 24 enables module-sync for both import and require.
-    if (key !== 'node' && key !== 'module-sync' && key !== loader && key !== 'default') continue;
+    if (key !== loader && !nodeConditions.has(key)) continue;
     const selected = selectExport(conditions[key], loader, depth + 1);
     if (selected !== undefined) return selected;
   }

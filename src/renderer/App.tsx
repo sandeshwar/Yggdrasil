@@ -98,6 +98,7 @@ export function App({ desktop }: { desktop: boolean }) {
               ...current,
               root,
               route: undefined,
+              flowSymbol: undefined,
               filter: undefined,
               comparison: undefined,
               zoom: undefined,

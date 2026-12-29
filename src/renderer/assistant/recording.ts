@@ -27,6 +27,8 @@ export function transferRecording(previous: Workspace, next: Workspace) {
 }
 const summaries = {
   answered: 'Model response received',
+  staged: 'Prepared local changes for review',
+  rejected: 'Could not stage local changes',
   suggested: 'Proposed a change for review',
   interrupted: 'Request failed or was cancelled',
   applied: 'Applied a reviewed edit',
@@ -48,7 +50,12 @@ export function record(workspace: Workspace, kind: keyof typeof summaries, path:
     time: Math.max(Date.now(), events[events.length - 1]?.time ?? 0),
     actor: write ? 'Reviewer' : 'Auri',
     action: write && safe ? 'edit' : 'review',
-    outcome: kind === 'declined' ? 'skipped' : kind === 'interrupted' || kind === 'blocked' ? 'failed' : 'ok',
+    outcome:
+      kind === 'declined'
+        ? 'skipped'
+        : kind === 'interrupted' || kind === 'blocked' || kind === 'rejected'
+          ? 'failed'
+          : 'ok',
     summary: summaries[kind],
     ...(safe
       ? { path, ...(line && Number.isSafeInteger(line) && line > 0 && line <= 2000000 ? { line } : {}) }

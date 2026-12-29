@@ -122,8 +122,13 @@ export class Scope implements Neighbors {
       query,
       limit + 1,
       '',
-      (path) => {
+      (path, reason) => {
         this.check();
+        if (reason === 'limit') {
+          lowerBound = true;
+          this.limit('search_limit');
+          return;
+        }
         if (target && path === target.path) throw new Error('STALE_SNAPSHOT');
         this.failedVerifications.add(path);
         lowerBound = true;

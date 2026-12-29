@@ -12,7 +12,13 @@ function weight(trace: RecordedTrace) {
     (n, s) =>
       n +
       160 +
-      2 * (s.name.length + s.service.length + (s.source?.file.length ?? 0) + (s.revision?.length ?? 0)),
+      2 *
+        (s.name.length +
+          s.service.length +
+          (s.nameKey?.length ?? 0) +
+          (s.serviceKey?.length ?? 0) +
+          (s.source?.file.length ?? 0) +
+          (s.revision?.length ?? 0)),
     96,
   );
 }

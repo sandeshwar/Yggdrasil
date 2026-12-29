@@ -156,10 +156,10 @@ export function Explorer({
   const scheme = useScheme();
   const summary = workspace.summary;
   return (
-    <aside className="explorer">
+    <aside className="explorer" aria-label="Explorer">
       <header className="panel-title">
         <span>Explorer</span>
-        <button className="icon" title="Search files" onClick={search}>
+        <button className="icon" title="Search files" autoFocus={window.innerWidth < 930} onClick={search}>
           <Search size={15} />
         </button>
         <button className="icon" title="Collapse folders" onClick={() => set(new Set())}>

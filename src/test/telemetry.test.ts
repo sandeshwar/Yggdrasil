@@ -75,6 +75,16 @@ describe('live trace receiver', () => {
     expect(latest.capture?.[0].spans[0].status).toBe('Error');
     expect(capture.capture).toHaveLength(1);
   });
+  it('recognizes identical retries across batches and rejects changes beyond the name limit', async () => {
+    const prefix = 'a'.repeat(320);
+    const original = batch({ ...span(1), name: prefix + 'X' });
+    expect(await send(original)).toBe(200);
+    expect(await send(original)).toBe(200);
+    expect(await send(batch({ ...span(1), name: prefix + 'Y' }))).toBe(400);
+    const capture = await action({ kind: 'capture' });
+    expect(capture).toMatchObject({ spans: 1, rejected: 1 });
+    expect(capture.capture?.[0].spans[0].name).toBe(prefix);
+  });
   it('rejects browser requests, wrong endpoints, invalid encodings and malformed exports', async () => {
     expect(await send(example, { Authorization: 'Bearer other' })).toBe(401);
     expect(await send(example, { Origin: 'https://example.invalid' })).toBe(403);

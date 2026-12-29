@@ -134,10 +134,11 @@ function HistoryWindow(props: Props & { range: Range }) {
     return (
       <div className="empty">
         <h3>No history to show</h3>
+        {data.reducedWindow && <p className="warning">Git retried with a shorter history window.</p>}
         <p>
           {data.tip === null
             ? 'The file inventory is unavailable. Load a smaller folder.'
-            : 'Check the folder and revision or try a larger window.'}
+            : 'Check the folder and revision.'}
         </p>
       </div>
     );
@@ -331,11 +332,19 @@ function Player({
           </button>
         )}
       </div>
-      {(!end || history.shallow || history.skipped > 0 || history.truncated || history.tip === null) && (
+      {(!end ||
+        history.shallow ||
+        history.skipped > 0 ||
+        history.truncated ||
+        history.reducedWindow ||
+        history.tip === null) && (
         <div className="ev-notes">
           {!end && <span>No comparable changes. Initial snapshots are excluded from churn.</span>}
           {history.shallow && <span>Shallow checkout</span>}
           {history.truncated && <span>Earlier revisions available</span>}
+          {history.reducedWindow && (
+            <span className="warning">Git retried with a shorter history window.</span>
+          )}
           {!!history.skipped && (
             <span>
               {number(history.skipped)} {history.skipped === 1 ? 'change' : 'changes'} excluded

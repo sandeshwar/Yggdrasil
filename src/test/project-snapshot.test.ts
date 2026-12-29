@@ -12,7 +12,8 @@ import { PAGE_SIZE, type Query } from '../shared/platform.js';
 // Keep the real session queue and SQLite index. Deliver a watcher event while
 // the first page is in flight so the next read queues behind reconciliation.
 const port = Object.assign(new EventEmitter(), { postMessage: vi.fn(), terminate: vi.fn() });
-vi.mock('node:worker_threads', () => ({
+vi.mock('node:worker_threads', async (load) => ({
+  ...(await load<typeof import('node:worker_threads')>()),
   Worker: class {
     constructor() {
       return port;

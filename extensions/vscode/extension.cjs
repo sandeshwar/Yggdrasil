@@ -105,7 +105,8 @@ async function pick(vscode, title, sections, proofs, pages = []) {
     if (!rows.length) items.push({ label: counts, alwaysShow: true });
     for (const row of rows) {
       const item = {
-        label: plain(row.file.path, 4096) + ':' + row.line,
+        label:
+          plain(row.file.path, 4096) + ':' + row.line + (section.showColumn ? ':' + (row.column + 1) : ''),
         description: label,
         detail: row.detail,
       };
@@ -252,8 +253,8 @@ async function inspect(vscode, session, call, references, action, args, status) 
         if (
           !data.items.length ||
           data.nextOffset !== offset + data.items.length ||
-          data.nextOffset >= data.total ||
-          data.nextOffset >= 1000
+          !Number.isSafeInteger(data.total) ||
+          data.nextOffset >= data.total
         )
           throw stale();
         pages.push({ label: 'Next page', page: 'forward' });
@@ -296,7 +297,11 @@ async function inspect(vscode, session, call, references, action, args, status) 
         lookup,
         ensureCurrent,
       });
-      sections.push({ label: 'VS Code references · ' + plain(doc.languageId), ...evidence });
+      sections.push({
+        label: 'VS Code references · ' + plain(doc.languageId),
+        showColumn: true,
+        ...evidence,
+      });
     }
   }
 

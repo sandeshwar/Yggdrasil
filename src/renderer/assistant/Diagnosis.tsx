@@ -20,7 +20,7 @@ import { probeLimit, type VerificationOutcome, type VerificationResult } from '.
 import { api, message, download, number } from '../ui';
 import { record } from './recording';
 import { diagnosisEditor, sameRange, type Draft } from './diagnosisEditor';
-import { RepairForm, RepairHistory, ProjectCheckPanel } from './Repair';
+import { RepairForm, RepairHistory, ProjectCheckPanel, type RepairDraft } from './Repair';
 import './diagnosis.css';
 
 type Props = {
@@ -37,6 +37,7 @@ type Props = {
   back: () => void;
 };
 type Preview = Scope & { index: number; unavailable?: boolean; refreshed?: boolean; discard?: Draft };
+const initialRepair: RepairDraft = { attempts: 2, probe: '', guard: '' };
 function numbered(text: string, start: number) {
   return text
     .split('\n')
@@ -162,12 +163,12 @@ export function DiagnosisPanel({
         handoff?.samples.map((sample) => ({ ...sample, repo: 'r0', editable: false, index: primary })) ?? [],
     }),
   );
-  const [repairProbe, setRepairProbe] = useState('');
+  const [repairDraft, setRepairDraft] = useState(initialRepair);
+  const { probe: repairProbe, guard } = repairDraft;
   // A local edit (even clearing the field) takes precedence across revisions.
   // Only a fixed repair result must use the public probe verbatim.
   const [localProbe, setLocalProbe] = useState<string>();
   const probe = result?.repair ? repairProbe : (localProbe ?? repairProbe);
-  const [guard, setGuard] = useState('');
   const [baseline, setBaseline] = useState<{ outcome: VerificationOutcome; revision: string }>();
   useEffect(() => {
     setBaseline(undefined);
@@ -182,8 +183,7 @@ export function DiagnosisPanel({
   useEffect(() => {
     if (previousDestination.current !== destination) {
       previousDestination.current = destination;
-      setRepairProbe('');
-      setGuard('');
+      setRepairDraft(initialRepair);
       setLocalProbe(undefined);
       dispatch({ type: 'reset' });
       show(undefined);
@@ -293,6 +293,7 @@ export function DiagnosisPanel({
     } catch (error) {
       if (seq === generation.current) {
         if (label === 'Saving') record(workspace, 'blocked', '');
+        if (label === 'Preparing') record(workspace, 'rejected', '');
         if (label === 'Diagnosing' || label === 'Checking repair attempts')
           record(workspace, 'interrupted', '');
         fail(message(error));
@@ -354,7 +355,8 @@ export function DiagnosisPanel({
             : {}),
         }),
       (data) => {
-        record(workspace, data.plan ? 'suggested' : 'answered', '');
+        const event = local ? (data.plan ? 'staged' : 'rejected') : data.plan ? 'suggested' : 'answered';
+        record(workspace, event, '');
         dispatch({ type: 'proposalReceived', result: data, revision });
         top();
       },
@@ -846,7 +848,7 @@ export function DiagnosisPanel({
                         Compare current lines
                       </button>
                     )}
-                    <details open={file.revision !== undefined || comparing}>
+                    <details open={file.editable || file.revision !== undefined || comparing}>
                       <summary>
                         {comparing && 'Selected excerpt · '}L{file.start}–
                         {file.start + file.text.split('\n').length - 1} ·{' '}
@@ -905,6 +907,8 @@ export function DiagnosisPanel({
                 Ask for diagnosis
               </button>
               <RepairForm
+                draft={repairDraft}
+                update={(changes) => setRepairDraft((draft) => ({ ...draft, ...changes }))}
                 reproduce={initial?.reproduce}
                 lead={
                   initial?.lead &&
@@ -922,10 +926,6 @@ export function DiagnosisPanel({
                 }
                 files={files}
                 report={report}
-                probe={repairProbe}
-                guard={guard}
-                setGuard={setGuard}
-                change={setRepairProbe}
                 original={baseline?.revision === revision ? baseline.outcome : undefined}
                 test={() => {
                   setBaseline(undefined);

@@ -8,8 +8,8 @@ type Props = { report: ReviewResult; select: (path: string) => void };
 export function ArchitectureDiff({ report, select }: Props) {
   const [open, show] = useState(false);
   const [folder, edit] = useState('');
-  const dir = folder.trim().replace(/\/+$/, '') || undefined;
-  const valid = folder.trim() === '' || validReviewPath(dir);
+  const dir = folder.replace(/\/+$/, '') || undefined;
+  const valid = !folder || validReviewPath(dir);
   const { head, mergeBase } = report;
   const { data, error } = useQuery(
     open ? { type: 'reviewProof', kind: 'architecture', head, mergeBase, dir } : null,

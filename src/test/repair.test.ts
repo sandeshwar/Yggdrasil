@@ -61,6 +61,7 @@ function fixture() {
   const repos = {
     resolve: () => session,
     source: async () => [scope.text],
+    detail: async () => ({ imports: [] }),
     list: () => [{ alias: 'r0', name: 'shop' }],
   } as unknown as Repositories;
   const confirm = vi.fn(async () => true);
@@ -421,7 +422,11 @@ describe('isolated project checks', () => {
   it('blocks writes after an approved runner error until a project rerun passes', async () => {
     const { assistant, confirm, path, original } = fixture();
     provider(4);
-    const { plan } = await assistant.diagnose(req);
+    const { plan, repair } = await assistant.diagnose({ ...req, repair: { ...req.repair!, attempts: 1 } });
+    expect(
+      repair?.attempts.map(({ outcome }) => outcome.status),
+      JSON.stringify(repair),
+    ).toEqual(['passed']);
     const id = plan!.id;
     const passed = { status: 'passed' as const, code: 0, truncated: false, output: 'ok' };
     const result = {
@@ -606,21 +611,45 @@ describe('isolated project checks', () => {
     }, 60000);
 });
 
-it.each(['Promise.reject("broken");', 'async function init(){throw Error("broken")} init();'])(
-  'never authorizes a proposal with unsupported initialization: %s',
-  async (initializer) => {
-    const { assistant, confirm, path, original } = fixture();
-    const { plan } = await assistant.diagnose({
-      workspace: req.workspace,
-      files: [scope],
-      report: req.report,
-      replacements: [{ index: 0, text: scope.text.replace('q*2', 'q*4') + '\n' + initializer }],
-    });
-    const id = plan!.id;
-    const result = await assistant.verify(id, req.repair!.probe);
-    expect(result).toMatchObject({ before: { status: 'failed' }, after: { status: 'error' } });
-    await expect(assistant.write(id, false)).rejects.toThrow(/regression check/);
-    expect(confirm).not.toHaveBeenCalled();
-    expect(readFileSync(path, 'utf8')).toBe(original);
-  },
-);
+it('requires approval for synchronous Promise data and revokes it on a forbidden probe', async () => {
+  const { assistant, confirm, path, original } = fixture();
+  const { plan } = await assistant.diagnose({
+    workspace: req.workspace,
+    files: [scope],
+    report: req.report,
+    replacements: [{ index: 0, text: scope.text.replace('q*2', '({Promise:q*4}).Promise') }],
+  });
+  const id = plan!.id;
+  const probe = "import {price} from 'r0/price'; assert('__auri' + price(4) === '__auri16');";
+  expect(await assistant.verify(id, probe)).toMatchObject({
+    before: { status: 'failed' },
+    after: { status: 'passed' },
+  });
+  expect(confirm).not.toHaveBeenCalled();
+  confirm.mockResolvedValueOnce(false);
+  expect(await assistant.write(id, false)).toBe(false);
+  expect((await assistant.verify(id, probe + 'Promise.resolve(1);')).after.status).toBe('error');
+  await expect(assistant.write(id, false)).rejects.toThrow(/regression check/);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(readFileSync(path, 'utf8')).toBe(original);
+});
+
+it.each([
+  'Promise.resolve(8);',
+  'Promise.reject("broken");',
+  'async function init(){throw Error("broken")} init();',
+])('never authorizes a proposal with unsupported initialization: %s', async (initializer) => {
+  const { assistant, confirm, path, original } = fixture();
+  const { plan } = await assistant.diagnose({
+    workspace: req.workspace,
+    files: [scope],
+    report: req.report,
+    replacements: [{ index: 0, text: scope.text.replace('q*2', 'q*4') + '\n' + initializer }],
+  });
+  const id = plan!.id;
+  const result = await assistant.verify(id, req.repair!.probe);
+  expect(result).toMatchObject({ before: { status: 'failed' }, after: { status: 'error' } });
+  await expect(assistant.write(id, false)).rejects.toThrow(/regression check/);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(readFileSync(path, 'utf8')).toBe(original);
+});

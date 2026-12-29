@@ -6,6 +6,9 @@ export interface RecordedSpan {
   parent?: string;
   service: string;
   name: string;
+  // Opaque identifiers only for names changed by display sanitization or clipping.
+  serviceKey?: string;
+  nameKey?: string;
   status: 'OK' | 'Error' | 'Unset';
   start: bigint;
   duration: bigint;
@@ -115,6 +118,12 @@ function label(value: unknown, fallback: string) {
   );
 }
 
+export function sameOperation(a: RecordedSpan, b: RecordedSpan) {
+  return (
+    a.service === b.service && a.serviceKey === b.serviceKey && a.name === b.name && a.nameKey === b.nameKey
+  );
+}
+
 // Trace IDs and span IDs have different scopes. Build parentage only within
 // the same trace, even when services reported out of order or used clock offsets.
 function order(traceId: string, byId: Map<string, RecordedSpan>): RecordedTrace {
@@ -194,8 +203,7 @@ export function joinTrace(previous: RecordedTrace, fragment: RecordedTrace): Rec
       prior.start !== item.start ||
       prior.duration !== item.duration ||
       prior.status !== item.status ||
-      prior.service !== item.service ||
-      prior.name !== item.name ||
+      !sameOperation(prior, item) ||
       prior.revision !== item.revision ||
       prior.source?.line !== item.source?.line ||
       prior.source?.file !== item.source?.file
@@ -205,11 +213,27 @@ export function joinTrace(previous: RecordedTrace, fragment: RecordedTrace): Rec
   return spans.size === previous.spans.length ? previous : order(previous.id, spans);
 }
 
-export function parseOTLP(text: string, singleRequest = false): RecordedTrace[] {
+export function parseOTLP(
+  text: string,
+  singleRequest = false,
+  identify: (name: string) => string = () => crypto.getRandomValues(new Uint32Array(4)).join('-'),
+): RecordedTrace[] {
   if (!text || text.length > MAX_TRACE_BYTES || new TextEncoder().encode(text).byteLength > MAX_TRACE_BYTES)
     throw new TraceError('Choose a non-empty OTLP trace up to 8 MiB.');
   const traces = new Map<string, Map<string, RecordedSpan>>();
   const services = new Set<string>();
+  // Intern exact names for the duration of this import. Only bounded keys
+  // cross the worker boundary. Live uploads supply a stable key across batches.
+  const keys = new Map<string, string>();
+  function key(raw: unknown, display: string) {
+    if (typeof raw !== 'string' || !raw || raw === display) return;
+    let id = keys.get(raw);
+    if (id === undefined) {
+      id = identify(raw);
+      keys.set(raw, id);
+    }
+    return id;
+  }
   let total = 0,
     groups = 0;
   for (const request of singleRequest ? [JSON.parse(text)] : requests(text)) {
@@ -217,8 +241,10 @@ export function parseOTLP(text: string, singleRequest = false): RecordedTrace[] 
       if (++groups > 20_000) throw new TraceError('Too many OTLP resource or scope groups.');
       const resource = record(group);
       const meta = attributes(record(resource.resource ?? {}).attributes);
-      const service = label(meta.fields.get('service.name'), 'Unknown service');
-      services.add(service);
+      const rawService = meta.fields.get('service.name');
+      const service = label(rawService, 'Unknown service');
+      const serviceKey = key(rawService, service);
+      services.add(typeof rawService === 'string' && rawService ? rawService : service);
       if (services.size > 256) throw new TraceError('Limit the file to 256 services.');
       for (const scope of items(resource.scopeSpans ?? resource.instrumentationLibrarySpans)) {
         if (++groups > 20_000) throw new TraceError('Too many OTLP resource or scope groups.');
@@ -234,6 +260,8 @@ export function parseOTLP(text: string, singleRequest = false): RecordedTrace[] 
           const found = traces.get(trace) ?? new Map<string, RecordedSpan>();
           if (found.has(span)) throw new TraceError('Duplicate span ID in one trace.');
           const { fields, revision } = attributes(row.attributes, meta.revision);
+          const name = label(row.name, 'Unnamed span');
+          const nameKey = key(row.name, name);
           found.set(span, {
             id: span,
             service,
@@ -244,7 +272,9 @@ export function parseOTLP(text: string, singleRequest = false): RecordedTrace[] 
               parent === undefined || parent === '' || parent === '0000000000000000'
                 ? undefined
                 : id(parent, 16),
-            name: label(row.name, 'Unnamed span'),
+            name,
+            ...(serviceKey && { serviceKey }),
+            ...(nameKey && { nameKey }),
             status: status(row.status),
             source: location(fields),
             ...(revision !== undefined && { revision }),

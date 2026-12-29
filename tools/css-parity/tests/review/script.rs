@@ -23,6 +23,30 @@ fn ignores_inert_css_and_keeps_live_references() {
 }
 
 #[test]
+fn text_examples_do_not_count_as_uses_or_hide_unused_tokens() {
+    let p = Project::new(&[
+        ("index.html", r#"<button title="var(--unused)" data-demo="var(--data)" aria-label="var(--label)"
+            style="color:var(--ink)">Help</button><svg><rect fill="var(--brand)"/></svg>"#),
+        ("app.js", r#"el.textContent = 'Try var(--example)';
+            el.innerText = `Try var(--hint)`;
+            el.style.color = 'var(--live)';
+            el.style.setProperty('background', 'var(--paper)');"#),
+        ("page.tsx", r#"<div title="var(--tip)" data-demo={'var(--sample)'} style={{color: 'var(--jsx)'}} />"#),
+        ("a.css", ":root{--unused:red}"),
+    ]);
+    p.missing(&["ink", "brand", "live", "paper", "jsx"]);
+    assert_eq!(p.rule("unused-token").len(), 1);
+}
+
+#[test]
+fn text_content_can_still_install_a_stylesheet_override() {
+    Project::new(&[
+        ("a.css", ":root{--ink:red}.card{color:red}"),
+        ("app.js", "const sheet = document.createElement('style'); sheet.textContent = ':root{--ink:blue}';"),
+    ]).assert_untouched("a.css");
+}
+
+#[test]
 fn component_styles_keep_case_and_ignore_comments() {
     let p = Project::new(&[
         ("panel.svelte", r#"<div style:--myInk={ink} style:color={'red'}></div>

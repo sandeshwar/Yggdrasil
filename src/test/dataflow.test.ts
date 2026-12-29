@@ -53,6 +53,80 @@ describe('data flow', () => {
       expect(dataflow(db, { ...query, line: 4 })).toEqual(data);
     });
   });
+  it.each([
+    ['capture', 'function inner(){return x}\nreturn inner()'],
+    ['argument', 'function inner(y:number){return y}\nreturn inner(x)'],
+    ['nested capture', 'const inner=()=>x;\nconst wrap=()=>inner(); return wrap()'],
+    ['captured assignment', 'let value; function inner(){value=x}\ninner(); return value'],
+  ])('pairs the %s with the right outer call in both directions', async (_, body) => {
+    const graph = await analyze({
+      'entry.ts': [
+        'function f(x:number){',
+        body,
+        '}',
+        'const amount=1;',
+        'const total=f(amount);',
+        'const other=f(2);',
+      ].join('\n'),
+    });
+    expect(graph.truncated).toBe(false);
+    for (const [source, target, excluded] of [
+      ['amount', 'total', 'other'],
+      ['total', 'amount', 'other'],
+      ['other', 'x', 'amount'],
+    ]) {
+      const trace = traceValues(graph, find(graph, source), 12);
+      expect(trace).toMatchObject({ truncated: false, stopped: false });
+      const names = trace.values.map((v) => v.node.label);
+      expect(names).toContain(target);
+      expect(names).not.toContain(excluded);
+    }
+  });
+  it('keeps captures separate from unrelated arguments and fields within a closure', async () => {
+    const graph = await analyze({
+      'entry.ts': [
+        'function f(row){',
+        '  function pass(value){return value}',
+        '  function inner(){ const unused=pass(row.tax); return pass(row.price) }',
+        '  return inner()',
+        '}',
+        'const amount=1, tax=2;',
+        'const total=f({price:amount,tax});',
+        'const other=f({price:tax,tax:amount});',
+      ].join('\n'),
+    });
+    expect(labels(graph, find(graph, 'amount'))).toContain('total');
+    expect(labels(graph, find(graph, 'amount'))).not.toContain('other');
+    expect(labels(graph, find(graph, 'total'))).toContain('amount');
+    expect(labels(graph, find(graph, 'total'))).not.toContain('tax');
+  });
+  it('does not guess which enclosing call supplied a captured value to an escaped method', async () => {
+    const graph = await analyze({
+      'entry.ts': [
+        'function make(x:number){ return { read(){ return x } } }',
+        'const amount=1, first=make(amount), second=make(2);',
+        'const other=second.read();',
+      ].join('\n'),
+    });
+    expect(graph.truncated).toBe(true);
+    expect(labels(graph, find(graph, 'amount'))).not.toContain('other');
+    expect(labels(graph, find(graph, 'other'))).not.toContain('amount');
+  });
+  it('bounds capture expansion and reports partial tracing at high fan-out', async () => {
+    const graph = await analyze({
+      'entry.ts': [
+        'function f(x:number){ function inner(){return x}',
+        'inner();'.repeat(150),
+        'return inner() }',
+        'const amount=1, total=f(amount), other=f(2);',
+      ].join('\n'),
+    });
+    const trace = traceValues(graph, find(graph, 'amount'), 12);
+    expect(trace.truncated).toBe(true);
+    expect(trace.values.length).toBeLessThanOrEqual(60);
+    expect(trace.edges.length).toBeLessThanOrEqual(128);
+    expect(trace.values.map((v) => v.node.label)).not.toContain('other');
+  });
   it('keeps opaque calls bounded by default, supports explicit crossing and skips literals in exports', async () => {
     const data = await analyze({
       'entry.ts':
@@ -256,4 +330,172 @@ it('rebases a destructured array tail onto its own first slot', async () => {
   expect(labels(graph, find(graph, 'view'))).not.toContain('first');
   expect(labels(graph, find(graph, 'first'))).not.toContain('view');
   expect(labels(graph, find(graph, 'second'))).toContain('view');
+});
+
+it('projects destructuring writes through local variables, nested targets, defaults and closure results', async () => {
+  const graph = await analyze({
+    'entry.ts': [
+      'const amount = 42, secret=7, other=5, minimum=0;',
+      'const packet={token:secret,amount};',
+      'let total, first, cost, tail, amountDue;',
+      '({amount:total}=packet); invoice(total);',
+      '[first,,...tail]=[amount,secret,other];',
+      '({summary:{amount:cost=minimum}}={summary:packet});',
+      '({amountDue}={amountDue:amount});',
+      'function pick(row){let price; function unpack(){({amount:price}=row)} unpack(); return price}',
+      'const picked=pick(packet); const separate=pick({amount:other});',
+      'const rest=tail[0];',
+    ].join('\n'),
+  });
+  expect(graph.truncated).toBe(false);
+  const forward = labels(graph, find(graph, 'amount'));
+  for (const name of ['total', 'first', 'cost', 'amountDue', 'picked']) {
+    expect(forward).toContain(name);
+    const reverse = labels(graph, find(graph, name));
+    expect(reverse).toContain('amount');
+    expect(reverse).not.toContain('secret');
+    expect(reverse).not.toContain('other');
+  }
+  expect(forward).toContain('invoice()');
+  expect(forward).not.toContain('separate');
+  expect(labels(graph, find(graph, 'cost'))).toContain('minimum');
+  expect(labels(graph, find(graph, 'rest'))).toContain('other');
+  expect(labels(graph, find(graph, 'rest'))).not.toContain('secret');
+});
+
+it('removes excluded object fields from declarations, parameters and assignments in both directions', async () => {
+  const graph = await analyze({
+    'entry.ts': [
+      'const secret=7, amount=42, extra=2;',
+      'const packet={token:secret, amount, extra};',
+      'const {token:ignored,...safe}=packet; publish(safe);',
+      'function scrub({token:removed,...fields}){return fields}',
+      'const cleaned=scrub(packet); publish(cleaned);',
+      'let discarded, rest; ({token:discarded,...rest}=packet); publish(rest);',
+      'const {extra:skipped,...twice}=rest;',
+      'const missing=safe.token; const retained=safe.amount;',
+    ].join('\n'),
+  });
+  expect(graph.truncated).toBe(false);
+  const secret = labels(graph, find(graph, 'secret'));
+  const amount = labels(graph, find(graph, 'amount'));
+  for (const name of ['safe', 'cleaned', 'rest', 'twice', 'retained']) {
+    expect(secret).not.toContain(name);
+    expect(amount).toContain(name);
+    const reverse = labels(graph, find(graph, name));
+    expect(reverse).toContain('amount');
+    expect(reverse).not.toContain('secret');
+  }
+  expect(secret).not.toContain('publish()');
+  expect(secret).toEqual(expect.arrayContaining(['discarded', 'ignored', 'removed']));
+  expect(labels(graph, find(graph, 'twice'))).not.toContain('extra');
+  expect(labels(graph, find(graph, 'missing'))).not.toContain('secret');
+  expect(labels(graph, find(graph, 'packet'))).not.toContain('missing');
+});
+
+it('pairs a captured write and subsequent read with the same inner and outer calls', async () => {
+  const graph = await analyze({
+    'entry.ts': [
+      'function outer(left,right){',
+      '  let price;',
+      '  function inner(row){ ({amount:price}=row); return price }',
+      '  const first=inner({amount:left, tax:right});',
+      '  const second=inner({amount:right, tax:left});',
+      '  return first;',
+      '}',
+      'const a=1,b=2,c=3;',
+      'const picked=outer(a,b), separate=outer(c,b);',
+    ].join('\n'),
+  });
+  expect(graph.truncated).toBe(false);
+  for (const [input, output, unrelated] of [
+    ['a', 'first', 'second'],
+    ['b', 'second', 'first'],
+    ['a', 'picked', 'separate'],
+    ['c', 'separate', 'picked'],
+  ]) {
+    const forward = labels(graph, find(graph, input));
+    expect(forward).toContain(output);
+    expect(forward).not.toContain(unrelated);
+    const reverse = labels(graph, find(graph, output));
+    expect(reverse).toContain(input);
+    expect(labels(graph, find(graph, unrelated))).not.toContain(input);
+  }
+  expect(labels(graph, find(graph, 'picked'))).not.toContain('b');
+});
+
+it('marks shared state partial when a closure can read a previous invocation’s write', async () => {
+  const graph = await analyze({
+    'entry.ts': [
+      'function outer(seed){ let price=seed;',
+      '  function inner(row){ if(row) ({amount:price}=row); return price }',
+      '  inner({amount:1}); return inner(null);',
+      '}',
+    ].join('\n'),
+  });
+  expect(graph.truncated).toBe(true);
+  expect(labels(graph, find(graph, 'return · inner'))).toContain('seed');
+});
+
+it('excludes consumed slots from whole array tails in either direction, including chained slices', async () => {
+  const graph = await analyze({
+    'entry.ts': [
+      'const secret=1, skipped=2, amount=3, extra=4;',
+      'let head, tail; [head,...tail]=[secret,skipped,amount,extra];',
+      'const [,...rest]=tail; publish(rest);',
+      'const first=rest[0];',
+    ].join('\n'),
+  });
+  expect(graph.truncated).toBe(false);
+  const tail = labels(graph, find(graph, 'tail'));
+  expect(tail).toContain('skipped');
+  expect(tail).not.toContain('secret');
+  for (const name of ['rest', 'publish()']) {
+    const reverse = labels(graph, find(graph, name));
+    for (const input of ['secret', 'skipped']) {
+      expect(reverse).not.toContain(input);
+      expect(labels(graph, find(graph, input))).not.toContain(name);
+    }
+    for (const input of ['amount', 'extra']) {
+      expect(reverse).toContain(input);
+      expect(labels(graph, find(graph, input))).toContain(name);
+    }
+  }
+  expect(labels(graph, find(graph, 'first'))).toContain('amount');
+  expect(labels(graph, find(graph, 'first'))).not.toContain('extra');
+});
+
+it('keeps possible spread positions when tracing a whole array tail backwards', async () => {
+  const graph = await analyze({
+    'entry.ts': 'const input=get(), last=1; let tail; [,,...tail]=[...input,last]; publish(tail);',
+  });
+  for (const name of ['input', 'last']) {
+    expect(labels(graph, find(graph, 'publish()'))).toContain(name);
+    expect(labels(graph, find(graph, name))).toContain('publish()');
+  }
+});
+
+it('preserves excluded and retained keys through object spreads on both sides of rest', async () => {
+  const graph = await analyze({
+    'entry.ts': [
+      'const secret=1, amount=2, extra=3, packet={token:secret,amount};',
+      'let removed, safe; ({token:removed,...safe}={...packet,extra});',
+      'const copy={...safe}; publish(copy);',
+      'const missing=copy.token, kept=copy.amount;',
+    ].join('\n'),
+  });
+  expect(graph.truncated).toBe(false);
+  const forward = labels(graph, find(graph, 'secret'));
+  expect(forward).toContain('removed');
+  for (const name of ['safe', 'copy', 'publish()', 'kept']) {
+    expect(forward).not.toContain(name);
+    const reverse = labels(graph, find(graph, name));
+    expect(reverse).not.toContain('secret');
+    expect(reverse).toContain('amount');
+    expect(labels(graph, find(graph, 'amount'))).toContain(name);
+  }
+  expect(labels(graph, find(graph, 'packet'))).not.toContain('missing');
+  expect(labels(graph, find(graph, 'missing'))).not.toContain('packet');
+  expect(labels(graph, find(graph, 'kept'))).not.toContain('extra');
+  expect(labels(graph, find(graph, 'publish()'))).toContain('extra');
 });

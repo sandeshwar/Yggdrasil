@@ -191,6 +191,22 @@ try {
     .waitFor();
   assert.equal(await css.evaluate((el) => el.scrollWidth > el.clientWidth + 1), false);
   await checkSurfaces();
+  // The overlay must never cover a keyboard-focused tab.
+  const explorer = page.locator('.explorer');
+  const toggleExplorer = page.getByTitle('Toggle explorer');
+  await toggleExplorer.click();
+  await explorer.locator('button').last().focus();
+  await page.keyboard.press('Escape');
+  await explorer.waitFor({ state: 'hidden' });
+  assert.ok(await toggleExplorer.evaluate((el) => document.activeElement === el));
+  const sourceTab = page.locator('.tabs').getByText('Source', { exact: true });
+  await sourceTab.focus();
+  await page.keyboard.press('Control+b');
+  await explorer.locator('button:focus').waitFor();
+  await explorer.getByTitle('Workspace details').focus();
+  await page.keyboard.press('Tab');
+  await explorer.waitFor({ state: 'hidden' });
+  assert.ok(await page.locator('main :focus').count());
   await button('Refactoring simulator').click();
   await page.locator('.sim-metrics').waitFor();
   await page.getByRole('combobox', { name: 'Operation' }).selectOption('move');
@@ -257,6 +273,70 @@ try {
   await clickTab('Map');
   await page.setViewportSize({ width: 1260, height: 780 });
   await page.locator('.explorer').waitFor();
+  await page.getByLabel('Map scope').selectOption('all');
+  await page.locator('.ym-card[aria-label="src/format.ts"]').click();
+  const chosen = page.locator('.tree-item.chosen[title="src/format.ts"]');
+  await chosen.waitFor();
+  const applyFilter = async (path) => {
+    await page.getByTitle('Filter map').click();
+    if (path) await page.getByLabel('Path contains').fill(path);
+    await button(path === '' ? 'Clear filters' : 'Apply filters').click();
+    await page.locator('dialog[open]').waitFor({ state: 'hidden' });
+  };
+  for (const path of [undefined, 'format', '']) {
+    await applyFilter(path);
+    assert.equal(await chosen.count(), 1);
+  }
+  await applyFilter('src/utils.ts');
+  await page.locator('.tree-item.chosen[title="src/utils.ts"]').waitFor();
+  const jump = async (requested, expected) => {
+    await page.keyboard.press('Control+k');
+    const input = page.locator('.search-input input');
+    await input.fill('src/format.test.ts:' + requested);
+    await page.locator('.hits .current small').filter({ hasText: 'src/format.test.ts' }).waitFor();
+    await input.press('Enter');
+    await page
+      .locator('.cm-activeLineGutter')
+      .filter({ hasText: new RegExp('^' + expected + '$') })
+      .waitFor();
+  };
+  await jump(9, 9);
+  await page.locator('.cm-line').nth(1).click();
+  await page.getByLabel('Go to line').fill('3');
+  await jump(9, 9);
+  assert.equal(await page.getByLabel('Go to line').inputValue(), '9');
+  await jump(99999, 16);
+  await page.getByText(/Line outside file/).waitFor();
+  assert.equal(await page.locator('main > .sr-only').textContent(), 'Source · src/format.test.ts · line 16');
+  await page.keyboard.press('Control+j');
+  await button('Use selection').click();
+  await page.getByTitle('Open src/format.test.ts at line 16', { exact: true }).waitFor();
+  await page.getByTitle('Hide Auri').click();
+  await clickTab('Impact');
+  await page.getByTitle('Ask Auri about the impact of changing src/format.test.ts').click();
+  await page.getByTitle('Open src/format.test.ts at line 16', { exact: true }).waitFor();
+  await page.getByTitle('Hide Auri').click();
+  await clickTab('Source');
+  await page.locator('.cm-activeLine').waitFor();
+  await page.setViewportSize({ width: 390, height: 765 });
+  const inspector = page.locator('.inspector');
+  const toggleInspector = page.getByTitle('Toggle inspector');
+  await inspector.waitFor({ state: 'hidden' });
+  await toggleInspector.click();
+  await inspector.locator('button:focus').waitFor();
+  await page.keyboard.press('Escape');
+  await inspector.waitFor({ state: 'hidden' });
+  assert.ok(await toggleInspector.evaluate((el) => el === document.activeElement));
+  await toggleInspector.click();
+  await inspector.locator('button:focus').waitFor();
+  await page.keyboard.press('Shift+Tab');
+  await inspector.waitFor({ state: 'hidden' });
+  assert.ok(await page.locator('main :focus').count());
+  await toggleInspector.click();
+  await page.locator('.tabs').getByText('Flow', { exact: true }).focus();
+  await inspector.waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 1260, height: 780 });
+  await inspector.waitFor();
   await mkdir(path.join(fixture, 'lib'));
   await writeFile(path.join(fixture, 'lib/orders.py'), 'def orders():\n    return 12\n');
   await writeFile(path.join(fixture, 'main.py'), 'from lib.orders import orders\norders()\n');

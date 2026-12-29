@@ -93,6 +93,25 @@ it('keeps architecture opt-in, uses the merge base and links affected tests to t
   expect(await screen.findByText(/Snapshot only/)).toBeVisible();
   expect(query).toHaveBeenLastCalledWith({ type: 'review', path: 'cart.ts', base, head });
 });
+it('keeps literal spaces when comparing architecture in sibling folders', async () => {
+  const { query } = setup();
+  const input = await screen.findByLabelText('Architecture scope');
+  for (const dir of ['src', ' src', 'src ', ' ']) {
+    fireEvent.change(input, { target: { value: dir } });
+    query.mockResolvedValueOnce({ ...proof, dir });
+    fireEvent.click(screen.getByText('Compare architecture'));
+    await waitFor(() =>
+      expect(query).toHaveBeenLastCalledWith({
+        type: 'reviewProof',
+        kind: 'architecture',
+        mergeBase,
+        head,
+        dir,
+      }),
+    );
+    expect(await screen.findByText(/Partial comparison/)).toBeVisible();
+  }
+});
 it('rejects missing, conflicting or shortened provenance and distinguishes manual input', () => {
   expect(pinCoverage(report, xml(head), '')).toMatchObject({ origin: 'report', commit: head });
   expect(pinCoverage(report, xml(), head)).toMatchObject({ origin: 'manual', commit: head });

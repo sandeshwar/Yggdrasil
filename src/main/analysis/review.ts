@@ -1,4 +1,5 @@
-import { HASH, included, reader, resolve, type ReadGit } from './gitReader.js';
+import { diffLines } from 'diff';
+import { GitLimitError, HASH, included, reader, readListing, resolve, type ReadGit } from './gitReader.js';
 import { looksLikeTest } from '../../shared/reports/index.js';
 import {
   isReviewQuery,
@@ -21,22 +22,41 @@ export interface Entry {
   previous: string;
   current: string;
   allowed: boolean;
+  boundary?: boolean;
 }
 
-export function parseDiff(raw: string) {
+export const rawDiffFlags = [
+  // Cancel diff.orderFile before Git emits even the first bounded record.
+  '-O/dev/null',
+  '--raw',
+  '-z',
+  '--no-abbrev',
+  '--no-ext-diff',
+  '--no-textconv',
+  '--no-color',
+  '--ignore-submodules=all',
+  '--relative',
+] as const;
+
+export function readDiff(git: ReadGit, options: string[], failure: string) {
+  const { raw, truncated } = readListing(git, ['diff', ...rawDiffFlags, ...options], failure);
+  return { raw, truncated, changes: parseDiff(raw, truncated) };
+}
+
+export function parseDiff(raw: string, partial = false) {
   const records = raw.split('\0');
   let i = 0;
   const changes: Entry[] = [];
-  // --raw -z and --numstat -z are emitted in two sections in diff order.
-  // Verify the correspondence, including both names for every rename, before
-  // associating a pair of blob IDs with a selectable file.
   while (records[i]?.startsWith(':')) {
     const [before, after, previous, current, statusKey] = records[i++].slice(1).split(' ');
     const status = statusKey?.[0] as ReviewFile['status'];
     if (!HASH.test(previous) || !HASH.test(current) || !['A', 'D', 'M', 'R', 'T'].includes(status))
       throw new Error(MALFORMED);
+    // A clipped result can end between the header and either rename path.
+    if (partial && i + (status === 'R' ? 2 : 1) >= records.length) break;
     const oldPath = status === 'R' ? records[i++] : undefined;
     const path = records[i++];
+    if (!path || oldPath === '') throw new Error(MALFORMED);
     const regular = [before, after].every(
       (mode) => mode === '000000' || mode === '100644' || mode === '100755',
     );
@@ -48,6 +68,7 @@ export function parseDiff(raw: string) {
         additions: 0,
         deletions: 0,
         binary: false,
+        countPending: true,
         indexed: false,
         modeChanged: status !== 'A' && status !== 'D' && before !== after,
       },
@@ -58,31 +79,79 @@ export function parseDiff(raw: string) {
   }
   for (const entry of changes) {
     const { file } = entry;
-    const stat = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(records[i++]);
-    if (!stat) throw new Error(MALFORMED);
-    if (file.oldPath !== undefined) {
-      if (stat[3] !== '' || records[i++] !== file.oldPath || records[i++] !== file.path)
-        throw new Error(MALFORMED);
-    } else if (stat[3] !== file.path) throw new Error(MALFORMED);
-    file.binary = stat[1] === '-' || stat[2] === '-';
     const visible = included(file.path);
     const wasVisible = file.oldPath !== undefined && included(file.oldPath);
     entry.allowed &&= visible || wasVisible;
     if (file.oldPath !== undefined && visible !== wasVisible) {
-      // Git's rename counts compare both versions. Expose only the eligible
-      // blob and compute its one-sided counts when the patch is requested.
+      // Only the visible side can be read. Leave its counts to the patch.
+      entry.boundary = true;
       file.status = visible ? 'A' : 'D';
       if (!visible) file.path = file.oldPath;
       delete file.oldPath;
       file.modeChanged = false;
-      if (!file.binary) file.countPending = true;
-    } else if (!file.binary) {
-      file.additions = Number(stat[1]);
-      file.deletions = Number(stat[2]);
     }
   }
-  if (i !== records.length - 1 || records[i] !== '') throw new Error(MALFORMED);
+  if (!partial && (i !== records.length - 1 || records[i] !== '')) throw new Error(MALFORMED);
   return changes;
+}
+
+function lineCounts(before: string, after: string, deadline: number) {
+  let additions = 0,
+    deletions = 0;
+  if (before === after) return { additions, deletions };
+  // Additions and deletions only need a linear pass, even for large files.
+  if (!before || !after) {
+    const body = before || after;
+    let lines = body.endsWith('\n') ? 0 : 1;
+    for (let i = 0; i < body.length; i++) if (body.charCodeAt(i) === 10) lines++;
+    return { additions: after ? lines : 0, deletions: before ? lines : 0 };
+  }
+  const timeout = deadline - performance.now();
+  if (timeout <= 0) return;
+  const changes = diffLines(before, after, { timeout, maxEditLength: 5000 });
+  if (!changes) return;
+  for (const change of changes) {
+    if (change.added) additions += change.count;
+    if (change.removed) deletions += change.count;
+  }
+  return { additions, deletions };
+}
+
+// Git's numstat follows mutable diff attributes, even with --no-textconv.
+// Read each selected blob once and reuse counts for identical pairs.
+export function countPage(git: ReturnType<typeof reader>, entries: Entry[]) {
+  const ids = new Set<string>();
+  for (const { file, previous, current, boundary } of entries) {
+    if (boundary) continue;
+    if (file.status !== 'A') ids.add(previous);
+    if (file.status !== 'D') ids.add(current);
+  }
+  if (!ids.size) return;
+  let bodies;
+  try {
+    bodies = git.pageBlobs([...ids]);
+  } catch (error) {
+    if (error instanceof GitLimitError) return;
+    throw error;
+  }
+  const { text, binary } = bodies;
+  const deadline = performance.now() + 1000;
+  const counts = new Map<string, ReturnType<typeof lineCounts>>();
+  for (const { file, previous, current, boundary } of entries) {
+    if (boundary) continue;
+    if (binary.has(previous) || binary.has(current)) {
+      file.binary = true;
+      file.countPending = false;
+      continue;
+    }
+    const before = file.status === 'A' ? '' : text.get(previous);
+    const after = file.status === 'D' ? '' : text.get(current);
+    if (before === undefined || after === undefined) continue;
+    const key = previous + current;
+    if (!counts.has(key)) counts.set(key, lineCounts(before, after, deadline));
+    const stats = counts.get(key);
+    if (stats) Object.assign(file, stats, { countPending: false });
+  }
 }
 
 function sourceFacts(path: string, body: string): Analysis {
@@ -176,34 +245,33 @@ type Snapshot = { result: ReviewResult; entries: Entry[]; updated: number };
 // patch never relies on renderer-supplied object IDs or previous file names.
 const snapshots = new WeakMap<WorkspaceIndex, Snapshot>();
 
-function summarize(git: ReadGit, index: WorkspaceIndex, base: string, head: string): Snapshot {
+export type RevisionPair = Pick<ReviewResult, 'base' | 'head' | 'mergeBase'>;
+
+export function resolveComparison(git: ReadGit, q: Pick<ReviewQuery, 'head' | 'base'>): RevisionPair {
+  const unavailable = 'Open a local Git worktree with committed history to review changes.';
+  if (git(['rev-parse', '--is-inside-work-tree'], unavailable).trim() !== 'true')
+    throw new Error(unavailable);
+  const head = resolve(git, q.head ?? 'HEAD', 'head');
+  const base = resolve(git, q.base ?? head + '~1', 'base');
   const mergeError = 'The revisions need a single local merge base. Check for shallow or unrelated history.';
   const mergeBase = git(['merge-base', '--all', base, head], mergeError).trim();
   if (!HASH.test(mergeBase)) throw new Error(mergeError);
-  const raw = git(
-    [
-      'diff',
-      '--raw',
-      '--numstat',
-      '-z',
-      '--no-abbrev',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--no-color',
-      '--ignore-submodules=all',
-      '--find-renames=60%',
-      '-l200',
-      '--relative',
-      mergeBase,
-      head,
-      '--',
-      '.',
-    ],
+  return { base, head, mergeBase };
+}
+
+export function committedDiff(git: ReadGit, { mergeBase, head }: RevisionPair, paths: string[]) {
+  return readDiff(
+    git,
+    ['--find-renames=60%', '-l200', mergeBase, head, '--', ...paths],
     'Cannot compare these snapshots. Check local history and try a smaller range.',
   );
-  const changes = parseDiff(raw);
+}
+
+function summarize(git: ReturnType<typeof reader>, index: WorkspaceIndex, pair: RevisionPair): Snapshot {
+  const { changes, truncated } = committedDiff(git, pair, ['.']);
   const visible = changes.filter((entry) => entry.allowed);
   const entries = visible.slice(0, FILES);
+  countPage(git, entries);
   for (const { file } of entries) {
     markIndexed(index, file);
   }
@@ -214,13 +282,11 @@ function summarize(git: ReadGit, index: WorkspaceIndex, base: string, head: stri
     .split('\n')
     .filter(validRef);
   const result: ReviewResult = {
-    base,
-    head,
-    mergeBase,
+    ...pair,
     refs,
     files: entries.map((entry) => entry.file),
     skipped: changes.length - visible.length,
-    truncated: visible.length > FILES,
+    truncated: truncated || visible.length > FILES,
   };
   return { result, entries, updated: index.summary().updated };
 }
@@ -239,12 +305,7 @@ export function review(root: string, index: WorkspaceIndex, q: ReviewQuery): Rev
   ) {
     snapshot = cached;
   } else {
-    const unavailable = 'Open a local Git worktree with committed history to review changes.';
-    if (git(['rev-parse', '--is-inside-work-tree'], unavailable).trim() !== 'true')
-      throw new Error(unavailable);
-    const head = resolve(git, q.head ?? 'HEAD', 'head');
-    const base = resolve(git, q.base ?? head + '~1', 'base');
-    snapshot = summarize(git, index, base, head);
+    snapshot = summarize(git, index, resolveComparison(git, q));
     snapshots.set(index, snapshot);
   }
   if (!q.path) return snapshot.result;

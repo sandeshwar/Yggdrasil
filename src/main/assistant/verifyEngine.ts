@@ -4,6 +4,7 @@ import ts from 'typescript';
 import variant from '@jitl/quickjs-wasmfile-release-sync';
 import { newQuickJSWASMModuleFromVariant } from 'quickjs-emscripten-core';
 import type { VerificationOutcome, VerificationResult } from '../../shared/verification.js';
+import { resolveJavaScript } from '../languages/modules.js';
 import { validateInput, type VerificationInput } from './verify.js';
 
 function error(message: string, diagnostics: string[] = []): VerificationOutcome {
@@ -42,41 +43,67 @@ function transpile(name: string, source: string, diagnostics: string[]) {
   return result.outputText;
 }
 
-// This resolver is a map lookup only. Never fall back to Node resolution.
-function lookup(modules: Map<string, string>, packages: Map<string, string>, from: string, spec: string) {
-  // A mapped bare import names one indexed file. A different selected file
-  // with a similar extension cannot stand in for an unselected package root.
-  const entry = packages.get(spec);
-  if (entry) return modules.has(entry) ? entry : undefined;
-  let path = spec;
-  if (spec.startsWith('./') || spec.startsWith('../')) {
-    path = posix.join(posix.dirname(from), spec);
-    if (path.split('/')[0] !== from.split('/')[0]) return;
-  } else if (from !== ':probe:' || !/^r\d+\/.+/.test(spec)) {
-    // Repository aliases belong to the developer's probe only. Otherwise
-    // even a blocked package named r1 could resolve via r1/index.js.
-    return;
-  }
-  if (modules.has(path)) return path;
-  const substitute = path.replace(/\.([cm]?)js(x?)$/, '.$1ts$2');
-  if (modules.has(substitute)) return substitute;
-  for (const suffix of ['.ts', '.tsx', '.js', '.jsx', '.mts', '.mjs']) {
-    if (modules.has(path + suffix)) return path + suffix;
-    if (modules.has(path + '/index' + suffix)) return path + '/index' + suffix;
-  }
+// Use the index's file-before-directory order on virtual paths only. Never
+// read project configuration or fall back to Node resolution.
+function selectedResolver(input: VerificationInput, modules: Map<string, string>) {
+  const packages = new Map(Object.entries(input.packages));
+  const paths = [...modules.keys()];
+  const resolve = resolveJavaScript({ paths, files: new Set(paths), readConfig: () => undefined });
+  return (from: string, spec: string) => {
+    // A mapped bare import requires that exact entry, without substitutions.
+    const entry = packages.get(spec);
+    if (entry) return modules.has(entry) ? entry : undefined;
+    if (spec.includes('?')) return;
+    if (from === ':probe:') {
+      // Virtual repository aliases belong to the developer's probe only.
+      if (!/^r\d+\/.+/.test(spec) || spec.split('/').some((part) => part === '.' || part === '..')) return;
+      return resolve(from, './' + spec);
+    }
+    if (!spec.startsWith('./') && !spec.startsWith('../')) return;
+    const target = resolve(from, spec);
+    if (!target || target.split('/')[0] !== from.split('/')[0]) return;
+    // A new import can name an exact selected file. An inferred target must
+    // agree with the full index, even if a higher-priority file was omitted.
+    const indexed = input.files.find((file) => file.path === from)?.relativeImports;
+    if (indexed && target !== (indexed.get(spec) ?? posix.join(posix.dirname(from), spec))) return null;
+    return target;
+  };
 }
 
-function hasAsync(node: ts.Node): boolean {
-  return (
-    ts.isAwaitExpression(node) ||
-    node.kind === ts.SyntaxKind.AsyncKeyword ||
-    node.kind === ts.SyntaxKind.ImportKeyword ||
-    (ts.isIdentifier(node) && node.text === 'Promise') ||
-    (ts.isElementAccessExpression(node) &&
+function globalObject(expression: ts.Expression) {
+  while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
+  return ts.isIdentifier(expression) && expression.text === 'globalThis';
+}
+
+function unsupportedSyntax(source: ts.SourceFile, probe = false) {
+  function visit(node: ts.Node, parent: ts.Node): boolean {
+    if (
+      ts.isAwaitExpression(node) ||
+      node.kind === ts.SyntaxKind.AsyncKeyword ||
+      node.kind === ts.SyntaxKind.ImportKeyword
+    )
+      return true;
+    if (ts.isIdentifier(node)) {
+      if (probe && node.text.startsWith('__auri')) return true;
+      // A property name is data. A shorthand, computed identifier or value
+      // still references Promise. The guest guard catches indirect globals.
+      if (node.text === 'Promise') {
+        if (ts.isPropertyAssignment(parent) && parent.name === node) return false;
+        if (ts.isPropertyAccessExpression(parent) && parent.name === node)
+          return globalObject(parent.expression);
+        return true;
+      }
+    }
+    if (
+      ts.isElementAccessExpression(node) &&
       ts.isStringLiteralLike(node.argumentExpression) &&
-      node.argumentExpression.text === 'Promise') ||
-    !!ts.forEachChild(node, hasAsync)
-  );
+      node.argumentExpression.text === 'Promise' &&
+      globalObject(node.expression)
+    )
+      return true;
+    return !!ts.forEachChild(node, (child) => visit(child, node));
+  }
+  return visit(source, source);
 }
 
 // Label direct assert calls by position in the fixed probe. Other assertions
@@ -147,7 +174,7 @@ async function execute(
   probe: string,
   target?: Failure,
 ): Promise<RunOutcome> {
-  const packages = new Map(Object.entries(input.packages));
+  const lookup = selectedResolver(input, modules);
   const wasm = await newQuickJSWASMModuleFromVariant(Promise.resolve(variant));
   const vm = wasm.newContext();
   const rt = vm.runtime;
@@ -167,7 +194,9 @@ async function execute(
         // A discarded, already rejected promise leaves neither a pending
         // job nor a rejected module namespace. Enforce the synchronous subset
         // for every loaded implementation, including transitive imports.
-        if (hasAsync(ts.createSourceFile(name, code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS))) {
+        if (
+          unsupportedSyntax(ts.createSourceFile(name, code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS))
+        ) {
           importError = 'Use synchronous modules without async functions, promises or dynamic imports.';
           return { error: new Error('Unsupported asynchronous module') };
         }
@@ -180,9 +209,12 @@ async function execute(
           importError = 'Node built-in modules are unavailable in isolated verification.';
           return { error: new Error('Unsupported built-in') };
         }
-        const path = lookup(modules, packages, from, spec);
+        const path = lookup(from, spec);
         if (!path) {
-          importError = 'An import was unavailable. Include each dependency in the selected files.';
+          importError =
+            path === null
+              ? 'A relative import did not match the workspace index. Select the indexed dependency or name an exact file.'
+              : 'An import was unavailable. Include each dependency in the selected files.';
           return { error: new Error('Missing import') };
         }
         return path;
@@ -289,7 +321,7 @@ async function run(
         diagnostics: [],
       };
     const source = ts.createSourceFile('probe.js', probe, ts.ScriptTarget.Latest);
-    if (probe.includes('__auri') || hasAsync(source))
+    if (unsupportedSyntax(source, true))
       return error(
         'Use a synchronous probe without promises, dynamic imports or reserved __auri identifiers.',
       );

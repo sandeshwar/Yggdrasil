@@ -4,6 +4,8 @@ export function validCssFolder(dir: unknown): dir is string {
   return dir === '' || (typeof dir === 'string' && includedReviewPath(dir + '/style.css'));
 }
 
+export const absenceRules = ['undefined-var', 'unused-token', 'theme-parity-gap'];
+
 export const rules: Record<string, string> = {
   'hardcoded-color': 'Color literals bypass design tokens.',
   'hardcoded-spacing': 'Margins, padding or gaps bypass the spacing scale.',

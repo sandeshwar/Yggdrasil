@@ -20,7 +20,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { rules, validCssFolder } from '../../shared/cssParity/rules';
+import { absenceRules, rules, validCssFolder } from '../../shared/cssParity/rules';
 import type { CssFinding, CssParityQuery, CssParityReport } from '../../shared/cssParity/types';
 import type { ParityFilters } from '../navigation';
 import { api, download, number, useIndexRead, type Go } from '../ui';
@@ -78,6 +78,7 @@ export default function CssParity({ filters = defaults, change, go }: Props) {
   const scan = useScan({ type: 'cssParity', dir }, attempt);
   const report = scan.data;
   const summary = report?.summary;
+  const withheld = (id: string) => report?.partial && absenceRules.includes(id);
   const select = useMemo(() => needsSelection(report, { rule, severity }), [report, rule, severity]);
   const selection = useScan(
     select
@@ -168,7 +169,7 @@ export default function CssParity({ filters = defaults, change, go }: Props) {
             {ruleIds.map((id) => (
               <option key={id} value={id}>
                 {id}
-                {summary && ' (' + number(summary.byRule[id] ?? 0) + ')'}
+                {withheld(id) ? ' (not checked)' : summary && ' (' + number(summary.byRule[id] ?? 0) + ')'}
               </option>
             ))}
           </select>
@@ -190,7 +191,9 @@ export default function CssParity({ filters = defaults, change, go }: Props) {
               ? select
                 ? 'Finding matches…'
                 : 'Checking CSS parity…'
-              : data && resultCount(data, filtered.length, start, end)}
+              : withheld(rule)
+                ? 'This rule requires a complete scan.'
+                : data && resultCount(data, filtered.length, start, end)}
           </span>
           {narrowed && (
             <button onClick={() => filter({ search: '', rule: '', severity: '' })}>
@@ -345,7 +348,12 @@ function Summary({ report, dir }: { report: CssParityReport; dir: string }) {
       </p>
       {(partial || summary.truncated || warnings.length > 0) && (
         <div className="warning" role="status">
-          {partial && <p>Partial scan. Results may be incomplete.</p>}
+          {partial && (
+            <p>
+              Partial scan. Replacement previews and checks for undefined variables, unused tokens and missing
+              theme values require complete inputs.
+            </p>
+          )}
           {summary.truncated && (
             <p>
               Results truncated. {number(findings.length)} of {number(summary.totalFindings)} locations

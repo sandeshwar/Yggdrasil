@@ -7,7 +7,10 @@ export interface ValueTrace {
   stopped: boolean;
 }
 
-type Step = { id: number; stack: number[]; fields: (string | number)[]; level: number; backwards: boolean };
+// A list of exclusions follows a whole object until we reach a concrete
+// field. This matters when tracing backward from the result of object rest.
+type Field = string | number | string[];
+type Step = { id: number; stack: number[]; fields: Field[]; level: number; backwards: boolean };
 
 // Traversing from a caller into a callee, remember which result can
 // legitimately flow back. The reverse walk matches arguments the same way.
@@ -21,16 +24,28 @@ function context({ backwards, stack }: Step, edge: ValueEdge) {
 
 // A value placed in { price, tax } must not emerge as the other
 // field after a read. Drop the pending key at an unmodeled transform.
-function projection({ backwards, fields }: Step, edge: ValueEdge) {
+function projection({ backwards, fields }: Step, edge: ValueEdge): Field[] | undefined {
   if (!edge.field) {
     return ['compute', 'read', 'external', 'display'].includes(edge.kind) ? [] : fields;
   }
-  // Strings are exact keys. Numbers represent the first possible index
-  // at or after a spread. A destructured tail starts numbering at zero.
+  // Object spread copies fields at their current depth in both directions.
+  if (edge.field.action === 'spread') return fields;
+  if (edge.field.action === 'exclude') {
+    const { keys } = edge.field;
+    const pending = fields[fields.length - 1];
+    if (pending === undefined) return [keys];
+    if (Array.isArray(pending)) return [...fields.slice(0, -1), [...new Set([...pending, ...keys])]];
+    return typeof pending === 'string' && keys.includes(pending) ? undefined : fields;
+  }
+  // Strings are exact keys. Numbers are inclusive lower bounds, either
+  // after a spread (forward) or when asking for a whole tail (backward).
   const { action } = edge.field;
   if (action === 'slice') {
-    if (!fields.length) return fields;
     const key = fields[fields.length - 1];
+    if (key === undefined || Array.isArray(key)) {
+      const outer = fields.slice(0, -1);
+      return backwards ? [...outer, edge.field.start] : outer;
+    }
     const offset = Number(key) + (backwards ? edge.field.start : -edge.field.start);
     if (typeof key === 'string' && (!Number.isSafeInteger(offset) || offset < 0)) return;
     return [...fields.slice(0, -1), typeof key === 'number' ? Math.max(0, offset) : String(offset)];
@@ -39,8 +54,13 @@ function projection({ backwards, fields }: Step, edge: ValueEdge) {
   if ((action === 'take') === backwards) return [...fields, key];
   if (!fields.length) return fields;
   const pending = fields[fields.length - 1];
+  if (Array.isArray(pending))
+    return typeof key === 'string' && pending.includes(key) ? undefined : fields.slice(0, -1);
   const [put, take] = backwards ? [key, pending] : [pending, key];
-  if (typeof put === 'number' ? Number(take) >= put : put === take) return fields.slice(0, -1);
+  // Two open-ended ranges always overlap, even if their starts differ.
+  if (typeof put === 'number') {
+    if (typeof take === 'number' || Number(take) >= put) return fields.slice(0, -1);
+  } else if (typeof take === 'number' ? Number(put) >= take : put === take) return fields.slice(0, -1);
 }
 
 export function traceValues(

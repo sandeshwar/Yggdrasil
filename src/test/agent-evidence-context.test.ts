@@ -123,6 +123,104 @@ describe('task evidence', () => {
     );
   });
 
+  it.each(['charge', 'charge$'])('binds only the requested caller with %s declared first', (first) => {
+    const names = ['charge', 'charge$'];
+    if (first === 'charge$') names.reverse();
+    desktopProject(
+      {
+        'lib.ts': names.map((name) => 'export const ' + name + ' = () => 1;').join(' '),
+        'cash.ts': "import {charge} from './lib'\ncharge()",
+        'stream.ts': "import {charge$} from './lib'\ncharge$()",
+      },
+      (index) => {
+        for (const name of names) {
+          const caller = name === 'charge' ? 'cash.ts' : 'stream.ts';
+          const other = name === 'charge' ? 'stream.ts' : 'cash.ts';
+          for (const anchor of [{ path: 'lib.ts', line: 1, focus: name }, { path: 'lib.ts' }, {}]) {
+            const result = readEvidence(
+              index,
+              { ...task, task: name, includeSource: true, ...anchor },
+              true,
+              check,
+            );
+            expect(result.partial).toBe(false);
+            expect(rows(result)).toMatchObject([
+              { role: 'target', path: 'lib.ts', line: 1 },
+              { role: 'caller', path: caller, line: 2, importLine: 1, evidence: ['static_call', 'import'] },
+              { role: 'caller', path: other, line: 1, evidence: ['import'] },
+            ]);
+          }
+        }
+      },
+    );
+  });
+
+  it.each([true, false])(
+    'uses the exact focused declaration across lines, longer name first %s',
+    (longerFirst) => {
+      const names = longerFirst ? ['chargeBack', 'charge'] : ['charge', 'chargeBack'];
+      desktopProject(
+        {
+          'lib.ts': names.map((name) => 'export function ' + name + '() {}').join('\n'),
+          'order.ts': "import {charge} from './lib'\ncharge()",
+          'refund.ts': "import {chargeBack} from './lib'\nchargeBack()",
+        },
+        (index) => {
+          const request = { ...task, task: 'charge', focus: 'charge', path: 'lib.ts', includeSource: true };
+          for (const line of [undefined, 1, 2]) {
+            const result = rows(readEvidence(index, { ...request, line }, true, check));
+            const root = line ?? names.indexOf('charge') + 1;
+            const caller = names[root - 1] === 'charge' ? 'order.ts' : 'refund.ts';
+            expect(result[0]).toMatchObject({ line: root, evidence: [line ? 'explicit' : 'symbol'] });
+            expect(result[1]).toMatchObject({ path: caller, line: 2, evidence: ['static_call', 'import'] });
+            expect(result[2]).toMatchObject({ line: 1, evidence: ['import'] });
+          }
+        },
+      );
+    },
+  );
+
+  it('resolves a pathless filler identifier only through an exact symbol', () => {
+    desktopProject(
+      {
+        'lib.ts': 'export function getMore() {}\nexport function get() {}',
+        'read.ts': "import {get} from './lib'\nget()",
+        'more.ts': 'export function getting() {}',
+      },
+      (index) => {
+        const q = { ...task, task: 'get', focus: 'get' };
+        const read = vi.spyOn(index, 'readSource');
+        expect(rows(readEvidence(index, q, false, check))).toMatchObject([
+          { path: 'lib.ts', line: 2, evidence: ['symbol'] },
+          { path: 'read.ts', line: 1, evidence: ['import'] },
+        ]);
+        expect(read).not.toHaveBeenCalled();
+        expect(rows(readEvidence(index, { ...q, includeSource: true }, true, check))[1]).toMatchObject({
+          path: 'read.ts',
+          line: 2,
+          evidence: ['static_call', 'import'],
+        });
+        expect(rows(readEvidence(index, { ...q, task: 'where is the' }, false, check))).toEqual([]);
+      },
+    );
+  });
+
+  it('anchors an explicit file at an exact identifier even if it is a filler word', () => {
+    desktopProject(
+      {
+        'lib.ts': 'export function charge() {}\nexport function get() {}',
+        'read.ts': "import {get} from './lib'\nget()",
+      },
+      (index) => {
+        const q = { ...task, task: 'get', path: 'lib.ts', includeSource: true };
+        expect(rows(readEvidence(index, q, true, check))).toMatchObject([
+          { role: 'target', path: 'lib.ts', line: 2, evidence: ['symbol'] },
+          { role: 'caller', path: 'read.ts', line: 2, evidence: ['static_call', 'import'] },
+        ]);
+      },
+    );
+  });
+
   it('promotes a bound site reached through a re-export in an already selected match', () => {
     desktopProject(
       {

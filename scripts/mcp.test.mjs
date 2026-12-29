@@ -441,6 +441,7 @@ test('discovery advertises input conditions and launch permissions to schema cli
       ['changes', { scope: 'committed', base: '' }, false],
       ['changes', { scope: 'committed', offset: 50 }, false],
       ['changes', { scope: 'staged', offset: 50, ...pins }, true],
+      ['changes', { scope: 'committed', offset: 1000, dir: 'src', ...pins }, true],
       ['changes', { scope: 'staged', offset: 50, ...pins, path: 'a.ts' }, false],
     ])
       assert.equal(schemas.get('ygg_' + name)(args).valid, valid, JSON.stringify(args));
@@ -505,6 +506,87 @@ test('pinned Git pages cover every eligible path across item and byte cuts, then
   await assert.rejects(call('ygg_changes', { ...pins, offset, path: files[0] }), (e) => e.code === -32602);
   git('add', 'b.ts');
   assert.equal((await raw('ygg_changes', { ...pins, offset })).structuredContent.code, 'STALE_SNAPSHOT');
+});
+
+test('Git pages and explicit paths reach file 1001 with the same scope and immutable comparison', async (t) => {
+  const { root, git, start } = project(t);
+  git('init', '-q');
+  git('add', 'a.ts');
+  git('commit', '-qm', 'base');
+  const id = git('rev-parse', 'HEAD:a.ts').toString().trim();
+  const names = Array.from({ length: 1001 }, (_, i) => 'src/f' + String(i).padStart(4, '0') + '.ts');
+  execFileSync('git', ['update-index', '--index-info'], {
+    cwd: root,
+    input: names.map((name) => '100644 ' + id + '\t' + name + '\n').join(''),
+  });
+  git('commit', '-qm', 'many files');
+  const { call, raw } = await start('--git');
+  const scope = 'committed';
+  const first = await call('ygg_changes', { scope });
+  const pins = { expectedSnapshot: first.snapshot, expectedComparison: first.data.comparison };
+  assert.equal(first.data.total, 1001);
+  assert.equal(first.data.items[0].additions, 1);
+  const penultimate = await call('ygg_changes', { scope, offset: 950, ...pins });
+  assert.equal(penultimate.data.nextOffset, 1000);
+  const tail = await call('ygg_changes', { scope, offset: penultimate.data.nextOffset, ...pins });
+  assert.deepEqual(
+    tail.data.items.map((item) => item.path),
+    names.slice(1000),
+  );
+  assert.equal(tail.data.nextOffset, undefined);
+  const file = await call('ygg_changes', { scope, path: names[1000], ...pins });
+  assert.equal(file.data.items[0].additions, 1);
+  assert.equal(file.data.items[0].evidence[0].name, 'function value');
+  assert.equal(
+    (await raw('ygg_changes', { scope, dir: 'src', ...pins })).structuredContent.code,
+    'STALE_SNAPSHOT',
+  );
+  const scoped = await call('ygg_changes', { scope, dir: 'src' });
+  assert.equal(scoped.data.dir, 'src');
+  assert.equal(scoped.data.total, 1001);
+  await assert.rejects(call('ygg_changes', { scope, dir: 'src', path: 'a.ts' }), (e) => e.code === -32602);
+  await assert.rejects(call('ygg_changes', { scope, dir: '../src' }), (e) => e.code === -32602);
+  git('commit', '--allow-empty', '-qm', 'tip moved');
+  assert.equal((await raw('ygg_changes', { scope, ...pins })).structuredContent.code, 'STALE_SNAPSHOT');
+});
+
+test('working pages can inspect the last eligible file past 1000 and keep folder pins separate', async (t) => {
+  const { root, git, start } = project(t);
+  git('init', '-q');
+  git('add', 'a.ts');
+  git('commit', '-qm', 'base');
+  const id = git('rev-parse', 'HEAD:a.ts').toString().trim();
+  const names = Array.from({ length: 1000 }, (_, i) => 'pkg/a' + String(i).padStart(4, '0') + '.ts');
+  const path = 'pkg/zz/last.ts';
+  // Staged additions with no working copy are unstaged deletions.
+  execFileSync('git', ['update-index', '--index-info'], {
+    cwd: root,
+    input: [...names, path].map((name) => '100644 ' + id + '\t' + name + '\n').join(''),
+  });
+  const { call, raw } = await start('--git');
+  for (const scope of ['staged', 'unstaged']) {
+    const list = await call('ygg_changes', { scope, dir: 'pkg' });
+    const pins = {
+      scope,
+      dir: 'pkg',
+      expectedSnapshot: list.snapshot,
+      expectedComparison: list.data.comparison,
+    };
+    assert.equal(list.data.total, 1001);
+    const page = await call('ygg_changes', { ...pins, offset: 1000 });
+    assert.deepEqual(
+      page.data.items.map((item) => item.path),
+      [path],
+    );
+    const detail = await call('ygg_changes', { ...pins, path });
+    assert.equal(detail.data.items[0][scope === 'staged' ? 'additions' : 'deletions'], 1);
+    assert.equal(
+      (await raw('ygg_changes', { ...pins, dir: 'pkg/zz' })).structuredContent.code,
+      'STALE_SNAPSHOT',
+    );
+    const scoped = await call('ygg_changes', { scope, dir: 'pkg/zz' });
+    assert.equal(scoped.data.total, 1);
+  }
 });
 
 test('staging omitted files or a merge conflict invalidates comparison pins independently of content edits', async (t) => {

@@ -25,7 +25,18 @@ const implementations = 12;
 
 function seeds(scope: Scope, q: ContextRequest, focus: Hit[]): Lead[] {
   const terms = keywords(q.task);
-  if (!terms.length) return [];
+  if (!terms.length) {
+    // Filler words can be real identifiers. Do not broaden a filler sentence
+    // into a body search or accept longer names containing the requested word.
+    const name = q.task.trim();
+    if (name.length > 80 || !/^[$_\p{ID_Start}][$\p{ID_Continue}\u200c\u200d]*$/u.test(name)) return [];
+    const leads = new Map<string, Lead>();
+    for (const { path, line, label } of scope.search('symbols', name).hits) {
+      if (label === name && !leads.has(path)) leads.set(path, { path, line, evidence: ['symbol'] });
+    }
+    if (leads.size > implementations) scope.limit('investigation_limit');
+    return [...leads.values()].slice(0, implementations);
+  }
   if (scope.source) {
     // Only ask investigation for its ranked leads. Suppress the neighboring
     // files and duplicate scan, which would open unselected source files.
@@ -85,8 +96,12 @@ function seeds(scope: Scope, q: ContextRequest, focus: Hit[]): Lead[] {
     .map(({ path, line, evidence }) => ({ path, line, evidence }));
 }
 
-function taskSymbol(file: Detail, task: string, line?: number) {
+function taskSymbol(file: Detail, task: string, line?: number, focus?: string) {
   const symbols = line === undefined ? file.symbols : file.symbols.filter((s) => s.line === line);
+  // An indexed name can contain punctuation or be a filler word such as "get".
+  const identifier = task.trim();
+  const exact = symbols.find((s) => s.name === focus) ?? symbols.find((s) => s.name === identifier);
+  if (exact) return exact;
   // keywords lists whole identifiers before their camel-case and snake-case parts.
   for (const term of keywords(task)) {
     const key = term.toLowerCase();
@@ -98,6 +113,13 @@ function taskSymbol(file: Detail, task: string, line?: number) {
 function target(scope: Scope, file: Detail, q: ContextRequest, hits: Hit[]): Lead {
   const path = file.path;
   if (q.line !== undefined) return { path, line: q.line, evidence: ['explicit'] };
+  // Explicit line numbers win. A unique focused declaration is stronger
+  // evidence than a substring in an earlier comment or a longer name.
+  if (scope.source && q.focus) {
+    const exact = file.symbols.filter((s) => s.name === q.focus);
+    if (exact.length === 1 && scope.validLocation(path, exact[0].line))
+      return { path, line: exact[0].line, evidence: ['symbol'] };
+  }
   const literal = hits.find((hit) => hit.path === path);
   if (literal) return { path, line: literal.line, evidence: ['literal'] };
   const symbol = taskSymbol(file, q.task);
@@ -167,7 +189,7 @@ type Document = { detail: Detail; body: string };
 
 // Restrict binding to the same checked documents selected for excerpts.
 // No extra source reads, compiler cache or follow-up traversal per caller.
-function callers(scope: Scope, items: Item[], docs: Map<string, Document>, task: string) {
+function callers(scope: Scope, items: Item[], docs: Map<string, Document>, q: ContextRequest) {
   const root = items[0];
   const file = docs.get(root.path)?.detail;
   if (!file?.dependents.some((d) => d.path !== root.path && docs.has(d.path))) return;
@@ -188,7 +210,7 @@ function callers(scope: Scope, items: Item[], docs: Map<string, Document>, task:
   if (snapshot.mode !== 'calls') return;
   // The interactive cursor can default to the first callable. Only attribute
   // a call to a unique declaration at the anchor, refocusing without more IO.
-  const name = taskSymbol(file, task, root.line)?.name;
+  const name = taskSymbol(file, q.task, root.line, q.focus)?.name;
   const choices = snapshot.nodes.filter(
     (node) =>
       node.path === root.path &&
@@ -249,7 +271,7 @@ function excerpt(scope: Scope, { start, lines }: ReturnType<typeof windowAt>, li
   }
 }
 
-function attach(scope: Scope, file: Detail, items: Item[], task: string, maxBytes: number) {
+function attach(scope: Scope, file: Detail, items: Item[], q: ContextRequest, maxBytes: number) {
   const docs = new Map<string, Document>();
   let skippedLarge = 0;
   for (const item of items) {
@@ -267,7 +289,7 @@ function attach(scope: Scope, file: Detail, items: Item[], task: string, maxByte
     if (body === undefined) item.sourceOmitted = 'source_unavailable';
     else docs.set(item.path, { detail, body });
   }
-  callers(scope, items, docs, task);
+  callers(scope, items, docs, q);
   // Reserve whole anchor lines for the leading citations before extending
   // any window. An unusually long target can use space the others don't need.
   const reserved = items.slice(0, 3);
@@ -312,6 +334,6 @@ export function context(scope: Scope, q: ContextRequest): EvidenceResult {
   if (file.truncated) scope.limit('detail_limit');
   const { items, candidates, fields } = select(scope, file, leads, hits);
   const maxBytes = q.maxBytes ?? defaultBytes;
-  const skippedLarge = scope.source ? attach(scope, file, items, q.task, maxBytes) : 0;
+  const skippedLarge = scope.source ? attach(scope, file, items, q, maxBytes) : 0;
   return scope.result({ ...fields, ...(skippedLarge ? { skippedLarge } : {}) }, items, candidates, maxBytes);
 }

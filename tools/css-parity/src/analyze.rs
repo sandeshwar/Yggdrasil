@@ -6,7 +6,7 @@ use crate::config::{rule_meta, Config, Severity, RULE_CATALOG};
 use crate::css::{self, Block, Decl, Scope};
 use crate::json::{self, JsonValue};
 use crate::scan::{self, FileScan, Sheet};
-use crate::tokens::{alias, Canon, Category, Inventory, Match, Package, TokenDef};
+use crate::tokens::{alias, Canon, Category, Inventory, Match, Package, TokenDef, Visibility};
 use crate::value::{self, Kind};
 use crate::walk;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -197,6 +197,7 @@ struct Collector<'c> {
     directives: HashMap<&'c str, Directives>,
     counts: Counts,
     clipped: bool,
+    incomplete: bool,
 }
 
 const CONTEXT_WIDTH: usize = 200;
@@ -264,7 +265,18 @@ fn keep_highest(findings: &mut Vec<Finding>) {
 }
 
 impl Collector<'_> {
-    fn push(&mut self, hit: Hit<'_>) {
+    fn push(&mut self, mut hit: Hit<'_>) {
+        // The native fixer also consumes these findings directly. Apply the
+        // coverage guard before counts, selection and truncation on both hosts.
+        if self.incomplete {
+            if matches!(hit.rule, "undefined-var" | "unused-token" | "theme-parity-gap") {
+                return;
+            }
+            hit.patch = None;
+            if hit.confidence == "exact" {
+                hit.confidence = "medium";
+            }
+        }
         let sev = self.config.rule_severity(hit.rule).min(hit.at_most);
         if sev == Severity::Off || (!self.filter.is_empty() && !self.filter.contains(hit.rule)) {
             return;
@@ -422,8 +434,9 @@ struct UnitUse<'a> {
     typography: bool,
 }
 
-struct DeclCtx<'a> {
+struct DeclCtx<'a, 'v> {
     file: &'a FileScan,
+    visibility: &'v Visibility<'v>,
     sheet: &'a Sheet,
     block: &'a Block,
     scope: Scope,
@@ -431,7 +444,7 @@ struct DeclCtx<'a> {
     label: String,
 }
 
-impl<'a> DeclCtx<'a> {
+impl<'a> DeclCtx<'a, '_> {
     fn hit(&self, rule: &'static str) -> Hit<'a> {
         let mut h = Hit::new(rule, self.file, self.decl.prop_start);
         h.selector = Some(self.label.clone());
@@ -466,7 +479,7 @@ impl<'a> DeclCtx<'a> {
     }
 
     fn find(&self, literal: &str, category: Category, inv: &'a Inventory, config: &Config) -> Match<'a> {
-        inv.find(literal, category, &self.file.rel, &self.file.package, self.sheet.page_only, config.color_match_threshold)
+        inv.find(literal, category, self.visibility, self.sheet.page_only, config.color_match_threshold)
     }
 }
 
@@ -507,7 +520,7 @@ fn advice(m: Match<'_>, fallback: &str) -> (String, &'static str, Option<String>
     }
 }
 
-fn color_rule<'a>(ctx: &DeclCtx<'a>, inv: &'a Inventory, config: &Config, out: &mut Collector<'_>) {
+fn color_rule<'a>(ctx: &DeclCtx<'a, '_>, inv: &'a Inventory, config: &Config, out: &mut Collector<'_>) {
     for lit in value::color_literals(&ctx.decl.value) {
         let rgba = color::parse(&lit.text);
         if rgba.is_some_and(|c| c.a <= 0.001) {
@@ -538,7 +551,7 @@ fn color_rule<'a>(ctx: &DeclCtx<'a>, inv: &'a Inventory, config: &Config, out: &
 /// Returns true when a finding was made.
 #[allow(clippy::too_many_arguments)]
 fn length_rule<'a>(
-    ctx: &DeclCtx<'a>,
+    ctx: &DeclCtx<'a, '_>,
     rule: &'static str,
     category: Category,
     inv: &'a Inventory,
@@ -637,7 +650,7 @@ fn length_rule<'a>(
     true
 }
 
-fn typography_rules<'a>(ctx: &DeclCtx<'a>, inv: &'a Inventory, config: &Config, units: &mut Vec<UnitUse<'a>>, out: &mut Collector<'_>) {
+fn typography_rules<'a>(ctx: &DeclCtx<'a, '_>, inv: &'a Inventory, config: &Config, units: &mut Vec<UnitUse<'a>>, out: &mut Collector<'_>) {
     let v = ctx.decl.value.as_str();
     let prop = ctx.decl.prop_lower.as_str();
     if contains_var(v) || is_keyword(v) || ctx.dynamic() || v.contains(['$', '@']) {
@@ -687,7 +700,7 @@ fn typography_rules<'a>(ctx: &DeclCtx<'a>, inv: &'a Inventory, config: &Config, 
     }
 }
 
-fn declaration_rules<'a>(ctx: &DeclCtx<'a>, inv: &'a Inventory, config: &Config, units: &mut Vec<UnitUse<'a>>, out: &mut Collector<'_>) {
+fn declaration_rules<'a>(ctx: &DeclCtx<'a, '_>, inv: &'a Inventory, config: &Config, units: &mut Vec<UnitUse<'a>>, out: &mut Collector<'_>) {
     let decl = ctx.decl;
     let v = decl.value.as_str();
     let prop = decl.prop_lower.as_str();
@@ -819,7 +832,7 @@ fn build_inventory(files: &[FileScan], by_rel: &HashMap<&str, &FileScan>, config
         let defs = &mut package.defs;
         for sheet in &file.facts.sheets {
             for block in &sheet.blocks {
-                let mut scope = css::classify(block);
+                let mut scope = css::classify(block, sheet.conditional);
                 if sheet.scoped {
                     scope.global = false;
                     scope.unconditional_root = false;
@@ -827,7 +840,7 @@ fn build_inventory(files: &[FileScan], by_rel: &HashMap<&str, &FileScan>, config
                 // `@property --x` declares the variable named in its header.
                 if let Some(name) = block.at_rules.last().and_then(|a| a.strip_prefix("@property ")) {
                     let initial = block.decls.iter().find(|d| d.prop == "initial-value");
-                    defs.entry(name.trim().to_string()).or_default().push(TokenDef {
+                    defs.entry(name.to_string()).or_default().push(TokenDef {
                         value: initial.map_or_else(String::new, |d| d.value.clone()),
                         rel_path: file.rel.clone(),
                         offset: initial.unwrap_or(&block.decls[0]).prop_start,
@@ -1086,7 +1099,7 @@ fn unit_consistency(units: &[UnitUse<'_>], config: &Config, out: &mut Collector<
     }
 }
 
-fn class_rules<'a>(file: &'a FileScan, inv: &'a Inventory, config: &Config, out: &mut Collector<'_>) {
+fn class_rules(file: &FileScan, visibility: &Visibility<'_>, inv: &Inventory, config: &Config, out: &mut Collector<'_>) {
     let page_only = file.rel.rsplit_once('.').is_some_and(|(_, ext)| {
         ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm")
     });
@@ -1113,7 +1126,7 @@ fn class_rules<'a>(file: &'a FileScan, inv: &'a Inventory, config: &Config, out:
         let mut confidence = "medium";
         let mut patch = None;
         if let Some(category) = category {
-            let found = inv.find(&raw, category, &file.rel, &file.package, page_only, config.color_match_threshold);
+            let found = inv.find(&raw, category, visibility, page_only, config.color_match_threshold);
             // `text-[var(--x)]` means a colour to Tailwind unless hinted.
             let hint = if category == Category::FontSize { "length:" } else { "" };
             match found {
@@ -1244,6 +1257,20 @@ pub fn analyze(target: &Path, opts: &AnalyzeOptions) -> Result<AuditReport, Stri
     analyze_scans(loaded.scans, &config, opts, root.clone(), warnings, read_token)
 }
 
+// Follow only unconditional edges. A restricted import also restricts the
+// sheets it loads. A second, unconditional path may still reach any of them.
+fn reachable<'a>(imports: &HashMap<&str, Vec<&'a str>>, mut pending: Vec<&'a str>) -> HashSet<&'a str> {
+    let mut seen = HashSet::new();
+    while let Some(path) = pending.pop() {
+        if seen.insert(path) {
+            if let Some(next) = imports.get(path) {
+                pending.extend(next);
+            }
+        }
+    }
+    seen
+}
+
 pub(crate) fn analyze_scans(
     files: Vec<FileScan>,
     config: &Config,
@@ -1252,21 +1279,48 @@ pub(crate) fn analyze_scans(
     mut warnings: Vec<String>,
     read_token: impl Fn(&str) -> Result<String, String>,
 ) -> Result<AuditReport, String> {
+    let by_rel: HashMap<&str, &FileScan> = files.iter().map(|f| (f.rel.as_str(), f)).collect();
+    let mut incomplete = false;
+    let mut imports = HashMap::<&str, Vec<&str>>::new();
+    let mut conditional = Vec::new();
     for f in &files {
+        // Check dependencies only for files admitted by the scan. No lookup
+        // opens an excluded file or adds its findings to the report.
+        for import in &f.facts.imports {
+            let target = crate::runtime::local_path(&f.rel, &import.path)
+                .and_then(|target| by_rel.get(target.as_str()));
+            if let Some(other) = target.filter(|other| other.package == f.package) {
+                if import.conditional {
+                    conditional.push(other.rel.as_str());
+                } else {
+                    imports.entry(&f.rel).or_default().push(&other.rel);
+                }
+                continue;
+            }
+            incomplete = true;
+            let reason = if import.path.to_ascii_lowercase().ends_with(".min.css") {
+                "a minified stylesheet excluded from the CSS scan"
+            } else {
+                "a local stylesheet outside the CSS scan for this package"
+            };
+            warnings.push(format!("{} imports {reason}.", f.rel));
+            break;
+        }
         let problems: BTreeSet<&String> = f.facts.problems.iter().collect();
         for p in problems {
+            incomplete = true;
             warnings.push(format!("{}: {p}; analysis of this file may be partial", f.rel));
         }
     }
 
+    let conditional = reachable(&imports, conditional);
     let mut themes = BTreeSet::new();
-    let by_rel: HashMap<&str, &FileScan> = files.iter().map(|f| (f.rel.as_str(), f)).collect();
     let inv = build_inventory(&files, &by_rel, config, read_token, &mut themes)?;
     let directives = files.iter().filter(|f| f.source.contains("css-parity-ignore-"))
         .map(|f| (f.rel.as_str(), Directives::parse(&f.source))).collect();
     let mut out = Collector {
         config, filter: &opts.rule_filter, selection: &opts.selection, findings: Vec::new(), directives,
-        counts: Counts::default(), clipped: false,
+        counts: Counts::default(), clipped: false, incomplete,
     };
 
     #[derive(Default)]
@@ -1287,16 +1341,22 @@ pub(crate) fn analyze_scans(
     let mut units: Vec<UnitUse<'_>> = Vec::new();
     let mut drift: BTreeMap<(&str, &str, &str), Vec<Entry<'_>>> = BTreeMap::new();
     for file in &files {
+        let visibility = Visibility {
+            rel: &file.rel,
+            package: &file.package,
+            conditional: &conditional,
+            loaded: if conditional.is_empty() { HashSet::new() } else { reachable(&imports, vec![&file.rel]) },
+        };
         // Which declaration each var() sits in, to report it with its selector.
         let mut owners: Vec<(usize, usize, &Block, &str)> = Vec::new();
         for sheet in &file.facts.sheets {
             for block in &sheet.blocks {
-                let scope = css::classify(block);
+                let scope = css::classify(block, sheet.conditional);
                 for decl in &block.decls {
-                    let ctx = DeclCtx { file, sheet, block, scope: scope.clone(), decl, label: block.label() };
+                    let ctx = DeclCtx { file, visibility: &visibility, sheet, block, scope: scope.clone(), decl, label: block.label() };
                     owners.push((decl.prop_start, ctx.end(), block, &decl.prop));
                     declaration_rules(&ctx, &inv, &config, &mut units, &mut out);
-                    let global_sheet = !sheet.scoped && !sheet.page_only;
+                    let global_sheet = !sheet.scoped && !sheet.page_only && !sheet.conditional;
                     if global_sheet && ctx.scope.theme.is_none() && block.at_rules.is_empty() && !decl.prop.starts_with('$') && !ctx.dynamic() {
                         for selector in &block.selectors {
                             // Placeholders and interpolated selectors are not comparable.
@@ -1344,7 +1404,7 @@ pub(crate) fn analyze_scans(
             }
             push_value(&mut out, h, prop_start);
         }
-        class_rules(file, &inv, &config, &mut out);
+        class_rules(file, &visibility, &inv, &config, &mut out);
         inline_rules(file, &mut out);
     }
 

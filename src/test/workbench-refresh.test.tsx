@@ -1,9 +1,11 @@
+import { knowledge } from '../shared/knowledge';
 import { useDomMethods } from './domMethods';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { workspaceSession } from '../renderer/session';
 import { useContext } from 'react';
 import { IndexRevision } from '../renderer/ui';
+import { Flow } from '../renderer/flow/Flow';
 import { App } from '../renderer/App';
 import { checkBoundaries } from '../shared/boundaries';
 import type { DebugBridge, DebugRequest, DebugState } from '../shared/debugger';
@@ -82,6 +84,26 @@ async function open(
     return next;
   };
 }
+
+it('keeps footer focus when a watched save reloads the narrow Inspector', async () => {
+  const update = await open(async (q) => (q.type === 'detail' ? detail : undefined));
+  fireEvent.click(screen.getByText('Source'));
+  await screen.findByText('Source editor');
+  const toggle = screen.getByTitle('Toggle inspector');
+  fireEvent.click(toggle);
+  const ask = await screen.findByTitle('Ask Auri about cart.js');
+  expect(ask).toHaveFocus();
+  const footer = screen.getByTitle('Workspace details');
+  footer.focus();
+  update(2);
+  const reloaded = await screen.findByTitle('Ask Auri about cart.js');
+  expect(reloaded).not.toBe(ask);
+  expect(footer).toHaveFocus();
+  reloaded.focus();
+  fireEvent.keyDown(reloaded, { key: 'Escape' });
+  expect(toggle).toHaveFocus();
+  expect(screen.queryByTitle('Hide inspector')).toBeNull();
+});
 
 it('keeps the debugger attached during a detail reload and detaches once on leaving Flow', async () => {
   let notify!: (state: DebugState) => void;
@@ -288,3 +310,158 @@ it.each(['Source', 'Refresh index', 'Open folder'])(
     expect(screen.queryByText('Reveal token')).toBeNull();
   },
 );
+
+it('keeps the Impact controls and refreshes the selected trace through a delayed detail read', async () => {
+  let resolve!: (value: Detail) => void;
+  const pending = new Promise<Detail>((done) => {
+    resolve = done;
+  });
+  const load = vi.fn(async () => detail);
+  const trace = vi.fn(async () => ({ path: ['b.ts', detail.path] }));
+  const update = await open(async (q) => {
+    if (q.type === 'detail') return load();
+    if (q.type === 'impact')
+      return {
+        affected: [
+          { path: 'b.ts', depth: 1 },
+          { path: 'c.ts', depth: 2 },
+        ],
+        cycle: [],
+        truncated: false,
+      };
+    if (q.type === 'trace') return trace();
+  });
+  fireEvent.click(screen.getByText('Impact'));
+  fireEvent.change(await screen.findByLabelText('Dependency group'), { target: { value: 'direct' } });
+  fireEvent.change(screen.getByLabelText('Filter affected files'), { target: { value: 'b.ts' } });
+  fireEvent.click(screen.getByText('Trace'));
+  await waitFor(() => expect(trace).toHaveBeenCalledOnce());
+  load.mockImplementationOnce(() => pending);
+  update(2);
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  expect(screen.queryByText('Change impact')).toBeNull();
+  await act(async () => resolve({ ...detail }));
+  expect(await screen.findByLabelText('Filter affected files')).toHaveValue('b.ts');
+  expect(screen.getByLabelText('Dependency group')).toHaveValue('direct');
+  expect(screen.getByText('Trace')).toHaveAttribute('aria-expanded', 'true');
+  await waitFor(() => expect(trace).toHaveBeenCalledTimes(2));
+});
+
+it.each([
+  'export const quote = () => 0, charge = () => save();',
+  'export function charge(done = () => {}) { save(); done(); }',
+])(
+  'focuses the cross-file callable even when another declaration shares the line in %s',
+  async (definition) => {
+    const lib = 'lib.js';
+    const index = {
+      detail: (path: string): Detail => ({
+        ...detail,
+        path,
+        lines: 2,
+        imports: path === lib ? [] : [{ line: 1, target: lib, specifier: './lib' }],
+      }),
+      readSource: (path: string) =>
+        path === lib ? definition + '\nfunction save() {}' : "import {charge} from './lib'; charge();",
+    };
+    const update = await open(async (q) => {
+      if (q.type === 'detail') return index.detail(q.path);
+      if (q.type === 'knowledge') return knowledge(index, q);
+    });
+    fireEvent.click(screen.getByText('Flow'));
+    fireEvent.click(await screen.findByTitle('Focus on charge', {}, { timeout: 10000 }));
+    await screen.findByTitle('Open lib.js at line 2');
+    expect(screen.getByLabelText('Entry point')).toHaveDisplayValue('charge · L1');
+    update(2);
+    await screen.findByTitle('Focus on save');
+    expect(screen.getByLabelText('Entry point')).toHaveDisplayValue('charge · L1');
+  },
+  15000,
+);
+
+it('restores the Impact group and query with Back without adding history for typing', async () => {
+  await open(async (q) => {
+    if (q.type === 'detail') return { ...detail, path: q.path };
+    if (q.type === 'impact')
+      return {
+        affected: [
+          { path: 'b.ts', depth: 1 },
+          { path: 'c.ts', depth: 2 },
+        ],
+        cycle: [],
+        truncated: false,
+      };
+  });
+  fireEvent.click(screen.getByText('Impact'));
+  fireEvent.change(await screen.findByLabelText('Dependency group'), { target: { value: 'direct' } });
+  fireEvent.change(screen.getByLabelText('Filter affected files'), { target: { value: 'b.ts' } });
+  fireEvent.click(screen.getByTitle('b.ts'));
+  await screen.findByText('Source editor');
+  fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+  expect(await screen.findByLabelText('Filter affected files')).toHaveValue('b.ts');
+  expect(screen.getByLabelText('Dependency group')).toHaveValue('direct');
+  fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });
+  await screen.findByText('Source editor');
+  fireEvent.click(screen.getByText('Impact'));
+  expect(await screen.findByLabelText('Filter affected files')).toHaveValue('');
+  expect(screen.getByLabelText('Dependency group')).toHaveValue('all');
+});
+
+it('does not transfer Flow focus to a different class when a duplicate method is renamed', async () => {
+  let code = `class A:
+    def charge(self): saveA()
+class B:
+    def charge(self): saveB()
+def saveA(): pass
+def saveB(): pass`;
+  const file = { ...detail, path: 'cart.py', language: 'Python', lines: 6 };
+  const index = { detail: () => file, readSource: () => code };
+  vi.stubGlobal('yggdrasil', {
+    query: async (q: Query) => q.type === 'knowledge' && knowledge(index, q),
+  });
+  const view = (revision: number) => (
+    <IndexRevision.Provider value={revision}>
+      <Flow detail={file} go={vi.fn()} line={1} />
+    </IndexRevision.Provider>
+  );
+  const ui = render(view(1));
+  const second = await screen.findByRole('option', { name: 'charge · L4' });
+  fireEvent.change(screen.getByLabelText('Entry point'), {
+    target: { value: (second as HTMLOptionElement).value },
+  });
+  await screen.findByTitle('Focus on saveB');
+  code = code.replace('charge(self): saveB', 'pay(self): saveB');
+  ui.rerender(view(2));
+  await screen.findByRole('option', { name: 'pay · L4' });
+  expect(screen.getByLabelText('Entry point')).toHaveDisplayValue(/Module scope/);
+  expect(screen.getByText(/previous entry point could not be identified/)).toBeVisible();
+  expect(screen.queryByTitle('Focus on saveA')).toBeNull();
+});
+
+it('rebinds the selected Flow entry after insertion and warns if it becomes ambiguous', async () => {
+  let code = 'function start() {}\nfunction charge(){ save() }\nfunction save(){}';
+  const index = {
+    detail: () => ({ ...detail, lines: code.split('\n').length }),
+    readSource: () => code,
+  };
+  const update = await open(async (q) => {
+    if (q.type === 'detail') return index.detail();
+    if (q.type === 'knowledge') return knowledge(index, q);
+  });
+  fireEvent.click(screen.getByText('Flow'));
+  const charge = await screen.findByRole('option', { name: 'charge · L2' }, { timeout: 10000 });
+  fireEvent.change(screen.getByLabelText('Entry point'), {
+    target: { value: (charge as HTMLOptionElement).value },
+  });
+  await screen.findByTitle('Focus on save');
+  update(2);
+  await screen.findByTitle('Focus on save');
+  code = code.replace('function charge', 'function quote(){}\nfunction charge');
+  update(3);
+  await screen.findByTitle('Focus on save');
+  expect(screen.getByLabelText('Entry point')).toHaveDisplayValue('charge · L3');
+  code += '\nfunction charge(){}';
+  update(4);
+  await screen.findByText(/previous entry point could not be identified/);
+  expect(screen.getByLabelText('Entry point')).toHaveDisplayValue(/Module scope/);
+}, 20000);

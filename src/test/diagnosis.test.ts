@@ -85,6 +85,7 @@ it('discards the whole group on an unsafe, duplicate, read-only or missing targe
 it('stages an offline edit, maps a supporting package and rejects stale supporting context', async () => {
   const { repos, support, caller } = setup();
   const { response, trial } = await stageDiagnosis(repos, request, new AbortController().signal);
+  expect(response.summary).toBe('Local revisions ready for comparison. No model contacted.');
   expect(response.plan?.changes[0].path).toBe('r0/index.ts');
   expect(trial?.packages['@demo/tax']).toBe('r1/index.ts');
   const versions = trialFiles(repos, trial!);
@@ -139,6 +140,7 @@ it('retains fragment, local revision, unsafe text and diff limits', async () => 
     replacements: [{ index: 0, text: '// more\n'.repeat(301) }],
   });
   expect(largeDiff.plan).toBeUndefined();
+  expect(largeDiff.summary).toBe('No model contacted.');
   expect(largeDiff.notice).toMatch(/smaller edit/);
 });
 

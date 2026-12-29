@@ -70,7 +70,7 @@ With `--source`, use [`ygg_css_parity`](css-parity.md#terminal-and-agents) to fi
 
 ## Inspect a Git change
 
-With `--git`, call `ygg_changes` with `scope` set to `staged`, `unstaged` or `committed`. For a committed comparison, the default base and head are `HEAD~1` and `HEAD`. Use `architecture: true` for historical import impact. Pass a path from the list to obtain file evidence.
+With `--git`, call `ygg_changes` with `scope` set to `staged`, `unstaged` or `committed`. For a committed comparison, `head` defaults to `HEAD`. If you omit `base`, the tool uses the first parent of the selected head. For example, setting `head` to `HEAD~1` makes the default base `HEAD~2`. Use `architecture: true` for historical import impact. Pass a workspace-relative `path` to obtain file evidence. Use `dir` to limit any comparison to a workspace-relative folder. Paths remain relative to the workspace, including when you specify a folder.
 
 ```json
 {"name":"ygg_changes","arguments":{"scope":"staged","path":"src/format.ts","expectedSnapshot":"SNAPSHOT","expectedComparison":"COMPARISON"}}
@@ -78,13 +78,13 @@ With `--git`, call `ygg_changes` with `scope` set to `staged`, `unstaged` or `co
 
 Replace `COMPARISON` with the first reply's `data.comparison`. Staging can change the Git identity without an edit. Check `matchesWorkspace` before using current line numbers. `currentCheckout` always describes the working index. Committed `historical` results refer to the compared revisions. A deletion may have only historical callers. With a selected path, historical callers and test counts follow that file, using its previous name before a rename. The import totals still cover the whole comparison. When Git is unavailable, an unpinned request for an indexed path can return static impact with `data.fallback` set to `impact` and a `git_unavailable` reason. Requests tied to a Git comparison never use this fallback.
 
-List requests return up to 50 paths per page. If the first reply has `data.nextOffset`, send that exact value as `offset` with both pins. Keep the same scope, revisions and architecture option. Omit `path` while paging. For example, if the first page ended at offset 37, request the next page with
+List requests return up to 50 paths per page. Committed and staged listings ignore `diff.orderFile` and use the pinned blobs for binary detection and line counts. If `countPending` is true, request the individual path for details. If the first reply has `data.nextOffset`, send that exact value as `offset` with both pins. Keep the same scope, folder, revisions and architecture option. Omit `path` while paging. For example, if the first page ended at offset 37, request the next page with
 
 ```json
 {"name":"ygg_changes","arguments":{"scope":"staged","offset":37,"expectedSnapshot":"SNAPSHOT","expectedComparison":"COMPARISON"}}
 ```
 
-A byte limit can shorten a page. Stop when `nextOffset` is absent. The underlying Git scan covers at most 1,000 eligible changes. Check `git_limit`, skipped paths and conflicts before treating the list as complete. File details may omit optional historical rows to preserve the file summary within the byte budget.
+A byte limit can shorten a page. Stop when `nextOffset` is absent. Paging continues past 1,000 changes. Committed comparisons reuse the file list for the same immutable revisions and folder, and compute line counts for each returned page. Working comparisons retain up to 100,000 changes and recheck the staging area. Check `git_limit`, skipped paths and conflicts before treating the list as complete. If a scan is partial, `total` covers the observed files. Retry with a narrower `dir` and obtain a new comparison token. File details may omit optional historical rows to preserve the file summary within the byte budget.
 
 ## Read incomplete results safely
 

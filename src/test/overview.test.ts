@@ -3,6 +3,7 @@ import { describe, expect, it, afterEach, beforeEach } from 'vitest';
 import { mkdtempSync, rmSync, realpathSync, writeFileSync, mkdirSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { execFileSync } from 'node:child_process';
 import { ownership } from '../main/analysis/owners';
 import { overview } from '../main/analysis/overview';
@@ -89,6 +90,28 @@ describe('overview and continuous changes', () => {
     });
     expect(data.ownership).toBe('.github/CODEOWNERS');
   });
+  it('reconciles lost edit hints when another writer prevented the transaction from starting', () => {
+    mkdirSync(join(root, '.git'));
+    const db = join(root, '.git', 'index.sqlite');
+    index.close();
+    index = new WorkspaceIndex(root, db);
+    index.refresh();
+    const blocker = new DatabaseSync(db);
+    try {
+      blocker.exec('BEGIN IMMEDIATE');
+      write('cart.ts', 'export const revisedPrice = 12;');
+      expect(() => index.refresh(undefined, undefined, ['cart.ts'])).toThrow(/locked|busy/i);
+      expect(index.incremental.needsFullScan).toBe(true);
+    } finally {
+      blocker.close();
+    }
+    write('cart.test.ts', 'export const secondEdit = true;');
+    index.refresh(undefined, undefined, ['cart.test.ts']);
+    for (const name of ['revisedPrice', 'secondEdit'])
+      expect(index.search('symbols', name, 5)).toHaveLength(1);
+    expect(index.search('symbols', 'price', 5).map((hit) => hit.label)).not.toContain('price');
+    expect(index.incremental.needsFullScan).toBe(false);
+  }, 15000);
   it('patches edits atomically and rolls back a cancellation', () => {
     index.refresh();
     write('cart.test.ts', 'export const updated=123;');

@@ -204,6 +204,10 @@ async function main() {
           semantic: values.semantic,
         };
         validate(q);
+        if (q.line !== undefined) {
+          index.language(first);
+          if (q.line > index.lineCount(first)) throw new Error('Requested line is outside the indexed file.');
+        }
         return knowledge(index, q);
       },
       timeline: () => {

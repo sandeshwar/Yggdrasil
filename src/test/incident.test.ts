@@ -29,6 +29,7 @@ describe('local failure evidence', () => {
       '    at shop.main(App.java:5)',
       '  at invoke (C:\\build\\service\\account.go:8:9)',
       '  --> src/lib.rs:12:6',
+      'src/order.ts:18:3: error: see /other/App.java:7',
     ].join('\n');
     const parsed = parseIncident(log);
     expect(classifyFailure(parsed.query).label).toBe('Missing value');
@@ -45,9 +46,103 @@ describe('local failure evidence', () => {
       ['App.java', 5],
       ['service/account.go', 8],
       ['src/lib.rs', 12],
+      ['src/order.ts', 18],
     ]);
     expect(result.missing).toHaveLength(0);
   });
+  it('keeps spaces in stack paths when mapping the frame and ranking the leading hypothesis', async () => {
+    const memory = await MemoryIndex.build({
+      name: 'app',
+      skipped: 0,
+      files: new Map([
+        ['src/order handler.js', new Blob(['const order = null;\nconsole.log(order.price);\n'])],
+        ['lib/handler.js', new Blob(['const ok = 2;\nconsole.log(ok);\n'])],
+      ]),
+    });
+    await memory.loadMeanings();
+    const index = api(async (q) => memory.execute(q));
+    for (const frame of [
+      'at /work/src/order handler.js:2:13',
+      'at run (/work/src/order handler.js:2:13)',
+      'at file:///work/src/order%20handler.js:2:13',
+      'at async C:\\build dir\\src\\order handler.js:2:13',
+      'src/order handler.js:2',
+    ]) {
+      const log = "TypeError: Cannot read properties of null (reading 'price')\n    " + frame;
+      const { incident } = await traceFailure(index, { log, history: false }, signal, () => {});
+      const target = { path: 'src/order handler.js', line: 2 };
+      expect(incident.locations.frames, frame).toEqual([{ ...target, row: 2, kind: 'Stack' }]);
+      expect(incident.hypotheses[0], frame).toMatchObject(target);
+    }
+  });
+  it('never falls back to the last word of an ambiguous or unmatched stack path', async () => {
+    const index = locations(['lib/handler.js', 'a/order handler.js', 'b/order handler.js']);
+    const parsed = parseIncident('at order handler.js:2:13\nat /missing/order handler.js:3:13');
+    const result = await mapFrames(index, parsed, signal);
+    expect(result.frames).toEqual([]);
+    expect(result.missing).toEqual([
+      { row: 1, reason: expect.stringMatching(/ambiguous.*project-relative path/i) },
+      { row: 2, reason: 'No matching indexed path' },
+    ]);
+  });
+  it.each(['#', '?'])('keeps an encoded %s in a filename distinct from a URL suffix', async (char) => {
+    const draft = 'src/regular.mjs' + char + 'draft.mjs';
+    const other = 'src/regular.mjs';
+    const memory = await MemoryIndex.build({
+      name: 'app',
+      skipped: 0,
+      files: new Map([
+        [draft, new Blob(['throw new Error("draft")'])],
+        [other, new Blob(['export const ok=true;'])],
+      ]),
+    });
+    await memory.loadMeanings();
+    const index = api(async (q) => memory.execute(q));
+    const log =
+      'Error: draft\n    at file:///work/src/regular.mjs' + encodeURIComponent(char) + 'draft.mjs:1:7';
+    const { incident } = await traceFailure(index, { log, history: false }, signal, () => {});
+    expect(incident.locations.frames).toEqual([{ path: draft, line: 1, row: 2, kind: 'Stack' }]);
+    expect(incident.hypotheses[0]).toMatchObject({ path: draft, line: 1 });
+    const parsed = parseIncident('at file:///work/src/regular.mjs' + char + 'fragment:1:7');
+    expect((await mapFrames(index, parsed, signal)).frames[0].path).toBe(other);
+  });
+
+  it('deduplicates recursive Python tracebacks starting with the innermost occurrence', async () => {
+    const memory = await MemoryIndex.build({
+      name: 'app',
+      skipped: 0,
+      files: new Map([
+        [
+          'src/cycle.py',
+          new Blob([
+            'def step(n):\n    return (advance if n else None)(n)\ndef advance(n):\n    return step(n-1)\nstep(1)',
+          ]),
+        ],
+      ]),
+    });
+    await memory.loadMeanings();
+    const log = [
+      'Traceback (most recent call last):',
+      ...[5, 2, 4, 2].map((line) => '  File "/work/src/cycle.py", line ' + line + ', in step'),
+      "TypeError: 'NoneType' object is not callable",
+    ].join('\n');
+    const { incident } = await traceFailure(
+      api(async (q) => memory.execute(q)),
+      { log, history: false },
+      signal,
+      () => {},
+    );
+    expect(incident.locations.frames.map((f) => [f.line, f.row])).toEqual([
+      [2, 5],
+      [4, 4],
+      [5, 2],
+    ]);
+    expect(incident.hypotheses[0]).toMatchObject({ path: 'src/cycle.py', line: 2 });
+    expect(parseIncident('at src/a.js:2\nat src/a.js:4\nat src/a.js:2').frames.map((f) => f.row)).toEqual([
+      1, 2,
+    ]);
+  });
+
   it('starts with the innermost Python frame and preserves the original row numbers', async () => {
     const parsed = parseIncident(
       'Traceback (most recent call last):\n  File "/srv/task.py", line 5, in run\n  File "/srv/db.py", line 2, in connect\nTimeoutError: request failed',
@@ -75,7 +170,7 @@ describe('local failure evidence', () => {
     const result = await mapFrames(locations(paths), parsed, signal);
     expect(result.frames).toEqual([]);
     expect(result.missing.map((f) => f.reason)).toEqual([
-      'Ambiguous filename',
+      'Ambiguous filename. Include a project-relative path.',
       'Unsupported path or line',
       'Line outside the indexed file',
       'File search reached its limit',

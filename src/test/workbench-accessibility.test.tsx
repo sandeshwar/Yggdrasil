@@ -148,3 +148,120 @@ it('keeps spaces and scoped directories in stack locations with competing files'
   expect(screen.queryByTitle('src/acme/pay.ts · L2')).toBeNull();
   expect(screen.queryByTitle('src/fee.ts · L3')).toBeNull();
 });
+
+it('shows stale text search coverage without concealing verified results', async () => {
+  const query = vi.fn(async ({ query }: { query: string }) => ({
+    hits: query === 'quokka' ? [{ path: 'b.ts', line: 1, label: 'quokka', kind: 'text' }] : [],
+    incomplete: query !== 'absent',
+    limited: query === 'broad',
+  }));
+  vi.stubGlobal('yggdrasil', { query });
+  render(
+    <Finder
+      initial={{ mode: 'text', query: 'changed' }}
+      choose={vi.fn()}
+      close={vi.fn()}
+      stackText=""
+      saveStack={vi.fn()}
+    />,
+  );
+  expect(await screen.findByText('No verified matches')).toBeVisible();
+  expect(screen.getByText(/Refresh the index/)).toBeVisible();
+  expect(screen.queryByText('No matches')).toBeNull();
+  const input = screen.getByLabelText('Search text');
+  fireEvent.change(input, { target: { value: 'quokka' } });
+  expect(await screen.findByText('quokka')).toBeVisible();
+  expect(screen.getByText(/Refresh the index/)).toBeVisible();
+  fireEvent.change(input, { target: { value: 'broad' } });
+  expect(await screen.findByText(/verification limit/)).toBeVisible();
+  expect(screen.queryByText(/Refresh the index/)).toBeNull();
+  fireEvent.change(input, { target: { value: 'absent' } });
+  expect(await screen.findByText('No matches')).toBeVisible();
+  expect(screen.queryByText(/Refresh the index/)).toBeNull();
+});
+
+it('follows a unique symbol across line shifts and avoids guessing between duplicates', async () => {
+  let hits = ['quokkaA', 'quokkaB', 'quokkaC'].map((label, i) => ({
+    label,
+    kind: 'function',
+    path: 'a.ts',
+    line: i + 1,
+  }));
+  const choose = vi.fn();
+  vi.stubGlobal('yggdrasil', { query: async () => hits });
+  const view = (revision: number) => (
+    <IndexRevision.Provider value={revision}>
+      <Finder
+        initial={{ mode: 'symbols', query: 'quokka' }}
+        choose={choose}
+        close={vi.fn()}
+        stackText=""
+        saveStack={vi.fn()}
+      />
+    </IndexRevision.Provider>
+  );
+  const ui = render(view(1));
+  const field = screen.getByLabelText('Search symbols');
+  await screen.findByText('quokkaC');
+  fireEvent.keyDown(field, { key: 'ArrowUp' });
+  hits = hits.map((hit) => ({ ...hit, line: hit.line + 1 }));
+  ui.rerender(view(2));
+  const moved = await screen.findByText('quokkaC');
+  expect(moved.closest('button')).toHaveAttribute('aria-current', 'true');
+  expect(screen.getByRole('status')).toHaveTextContent(/3 of 3.*quokkaC.*line 4/);
+  fireEvent.keyDown(field, { key: 'Enter' });
+  expect(choose).toHaveBeenCalledWith(hits[2], 'symbols');
+  hits = [hits[0], { ...hits[2], line: 5 }, { ...hits[2], line: 6 }];
+  ui.rerender(view(3));
+  await screen.findByText('quokkaA');
+  expect(screen.getByRole('status')).toHaveTextContent(/1 of 3.*quokkaA/);
+});
+
+it('keeps the highlighted result, live region and Enter aligned when the index changes', async () => {
+  const [a, b, c] = ['alpha', 'beta', 'gamma'].map((label) => ({
+    path: label + '.ts',
+    line: 1,
+    kind: 'function',
+    label,
+  }));
+  let hits = [a, b, c];
+  const choose = vi.fn();
+  vi.stubGlobal('yggdrasil', { query: async () => hits });
+  const view = (revision: number) => (
+    <IndexRevision.Provider value={revision}>
+      <Finder
+        initial={{ mode: 'symbols', query: 'a' }}
+        choose={choose}
+        close={vi.fn()}
+        stackText=""
+        saveStack={vi.fn()}
+      />
+    </IndexRevision.Provider>
+  );
+  const ui = render(view(1));
+  const field = screen.getByLabelText('Search symbols');
+  await screen.findByText('gamma');
+  fireEvent.keyDown(field, { key: 'ArrowUp' });
+  expect(screen.getByRole('status')).toHaveTextContent(/3 of 3.*gamma/);
+  hits = [c, a, b];
+  ui.rerender(view(2));
+  await screen.findByText('gamma');
+  expect(screen.getByRole('status')).toHaveTextContent(/1 of 3.*gamma/);
+  fireEvent.keyDown(field, { key: 'ArrowUp' });
+  hits = [a];
+  ui.rerender(view(3));
+  await screen.findByText('alpha');
+  expect(screen.getByRole('status')).toHaveTextContent(/1 of 1.*alpha/);
+  expect(screen.getByText('alpha').closest('button')).toHaveAttribute('aria-current', 'true');
+  fireEvent.keyDown(field, { key: 'Enter' });
+  expect(choose).toHaveBeenCalledWith(a, 'symbols');
+  hits = [];
+  ui.rerender(view(4));
+  await screen.findByText('No matches');
+  fireEvent.keyDown(field, { key: 'Enter' });
+  expect(choose).toHaveBeenCalledTimes(1);
+  hits = [c, b];
+  ui.rerender(view(5));
+  await screen.findByText('gamma');
+  expect(screen.getByRole('status')).toHaveTextContent(/1 of 2.*gamma/);
+});

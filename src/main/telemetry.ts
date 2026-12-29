@@ -1,6 +1,6 @@
 import type { Server, IncomingMessage, ServerResponse } from 'node:http';
 import { LoopbackListener, RateWindow } from './loopback.js';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { parseOTLP } from '../shared/otlp.js';
 import type { TraceRequest, TraceSnapshot } from '../shared/telemetry.js';
 import { TraceBuffer } from './traceBuffer.js';
@@ -9,6 +9,7 @@ const lifetime = 60 * 60 * 1000;
 const route = '/v1/traces';
 const maxBytes = 512 * 1024;
 const newToken = () => randomBytes(32).toString('hex');
+const nameKey = (name: string) => createHash('sha256').update(name, 'utf16le').digest('base64');
 
 // A single, explicitly started desktop session. Only projected spans survive
 // the request. Headers, raw exports, and credentials never enter event logs.
@@ -112,7 +113,7 @@ export class TraceReceiver {
       if (!allowed()) return finish(401);
       try {
         const text = new TextDecoder('utf-8', { fatal: true }).decode(body.subarray(0, received));
-        this.buffer.append(parseOTLP(text, true));
+        this.buffer.append(parseOTLP(text, true, nameKey));
         this.emit();
         finish(200);
       } catch {

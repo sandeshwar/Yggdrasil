@@ -1,6 +1,6 @@
 import { workspaceSession } from '../session';
 import type { IncidentInput } from '../assistant/failure';
-import { useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -14,7 +14,7 @@ import {
 import type { Entity, KnowledgeQuery, KnowledgeResult, Relation } from '../../shared/knowledge';
 import { focused } from '../../shared/knowledge/focus';
 import type { Workspace } from '../../shared/platform';
-import { api, base, download, type Go, number, Pending, useQuery } from '../ui';
+import { api, base, download, IndexRevision, type Go, number, Pending, useQuery } from '../ui';
 import { Recorded, recordedActive } from './Recorded';
 import { activeValues, suspendTrace } from './captures';
 import { DataFlow } from './DataFlow';
@@ -27,9 +27,10 @@ interface Props {
   ask?: (path: string, line: number, incident: IncidentInput) => void;
   go: Go;
   line: number;
+  symbol?: string;
 }
 
-export function Flow({ detail, go, line, workspace, ask }: Props) {
+export function Flow({ detail, go, line, symbol, workspace, ask }: Props) {
   return (
     <Investigation
       workspace={workspace}
@@ -38,11 +39,23 @@ export function Flow({ detail, go, line, workspace, ask }: Props) {
       detail={detail}
       go={go}
       line={line}
+      symbol={symbol}
     />
   );
 }
 
-function Investigation({ detail, go, line, workspace, ask }: Props) {
+function uniqueDeclaration(choices: Entity[], node: Entity) {
+  const matches = choices.filter(
+    (item) =>
+      item.kind === node.kind &&
+      item.label === node.label &&
+      item.category === node.category &&
+      item.container === node.container,
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function Investigation({ detail, go, line, symbol, workspace, ask }: Props) {
   const session = workspace ? workspaceSession(workspace) : detail;
   const bridge = workspace && workspace.id !== 'demo' ? api()?.debugger : undefined;
   const [live, setLive] = useState(false);
@@ -65,13 +78,15 @@ function Investigation({ detail, go, line, workspace, ask }: Props) {
   }
   const [direction, setDirection] = useState<'in' | 'out'>('out');
   const [depth, setDepth] = useState(2);
-  const [entry, setEntry] = useState<string>();
+  const revision = useContext(IndexRevision);
+  const [entry, setEntry] = useState<{ node: Entity; revision: typeof revision; unique: boolean }>();
   const [graph, setGraph] = useState(false);
   const path = detail.path;
   const request: KnowledgeQuery = {
     type: 'knowledge',
     path,
     line,
+    symbol,
     depth,
     direction,
     semantic: detail.language === 'TypeScript' || detail.language === 'JavaScript',
@@ -80,21 +95,34 @@ function Investigation({ detail, go, line, workspace, ask }: Props) {
   const loading = detail.language === undefined;
   const { data, error } = useQuery(loading || recorded || values || live ? null : request);
   const incoming = direction === 'in';
+  const choices = useMemo(
+    () => data?.nodes.filter((item) => item.path === path && (item.kind === 'file' || item.callable)) ?? [],
+    [data, path],
+  );
+  // Callable IDs contain source offsets. An insertion can give the old ID to
+  // an unrelated function. A rename can also leave a previously ambiguous
+  // name with a single match. Require uniqueness in both snapshots.
+  const selected = useMemo(() => {
+    if (!entry) return;
+    const { node } = entry;
+    if (revision === entry.revision) return choices.find((item) => item.id === node.id);
+    if (entry.unique) return uniqueDeclaration(choices, node);
+  }, [choices, entry, revision]);
+  const needsSelection = !!data && !!entry && !selected;
   const snapshot = useMemo(() => {
-    if (!data || !entry || !data.nodes.some((node) => node.id === entry)) return data;
-    return focused(data, { type: 'knowledge', path, depth, direction, symbol: entry });
-  }, [data, path, depth, direction, entry]);
+    if (!data || !entry) return data;
+    const target = selected ?? choices.find((item) => item.kind === 'file');
+    return target ? focused(data, { type: 'knowledge', path, depth, direction, symbol: target.id }) : data;
+  }, [data, path, depth, direction, choices, selected, entry]);
   const nodes = useMemo(() => new Map(snapshot?.nodes.map((node) => [node.id, node])), [snapshot]);
   const root = snapshot && nodes.get(snapshot.root);
   if (loading && !live && !recorded) return <Pending />;
   const calls = snapshot
     ? snapshot.mode === 'calls'
     : ['JavaScript', 'TypeScript', 'Python', 'Go'].includes(detail.language ?? '');
-  const choices =
-    snapshot?.nodes.filter((item) => item.path === path && (item.kind === 'file' || item.callable)) ?? [];
   function focus(node: Entity) {
-    if (node.path === path) setEntry(node.id);
-    else go(node.path, 'Flow', node.line);
+    if (node.path === path) setEntry({ node, revision, unique: !!uniqueDeclaration(choices, node) });
+    else go(node.path, 'Flow', node.line, node.id);
   }
   return (
     <section className="flow scroll" aria-label="Execution flow">
@@ -162,7 +190,10 @@ function Investigation({ detail, go, line, workspace, ask }: Props) {
                 <select
                   disabled={!snapshot}
                   value={root?.id ?? ''}
-                  onChange={(event) => setEntry(event.target.value)}
+                  onChange={(event) => {
+                    const node = nodes.get(event.target.value);
+                    if (node) focus(node);
+                  }}
                 >
                   {choices.map((item) => (
                     <option key={item.id} value={item.id}>
@@ -198,6 +229,11 @@ function Investigation({ detail, go, line, workspace, ask }: Props) {
             <Pending error={error} />
           ) : (
             <>
+              {needsSelection && (
+                <p role="status" className="flow-note warning">
+                  The previous entry point could not be identified after refresh. Choose an entry point.
+                </p>
+              )}
               <p className="flow-note">
                 {snapshot.notice ??
                   (calls

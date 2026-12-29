@@ -44,6 +44,14 @@ export function validateInput({ files, probe, packages, baselineTargets }: Verif
     if (Math.max(baseline, candidate) > 1024 * 1024)
       throw new Error('Verification accepts up to 1 MiB of source per version.');
   }
+  for (const { relativeImports } of files) {
+    if (relativeImports === undefined) continue;
+    if (!(relativeImports instanceof Map) || relativeImports.size > 500)
+      throw new Error('Invalid relative imports.');
+    for (const [specifier, target] of relativeImports)
+      if (typeof specifier !== 'string' || specifier.length > 2048 || !paths.has(target))
+        throw new Error('Invalid relative import.');
+  }
   if (
     baselineTargets &&
     (!Array.isArray(baselineTargets) ||

@@ -50,6 +50,7 @@ export function timeline(root: string, q: TimelineQuery): TimelineResult {
     commits,
     skipped: records.skipped,
     truncated: records.truncated,
+    reducedWindow: records.reducedWindow,
     shallow: shallow === 'true',
   };
 }

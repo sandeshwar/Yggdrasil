@@ -43,7 +43,7 @@ export function cssParity(index: WorkspaceIndex, q: CssParityRequest, check: () 
         stylesheetsScanned,
         markupFilesScanned,
         totalFindings,
-        parityScore,
+        ...(partial ? {} : { parityScore }),
         error,
         warning,
         info,

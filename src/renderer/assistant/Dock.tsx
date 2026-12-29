@@ -18,7 +18,7 @@ export type AuriFocus = Reference & {
 
 // The workspace selection and Auri's explicit target have independent lifetimes.
 // Browsing a citation must never silently retarget a pending edit or change consent.
-export function useAuri(selection: Reference, restore?: AuriFocus, workspace?: Workspace) {
+export function useAuri(selection: Reference | undefined, restore?: AuriFocus, workspace?: Workspace) {
   const [checked, setChecked] = useState<{ workspace: Workspace; review: ChangeReview }>();
   const [generation, reopen] = useState(0);
   useEffect(() => {
@@ -62,7 +62,7 @@ export function useAuri(selection: Reference, restore?: AuriFocus, workspace?: W
   function toggle() {
     if (visible) hide();
     else if (target) show(true);
-    else open(selection);
+    else if (selection) open(selection);
   }
   function browse() {
     expand(false);
@@ -164,7 +164,7 @@ export function AuriDock({
       document.querySelector<HTMLButtonElement>('.auri-toggle')?.focus();
   }, [visible, target]);
   if (!target) return null;
-  const different = selection.path !== target.path || selection.line !== target.line;
+  const different = selection && (selection.path !== target.path || selection.line !== target.line);
   return (
     <aside
       ref={panel}
@@ -229,7 +229,7 @@ export function AuriDock({
             detailIssue={detail.data ? undefined : detail.error || 'Refreshing pinned file…'}
             line={target.line}
             comparison={target.comparison}
-            selection={selection}
+            selection={selection ?? target}
             task={target.task}
             stackText={stackText}
             go={go}

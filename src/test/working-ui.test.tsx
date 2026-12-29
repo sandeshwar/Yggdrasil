@@ -27,7 +27,7 @@ const report: WorkingResult = {
   ],
 };
 
-function setup() {
+function setup(files = report.files) {
   const query = vi.fn(async (q: Query) => {
     if (q.type === 'review')
       return {
@@ -41,7 +41,7 @@ function setup() {
       };
     if (q.type !== 'working') throw new Error('Unexpected query');
     const matchesWorkspace = q.scope === 'unstaged';
-    const response: WorkingResult = { ...report, dir: q.dir, scope: q.scope };
+    const response: WorkingResult = { ...report, files, dir: q.dir, scope: q.scope };
     if (q.path)
       response.patch = {
         path: q.path,
@@ -74,6 +74,44 @@ function setup() {
   render(<Review {...props} />);
   return { ...props, query };
 }
+
+it('labels unstaged binary changes and never requests a text patch for them', async () => {
+  const { query } = setup([
+    { ...report.files[0], path: 'src/gone.dat', status: 'D', binary: true, countPending: false },
+    { ...report.files[0], path: 'src/text.dat', binary: true, countPending: true },
+  ]);
+  fireEvent.click(screen.getByText('Unstaged'));
+  await screen.findByText('Change overview');
+  expect(screen.getAllByText('Binary')).toHaveLength(2);
+  expect(screen.queryByText('On open')).toBeNull();
+  expect(screen.queryByText(/Partial line totals/)).toBeNull();
+  for (const path of ['gone.dat', 'text.dat']) {
+    fireEvent.click(screen.getByText(path));
+    expect(screen.getByText('Binary change. No inline patch.')).toBeVisible();
+    expect(screen.queryByText('Ask Auri')).toBeNull();
+  }
+  expect(query).not.toHaveBeenCalledWith(expect.objectContaining({ path: expect.any(String) }));
+});
+
+it('updates a deferred binary badge on first open and skips later patch requests', async () => {
+  const file = { ...report.files[0], path: 'src/late.dat', additions: 0, deletions: 0, countPending: true };
+  const { query } = setup([file]);
+  fireEvent.click(screen.getByText('Unstaged'));
+  await screen.findByText('On open');
+  query.mockResolvedValueOnce({
+    ...report,
+    scope: 'unstaged',
+    files: [{ ...file, binary: true, countPending: false }],
+  });
+  fireEvent.click(screen.getByText('late.dat'));
+  expect(await screen.findByText('Binary change. No inline patch.')).toBeVisible();
+  fireEvent.click(screen.getByText('Overview'));
+  expect(screen.getByText('Binary')).toBeVisible();
+  expect(screen.queryByText(/Partial line totals/)).toBeNull();
+  fireEvent.click(screen.getByText('late.dat'));
+  expect(screen.getByText('Binary change. No inline patch.')).toBeVisible();
+  expect(query.mock.calls.filter(([q]) => q.type === 'working' && q.path)).toHaveLength(1);
+});
 
 it('ranks changed files by observed evidence and guards staged source links when the checkout differs', async () => {
   const { query, go } = setup();
@@ -120,6 +158,35 @@ it('limits the folder selector and sends only matching new locations to source a
   expect(onInspect).toHaveBeenCalledWith('src/api.ts', 7);
   expect(onAnalyze).not.toHaveBeenCalled();
 }, 15000);
+
+it('keeps literal spaces when scoping working changes to sibling folders', async () => {
+  const { query } = setup();
+  fireEvent.click(screen.getByText('Staged'));
+  const input = screen.getByLabelText('Review folder');
+  for (const dir of ['src', ' src', 'src ', ' ']) {
+    fireEvent.change(input, { target: { value: dir } });
+    fireEvent.click(screen.getByText('Reload changes'));
+    await screen.findByText('Change overview');
+    expect(query).toHaveBeenLastCalledWith({ type: 'working', scope: 'staged', dir });
+  }
+});
+
+it('retains review progress on reload until the staging snapshot changes', async () => {
+  const { query } = setup();
+  fireEvent.click(screen.getByText('Staged'));
+  fireEvent.click(await screen.findByText('api.ts'));
+  await screen.findByText(/Snapshot only/);
+  fireEvent.click(screen.getByText('Mark reviewed'));
+  expect(screen.getByText('1 reviewed')).toBeVisible();
+  fireEvent.click(screen.getByText('Reload changes'));
+  expect(await screen.findByText('1 reviewed')).toBeVisible();
+  expect(screen.getByText('Reviewed')).toBeVisible();
+  await screen.findByText(/Snapshot only/);
+  query.mockResolvedValueOnce({ ...report, snapshot: 'b'.repeat(64) });
+  fireEvent.click(screen.getByText('Reload changes'));
+  expect(await screen.findByText('0 reviewed')).toBeVisible();
+  expect(screen.getByText('Change overview')).toBeVisible();
+});
 
 it('keeps working copy controls out of the built-in demo', () => {
   vi.stubGlobal('yggdrasil', { query: vi.fn() });

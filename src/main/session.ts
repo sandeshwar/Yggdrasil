@@ -184,6 +184,12 @@ export class Session {
     Atomics.store(this.flag, 0, 1);
   }
 
+  // Only the owner of a successfully loaded replacement may acknowledge a
+  // late cancellation. Otherwise the next monitor scan would be cancelled too.
+  acceptCommittedLoad() {
+    if (!this.closed) Atomics.store(this.flag, 0, 0);
+  }
+
   close(message = 'Workspace closed.') {
     if (this.closed) return this.termination;
     this.closed = true;

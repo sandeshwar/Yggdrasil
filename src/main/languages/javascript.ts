@@ -94,7 +94,18 @@ function analyze(file: string, source: string): Analysis {
     // Computed keys can contain comments and arbitrary expressions. Their
     // source spelling must never become a searchable declaration name.
     if (name && !ts.isComputedPropertyName(name) && name.getWidth(tree) <= 512) {
-      result.symbols.push({ name: name.getText(tree), kind, line: lineOf(name) });
+      result.symbols.push({
+        name: ts.isIdentifier(name) ? name.text : name.getText(tree),
+        kind,
+        line: lineOf(name),
+      });
+    }
+  }
+
+  function binding(name: ts.BindingName, kind: string) {
+    if (ts.isIdentifier(name)) return symbol(name, kind);
+    for (const element of name.elements) {
+      if (ts.isBindingElement(element)) binding(element.name, kind);
     }
   }
 
@@ -141,14 +152,14 @@ function analyze(file: string, source: string): Analysis {
       symbol(node.name, 'method');
     else if (ts.isVariableStatement(node)) {
       for (const decl of node.declarationList.declarations) {
-        if (!ts.isIdentifier(decl.name)) continue;
         if (
+          ts.isIdentifier(decl.name) &&
           decl.initializer &&
           (ts.isFunctionExpression(decl.initializer) || ts.isArrowFunction(decl.initializer))
         ) {
           symbol(decl.name, 'function');
         } else if (topLevel.has(node)) {
-          symbol(decl.name, node.declarationList.flags & ts.NodeFlags.Const ? 'constant' : 'variable');
+          binding(decl.name, node.declarationList.flags & ts.NodeFlags.Const ? 'constant' : 'variable');
         }
       }
     }
@@ -159,11 +170,25 @@ function analyze(file: string, source: string): Analysis {
   return result;
 }
 
+// Read complete attributes, including quoted values that contain ">" or
+// text resembling another attribute. Only literal script attributes matter.
+function scriptTag(source: string, offset: number) {
+  const attributes = new Map<string, string>();
+  const token = /\s*(?:(\/?>)|([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?)/y;
+  token.lastIndex = offset;
+  let match: RegExpExecArray | null;
+  while ((match = token.exec(source))) {
+    if (match[1]) return { attributes, start: token.lastIndex, closed: match[1] === '/>' };
+    const name = match[2].toLowerCase();
+    if (!attributes.has(name)) attributes.set(name, match[3] ?? match[4] ?? match[5] ?? '');
+  }
+}
+
 // Advance past each token once. Repeated unclosed script elements must not
 // repeatedly rescan the remaining source. Skip HTML comments and data scripts.
 function scripts(file: string, source: string): Analysis {
   const output: Analysis = { symbols: [], imports: [] };
-  const tags = /<!--|<script\b/gi;
+  const tags = /<!--|<script(?=[\s/>])/gi;
   const close = /<\/script\s*>/gi;
   let last = 0;
   let offset = 0;
@@ -175,28 +200,28 @@ function scripts(file: string, source: string): Analysis {
       tags.lastIndex = end + 3;
       continue;
     }
-    const start = source.indexOf('>', tags.lastIndex) + 1;
-    if (!start) break;
-    const attributes = source.slice(tags.lastIndex, start - 1);
+    const tag = scriptTag(source, tags.lastIndex);
+    if (!tag) continue;
+    const { attributes, start, closed } = tag;
     tags.lastIndex = start;
-    const src = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(attributes);
+    const src = attributes.get('src');
     if (src) {
       const line = offset + source.slice(last, token.index).split(/\r\n?|\n/).length;
-      output.imports.push({ specifier: src[1], line });
+      output.imports.push({ specifier: src, line });
       last = token.index;
       offset = line - 1;
     }
-    if (attributes.trimEnd().endsWith('/')) continue;
+    if (closed) continue;
     close.lastIndex = start;
     const end = close.exec(source);
     if (!end) break;
     tags.lastIndex = close.lastIndex;
-    if (src || /\btype\s*=\s*["'][^"']*json/i.test(attributes)) continue;
+    if (src || /json/i.test(attributes.get('type') ?? '')) continue;
     offset += source.slice(last, start).split(/\r\n?|\n/).length - 1;
     last = start;
     const code = source.slice(start, end.index);
     if (!code.trim()) continue;
-    const ext = /\blang\s*=\s*["']ts["']/i.test(attributes) ? '.ts' : '.tsx';
+    const ext = attributes.get('lang')?.toLowerCase() === 'ts' ? '.ts' : '.tsx';
     const result = analyze(file + ext, code);
     for (const symbol of result.symbols) output.symbols.push({ ...symbol, line: offset + symbol.line });
     for (const item of result.imports) output.imports.push({ ...item, line: offset + item.line });

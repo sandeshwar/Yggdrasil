@@ -7,7 +7,9 @@ import { parseWorkerRead, type Access, type AgentRead } from './tools.js';
 // This module is loaded only by a separately authorized agent worker.
 export function agentRead(root: string, index: WorkspaceIndex, access: Access, input: AgentRead) {
   const command = parseWorkerRead(input, access);
-  const end = performance.now() + 2000;
+  // A mutable Git comparison must verify the entire inventory twice.
+  // Leave the queue time to deliver a verified result inside five seconds.
+  const end = performance.now() + (command.type === 'changes' ? 4500 : 2000);
   const check = () => {
     if (performance.now() > end) throw new Error('BUSY');
   };

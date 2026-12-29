@@ -20,7 +20,7 @@ import type { Repositories } from './repositories.js';
 import type { Session } from '../session.js';
 import type { VerificationFile } from '../../shared/verification.js';
 
-type Snapshot = { scope: Scope; session: Session; original: string };
+type Snapshot = { scope: Scope; session: Session; original: string; relativeImports: Map<string, string> };
 export type Batch = {
   id: string;
   changes: Change[];
@@ -131,12 +131,17 @@ export function unchanged(
 export function trialFiles(repos: Repositories, trial: Trial): VerificationFile[] {
   unchanged(repos, trial);
   verifyChanges(trial.changes);
-  return trial.snapshots.map(({ scope, original, session }) => {
-    const change = trial.changes.find((c) => c.file === scope.path && c.root === session.root);
+  return verificationFiles(trial.snapshots, trial.changes);
+}
+
+export function verificationFiles(snapshots: Snapshot[], changes: Change[] = []): VerificationFile[] {
+  return snapshots.map(({ scope, original, session, relativeImports }) => {
+    const change = changes.find((c) => c.file === scope.path && c.root === session.root);
     return {
       path: scopeKey(scope),
       before: original,
       after: change ? change.after.replace(/^\uFEFF/, '') : original,
+      relativeImports,
     };
   });
 }
@@ -178,7 +183,19 @@ export async function prepareDiagnosis(repos: Repositories, request: DiagnosisRe
       throw new Error('Excerpt changed. Refresh and select it again.');
     size += Buffer.byteLength(original);
     if (size > 1024 * 1024) throw new Error('The selected files exceed the 1 MiB verification budget.');
-    snapshots.push({ scope, session, original });
+    // An omitted dependency must not redirect an import to a selected sibling.
+    // Keep only selected ES module edges, pinned to the same revision as the source.
+    const relativeImports = new Map<string, string>();
+    const local = files.filter((file) => file.repo === scope.repo);
+    if (local.length > 1) {
+      const detail = await repos.detail(scope.repo, scope.path);
+      for (const { specifier, target, loader } of detail.imports) {
+        if (loader === 'require' || !specifier.startsWith('.')) continue;
+        const selected = local.find((file) => file.path === target);
+        if (selected) relativeImports.set(specifier, scopeKey(selected));
+      }
+    }
+    snapshots.push({ scope, session, original, relativeImports });
   }
   signal.throwIfAborted();
   unchanged(repos, { snapshots, checkRevision });
@@ -250,7 +267,9 @@ export async function stageDiagnosis(
       evidence: [],
     };
   }
-  return stagePlan(prepared, response, edits);
+  const staged = await stagePlan(prepared, response, edits);
+  if (!connection && !staged.trial) staged.response.summary = 'No model contacted.';
+  return staged;
 }
 
 export async function stagePlan(

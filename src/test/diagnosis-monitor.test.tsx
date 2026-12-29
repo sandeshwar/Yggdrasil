@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantBridge } from '../shared/assistant';
 import type { Diagnosis, LabBridge } from '../shared/diagnosis';
@@ -6,6 +6,7 @@ import type { IndexStatus, Workspace } from '../shared/platform';
 import type { RepoInfo } from '../shared/repositories';
 import { diagnosisEditor, type Editor } from '../renderer/assistant/diagnosisEditor';
 import { DiagnosisPanel } from '../renderer/assistant/Diagnosis';
+import { useRecording } from '../renderer/assistant/recording';
 
 const workspace: Workspace = {
   id: 'shop',
@@ -42,7 +43,7 @@ afterEach(() => {
   });
 });
 
-async function panel(previewTarget = query) {
+async function panel(previewTarget = query, source = initial) {
   let notify!: (event: IndexStatus) => void;
   const unsubscribe = vi.fn();
   vi.stubGlobal('yggdrasil', {
@@ -55,7 +56,7 @@ async function panel(previewTarget = query) {
   });
   const lab = {
     list: vi.fn<LabBridge['list']>(async () => [primary, library]),
-    source: vi.fn<LabBridge['source']>(async () => [initial]),
+    source: vi.fn<LabBridge['source']>(async () => source.split('\n')),
     cancel: vi.fn(),
     diagnose: vi.fn<LabBridge['diagnose']>(),
     link: vi.fn(),
@@ -77,14 +78,15 @@ async function panel(previewTarget = query) {
     lastEdit: vi.fn(),
     inquire: vi.fn(),
   } satisfies AssistantBridge;
-  const view = (updated: number) => (
+  const project = { ...workspace };
+  const view = (current: Workspace, endpoint = 'http://localhost') => (
     <DiagnosisPanel
-      workspace={{ ...workspace, summary: { ...workspace.summary, updated } }}
+      workspace={current}
       initial={{ question: 'Price?', samples: [] }}
       previewTarget={previewTarget}
       lab={lab}
       bridge={bridge}
-      connection={{ endpoint: 'http://localhost', model: 'local', key: '' }}
+      connection={{ endpoint, model: 'local', key: '' }}
       settings={null}
       path="cart.ts"
       line={1}
@@ -92,23 +94,42 @@ async function panel(previewTarget = query) {
       refresh={vi.fn()}
     />
   );
-  const result = render(view(1));
-  const refreshPrimary = (updated: number) =>
+  const result = render(view(project));
+  const refreshPrimary = (updated: number, endpoint?: string) =>
     act(async () => {
-      result.rerender(view(updated));
+      result.rerender(view({ ...project, summary: { ...project.summary, updated } }, endpoint));
     });
   await screen.findByText('Add excerpt', {}, { timeout: 6000 });
   const update = (alias = 'r1', total = 1, id = workspace.id) =>
     act(async () => {
       notify({ id, enabled: true, limited: false, watching: 2, linked: { alias, total } });
     });
-  return { lab, bridge, update, refreshPrimary, unsubscribe, unmount: result.unmount };
+  return { project, lab, bridge, update, refreshPrimary, unsubscribe, unmount: result.unmount };
 }
 function selectDraft() {
   fireEvent.click(allow());
   fireEvent.click(screen.getByText('Add excerpt'));
   fireEvent.change(draft(), { target: { value: 'manual draft' } });
 }
+
+it('records a rejected local revision without attributing it to a model', async () => {
+  const { project, lab } = await panel();
+  const events = renderHook(() => useRecording(project));
+  selectDraft();
+  fireEvent.change(draft(), { target: { value: '' } });
+  lab.diagnose.mockResolvedValue({
+    summary: 'No model contacted.',
+    notice: 'No edits staged.',
+    evidence: [],
+    checks: [],
+  });
+  fireEvent.click(screen.getByText('Review local changes (1)'));
+  await screen.findByText('No edits staged.');
+  expect(lab.diagnose.mock.calls[0][0].connection).toBeUndefined();
+  expect(events.result.current?.events).toMatchObject([
+    { summary: 'Could not stage local changes', outcome: 'failed' },
+  ]);
+});
 
 async function projectPanel() {
   const { lab, bridge, refreshPrimary, update } = await panel({ ...query, repo: 'r0' });
@@ -331,6 +352,54 @@ describe('Auri linked source updates', () => {
 });
 
 describe('diagnosis editor transitions', () => {
+  it.each(['untouched', 'reverted', 'edited', 'matched by disk'])(
+    'only carries an outstanding edit across same-range replacements (%s)',
+    async (mode) => {
+      const original = 'export function price(q) { return q * 2 }';
+      const edit = original.replace('2', '4');
+      const external = original.replace('2', '3');
+      const { lab, refreshPrimary } = await panel({ ...query, repo: 'r0' }, original);
+      const revision = () => screen.getByLabelText('Local revision for r0/price.ts');
+      fireEvent.click(allow());
+      fireEvent.click(screen.getByText('Add excerpt'));
+      if (mode !== 'untouched') fireEvent.change(revision(), { target: { value: edit } });
+      if (mode === 'reverted') {
+        fireEvent.change(revision(), { target: { value: original } });
+        expect(revision()).toBeVisible();
+        expect(screen.getByText('Review local changes')).toBeDisabled();
+      }
+
+      async function replace(version: number, text: string) {
+        lab.source.mockResolvedValue([text]);
+        await refreshPrimary(version);
+        fireEvent.click(screen.getByText('Compare current lines'));
+        await screen.findByText('Current source');
+        expect(allow()).not.toBeChecked();
+        fireEvent.click(allow());
+        fireEvent.click(screen.getByText('Replace excerpt'));
+      }
+      if (mode === 'matched by disk') {
+        await replace(2, edit);
+        expect(screen.getByText('Review local changes')).toBeDisabled();
+      }
+      await replace(3, external);
+      if (mode === 'edited') {
+        expect(revision()).toHaveValue(edit);
+        lab.diagnose.mockResolvedValue({ summary: 'Review', evidence: [], checks: [] });
+        fireEvent.click(screen.getByText('Review local changes (1)'));
+        await screen.findByText('Revise investigation');
+        expect(lab.diagnose.mock.lastCall?.[0]).toMatchObject({
+          files: [{ text: external }],
+          replacements: [{ index: 0, text: edit }],
+        });
+      } else {
+        expect(revision()).toHaveValue(external);
+        expect(screen.getByText('Review local changes')).toBeDisabled();
+        expect(lab.diagnose).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   it.each(['r0', 'r1'])('protects a handwritten %s revision when replacing the excerpt', async (repo) => {
     const { lab, update, refreshPrimary } = await panel({ ...query, repo });
     const revision = () => screen.getByLabelText('Local revision for ' + repo + '/price.ts');
@@ -402,8 +471,87 @@ describe('diagnosis editor transitions', () => {
     },
   );
 
+  it('keeps test cases, generated output and the request limit across proposal reviews', async () => {
+    const source = 'export function tax() { return 0 }\nexport function price(q) { return q * 2 }';
+    const { lab, refreshPrimary } = await panel(query, source);
+    const change = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    const limit = 'Maximum model requests';
+    const target = 'r1/price.ts/price';
+    const revision = source.replace('q * 2', 'q * 4');
+    const proposal = {
+      path: 'r1/price.ts',
+      revision,
+      reason: 'price',
+      diff: { rows: [], additions: 1, deletions: 1, truncated: false },
+    };
+    lab.diagnose.mockResolvedValue({
+      summary: 'Price',
+      evidence: [],
+      checks: [],
+      plan: { id: 'one', changes: [proposal] },
+    });
+    fireEvent.click(allow());
+    fireEvent.click(screen.getByText('Add excerpt'));
+    fireEvent.change(draft(), { target: { value: revision } });
+    fireEvent.click(screen.getByText('Resolve with Auri'));
+    fireEvent.click(screen.getByText('Generate regression tests'));
+    change('Export to test', target);
+    change('Arguments 1 · JSON array', '[4]');
+    change('Expected 1', '16');
+    fireEvent.click(screen.getByText('Add case'));
+    change('Arguments 2 · JSON array', '[5]');
+    change('Expected 2', '20');
+    fireEvent.click(screen.getByLabelText('Keep a passing case private'));
+    change('Private arguments · JSON array', '[0]');
+    change('Private expected value', '0');
+    change(limit, '1');
+    fireEvent.click(screen.getByText('Generate test'));
+    expect(screen.getByText('Download test')).toBeInTheDocument();
+
+    for (const action of ['Revise investigation', 'Edit proposal locally']) {
+      fireEvent.click(screen.getByText('Review local changes (1)'));
+      const back = await screen.findByText(action);
+      if (action === 'Revise investigation') {
+        await refreshPrimary(2);
+        expect(screen.getByText('Run isolated check')).toBeDisabled();
+      }
+      fireEvent.click(back);
+      expect(screen.getByLabelText(limit)).toHaveValue('1');
+      expect(screen.getByLabelText('Export to test')).toHaveValue(target);
+      expect(screen.getByLabelText('Arguments 1 · JSON array')).toHaveValue('[4]');
+      expect(screen.getByLabelText('Expected 1')).toHaveValue('16');
+      expect(screen.getByLabelText('Arguments 2 · JSON array')).toHaveValue('[5]');
+      expect(screen.getByLabelText('Expected 2')).toHaveValue('20');
+      expect(screen.getByLabelText('Private arguments · JSON array')).toHaveValue('[0]');
+      expect(screen.getByLabelText('Private expected value')).toHaveValue('0');
+      expect(screen.getByText('Download test')).toBeInTheDocument();
+      const spec = screen.getByText(/ok\(subject\(4\) === 16\)/);
+      expect(spec).toHaveTextContent('ok(subject(5) === 20)');
+      expect(spec).not.toHaveTextContent('subject(0)');
+      expect(screen.getByLabelText('Regression probe')).toHaveValue('');
+    }
+    fireEvent.click(screen.getByText('Use regression probe and private check'));
+    fireEvent.click(screen.getByText('Run repair loop'));
+    fireEvent.click(await screen.findByText('Revise investigation'));
+    const repair = lab.diagnose.mock.lastCall?.[0].repair;
+    expect(repair?.attempts).toBe(1);
+    expect(repair?.probe).toContain('assert(subject(4) === 16);');
+    expect(repair?.probe).toContain('assert(subject(5) === 20);');
+    expect(repair?.probe).not.toContain('subject(0)');
+    expect(repair?.guard).toContain('assert(subject(0) === 0);');
+    change('Expected 2', '25');
+    expect(screen.queryByText('Download test')).toBeNull();
+
+    await refreshPrimary(2, 'https://other.example.org');
+    expect(screen.getByLabelText(limit)).toHaveValue('2');
+    expect(screen.getByLabelText('Regression probe')).toHaveValue('');
+    expect(screen.queryByLabelText('Export to test')).toBeNull();
+  });
+
   it('preserves local check edits across proposal revisions without sharing them with repair', async () => {
-    const { lab } = await panel();
+    const { lab, project } = await panel();
+    const events = renderHook(() => useRecording(project));
     selectDraft();
     const shared = "import {price} from 'r1/price'; assert(price === 4);";
     const local = shared + ' assert(price > 0); // local-only';
@@ -423,6 +571,9 @@ describe('diagnosis editor transitions', () => {
     fireEvent.change(screen.getByLabelText('Regression probe'), { target: { value: shared } });
     fireEvent.click(screen.getByText(/Review local changes/));
     const check = await screen.findByLabelText('Local check');
+    expect(events.result.current?.events).toMatchObject([
+      { summary: 'Prepared local changes for review', outcome: 'ok' },
+    ]);
     expect(check).toHaveValue(shared);
     fireEvent.click(screen.getByText('Run isolated check'));
     await screen.findByText(/The check reproduced the bug/);

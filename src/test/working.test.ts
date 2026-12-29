@@ -11,9 +11,10 @@ import {
 } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
-import { expect, it, describe, beforeEach, afterEach } from 'vitest';
+import { expect, it, describe, beforeEach, afterEach, vi } from 'vitest';
 import { WorkspaceIndex } from '../main/core/index';
-import { working } from '../main/analysis/working';
+import { working, workingAgentLimit } from '../main/analysis/working';
+import * as gitReader from '../main/analysis/gitReader';
 import { review } from '../main/analysis/review';
 import { contractChanges } from '../main/analysis/contracts';
 import { validate } from '../main/validation';
@@ -287,6 +288,31 @@ describe('working changes', { timeout: 20000 }, () => {
     ]);
   });
 
+  it('uses the staged blobs for both the summary and the pinned patch when diff attributes change', () => {
+    const path = 'app.ts';
+    save(path, 'export const value = 1;\n');
+    commit();
+    save(path, 'export const value = 2;\n');
+    save('data.dat', 'a\0b');
+    git('add', '--all');
+    index.refresh();
+    const first = summary('staged');
+    const original = patch(first, path);
+    expect(original.rows).toContainEqual(
+      expect.objectContaining({ type: 'add', text: 'export const value = 2;' }),
+    );
+    for (const attributes of ['app.ts -diff\ndata.dat diff\n', '']) {
+      save('.git/info/attributes', attributes);
+      expect(patch(first, path)).toEqual(original);
+      const reloaded = summary('staged');
+      expect(reloaded).toEqual(first);
+      expect(reloaded.files).toMatchObject([
+        { path, binary: false, additions: 1, deletions: 1 },
+        { path: 'data.dat', binary: true, additions: 0 },
+      ]);
+    }
+  });
+
   it('supports an unborn branch and rejects stale, absent and mismatched selections', () => {
     save('file.ts', 'original');
     git('add', 'file.ts');
@@ -305,6 +331,105 @@ describe('working changes', { timeout: 20000 }, () => {
     expect(() => patch(current, 'file.ts')).toThrow(/Reload/);
     index.refresh();
     expect(() => patch(current, 'file.ts')).toThrow(/Reload/);
+  });
+
+  it('invalidates an unstaged comparison on a failed source stamp before the index refreshes', () => {
+    save('file.ts', 'original');
+    save('second.ts', 'original');
+    commit();
+    save('file.ts', 'first edit');
+    save('second.ts', 'second edit');
+    const { updated } = index.refresh();
+    const report = summary('unstaged');
+    expect(report.files).toMatchObject([{ status: 'M' }, { status: 'M' }]);
+    expect(index.refresh().updated).toBe(updated);
+    expect(summary('unstaged').snapshot).toBe(report.snapshot);
+    save('file.ts', 'changed while the watcher is pending');
+    expect(index.summary().updated).toBe(updated);
+    expect(() => patch(report, 'second.ts')).toThrow(/Reload/);
+    const changed = summary('unstaged');
+    expect(changed).toMatchObject({ skipped: 1, files: [{ path: 'second.ts' }] });
+    expect(changed.snapshot).not.toBe(report.snapshot);
+  });
+
+  it('skips unresolved empty candidates instead of treating an incomplete name list as intent-to-add', () => {
+    save('blank.ts', '');
+    save('real.ts', 'before');
+    commit();
+    save('blank.ts', 'now nonempty');
+    save('real.ts', 'after');
+    save('new.ts', 'intent');
+    git('add', '-N', 'new.ts');
+    index.refresh();
+    const before = summary('unstaged');
+    expect(before.files.map((file) => file.status)).toEqual(['M', 'A', 'M']);
+    const original = gitReader.reader;
+    const spy = vi.spyOn(gitReader, 'reader').mockImplementation((root) => {
+      const read = original(root);
+      return Object.assign((args: string[], failure: string) => {
+        if (args.includes('--name-only'))
+          throw new gitReader.GitLimitError('output', Buffer.from('blank.ts\0'));
+        return read(args, failure);
+      }, read);
+    });
+    try {
+      const result = summary('unstaged');
+      expect(result).toMatchObject({
+        skipped: 2,
+        truncated: true,
+        files: [{ path: 'real.ts', status: 'M' }],
+      });
+      expect(result.snapshot).not.toBe(before.snapshot);
+      expect(() => patch(result, 'blank.ts')).toThrow(/Reload/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('reviews a literal change beyond the source budget under the same pin and rejects stale focus reads', () => {
+    const path = 'pkg/zz[1].ts';
+    save(path, 'old\n');
+    const names = Array.from({ length: 65 }, (_, i) => 'pkg/prefix' + i + '.txt');
+    for (const file of names) save(file, 'small');
+    commit();
+    save(path, 'new\n');
+    index.refresh();
+    // Simulate a full-size indexed source for each prefix path, leaving
+    // the literal target on the real stamp-checked WorkspaceIndex reader.
+    const body = 'x'.repeat(1024 * 1024);
+    const id = execFileSync('git', ['-C', root, 'hash-object', '-w', '--stdin'], {
+      input: body,
+      encoding: 'utf8',
+    }).trim();
+    execFileSync('git', ['-C', root, 'update-index', '--index-info'], {
+      input: names.map((file) => '100644 ' + id + '\t' + file + '\n').join(''),
+    });
+    const read = index.readSource.bind(index);
+    const reads = vi
+      .spyOn(index, 'readSource')
+      .mockImplementation((name) => (name === path ? read(name) : body));
+    const q = { type: 'working', scope: 'unstaged', dir: 'pkg' } as const;
+    const options = { limit: workingAgentLimit, offset: 0 };
+    const report = working(root, index, q, options);
+    expect(report).toMatchObject({ files: [], skipped: 0, truncated: true });
+    expect(reads).toHaveBeenCalledTimes(64);
+    const focused = () => working(root, index, q, { ...options, focus: path });
+    const target = focused();
+    expect(target).toMatchObject({
+      snapshot: report.snapshot,
+      truncated: true,
+      skipped: 0,
+      files: [{ path, status: 'M', additions: 1, deletions: 1, indexed: true }],
+    });
+    expect(patch(target, path)).toMatchObject({ additions: 1, deletions: 1, matchesWorkspace: true });
+    for (const focus of ['other/file.ts', 'pkg/../file.ts', 'pkg/.env', 'pkg/vendor/hidden.ts'])
+      expect(() => working(root, index, q, { focus })).toThrow(/Invalid/);
+    save(path, 'newer external edit\n');
+    expect(() => patch(target, path)).toThrow(/Reload/);
+    expect(() => working(root, index, q, { ...options, focus: path, recheck: true })).toThrow(/Reload/);
+    const stale = focused();
+    expect(stale).toMatchObject({ truncated: true, skipped: 1, files: [] });
+    expect(stale.snapshot).toBe(target.snapshot);
   });
 
   it('never asks for git worktree diffs, external clean filters, filesystem monitors or text conversion', () => {

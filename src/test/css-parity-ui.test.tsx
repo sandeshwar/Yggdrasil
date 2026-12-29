@@ -244,7 +244,11 @@ it('scans submitted folders only, clears stale results on index changes and igno
   expect(scan).toHaveBeenCalledTimes(3);
   expect(scan).toHaveBeenLastCalledWith({ type: 'cssParity', dir: 'src' });
   await act(async () => finish(report));
-  expect(screen.getByText(/Partial scan/)).toBeVisible();
+  expect(screen.getByText(/Partial scan/)).toHaveTextContent('unused tokens');
+  expect(screen.getByText('undefined-var (not checked)')).toBeInTheDocument();
+  edit('Rule', 'undefined-var');
+  expect(screen.getByText('This rule requires a complete scan.')).toBeVisible();
+  edit('Rule', '');
   expect(screen.queryByText(/Parity score/)).toBeNull();
   scan.mockResolvedValueOnce({
     ...report,

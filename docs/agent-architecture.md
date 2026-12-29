@@ -53,13 +53,13 @@ Module paths below are relative to the repository. Keep all protocol dependencie
 
 A private `agentRead` variant sits alongside `checkGeneration` in [WorkerQuery](../src/main/session.ts) with a typed Session method. Validate its discriminated input again in the worker. Execute **one bounded composite read per tool** inside the existing [generation guard](../src/main/worker.ts). Call existing traversal, investigation and knowledge functions there. Return a bounded projection, never the database or a full graph. Keep this variant out of the renderer's [Query union](../src/shared/platform.ts), preload and public validator.
 
-Prefer the private read for composite operations because the public search result loses the [incomplete-read callback](../src/main/core/search.ts), and separate IPC calls allow refresh between steps. Reuse existing queries directly where they already meet the contract. Factor shared dispatch only for genuinely identical policies. Avoid a second language registry, another graph representation or a new cache of source text.
+Prefer the private read for composite operations. It receives each [incomplete read](../src/main/core/search.ts) and keeps all steps in one index generation. Finder’s public `textSearch` query returns verified hits and a single `incomplete` flag. Reuse existing queries directly where they already meet the contract. Factor shared dispatch only for genuinely identical policies. Avoid a second language registry, another graph representation or a new cache of source text.
 
 ### Optional adapters
 
 | Component | Pattern and ownership |
 | --- | --- |
-| [Git comparison](../src/main/agents/changes.ts) | The adapter projects existing staged, unstaged and committed review results into bounded evidence. Git comparison identity and index revision are checked independently. |
+| [Git comparison](../src/main/agents/changes.ts) | The adapter rechecks staging state for working comparisons. Committed reads cache one immutable file listing per workspace, calculate counts for the page and recheck the base, head and merge base. A comparison pin includes the folder. Index revision checks run independently. |
 | [Coordination](../src/main/coordination.ts) | Each desktop feed owns an in-memory plan registry. The coordinator serializes submissions and rechecks the actor grant and session before committing a plan. |
 | [Decision sharing](../src/main/agentDecisions.ts) | An allowlist projects approved summaries from protected repository memory. Rechecking the note and cited versions on every access keeps the grant tied to the reviewed evidence. |
 | [Editor](../extensions/vscode/extension.cjs) | Commands use a local stdio client. A separate [reference provider adapter](../extensions/vscode/references.cjs) checks open saved documents against the file system and the authorized index. |
@@ -78,7 +78,7 @@ The operator configures an absolute trusted installation path, canonical workspa
 | `ygg_tests` | `path` | Ranked candidates, evidence, candidate counts and omissions. Optional `focus` is one exact identifier or literal. `limit` defaults to 10 and accepts 1 to 10. |
 | `ygg_context` | `task` | Task-specific evidence. Optional `path`, `line`, `focus`, `includeSource` and `maxBytes`. A line requires a path. A focus requires `includeSource: true`. |
 | `ygg_css_parity` | None | With source access, audit styles and components. Optional `dir`, `ruleId`, `severity` and `limit`. See [CSS parity](css-parity.md). |
-| `ygg_changes` | `scope` | With Git access, review staged, unstaged or committed paths. Pass `path` for details and `expectedComparison` to pin Git state. Committed comparisons accept optional `base`, `head` and `architecture`. To continue a list, send `data.nextOffset` as `offset` with both `expectedComparison` and `expectedSnapshot`. Omit `path` and repeat the comparison options. |
+| `ygg_changes` | `scope` | With Git access, review staged, unstaged or committed paths. Pass `dir` for a folder, `path` for file details and `expectedComparison` to pin Git state. Committed comparisons accept optional `base`, `head` and `architecture`. To continue a list, send `data.nextOffset` as `offset` with both `expectedComparison` and `expectedSnapshot`. Omit `path` and repeat the comparison options. |
 | `ygg_refresh` | None | Request a full reconciliation after a branch switch or uncertain monitor state. Coalesce calls and return status immediately. Poll status until ready. |
 
 For data tools accept an optional `expectedSnapshot`. Require it for follow-up reads that must agree with prior evidence. A tool cannot enlarge the server's startup permissions. Reject unknown properties, wrong types, non-integer bounds and invalid paths. Use existing [path and line rules](../src/shared/indexValidation.ts), a 256-character single-line task or query, and 3 to 80 characters for a literal focus. Reject a line beyond the indexed file. Keep credentials, URLs, shell commands and raw Git arguments outside the schema.
@@ -153,7 +153,7 @@ These are initial ceilings to tune in the [evaluation](agent-impact.md). Apply l
 | Resource | Initial policy |
 | --- | --- |
 | Ingress and scheduling | 16 KiB per input message before parsing, one active data request, eight queued, five seconds maximum queue wait. Serve lifecycle, cancellation and status independently. |
-| Time | Two seconds of cooperative work per data request, five seconds maximum client wait after dispatch. Recheck between stages. A synchronous call can overrun before control returns. Retain the existing 30-second worker query watchdog and separate scan watchdog. |
+| Time | Allow up to 4.5 seconds of cooperative work for Git comparisons, including snapshot verification, and two seconds for other reads. The client wait after dispatch is five seconds. Recheck between stages. A synchronous call can overrun before control returns. Retain the existing 30-second worker query watchdog and separate scan watchdog. |
 | Traversal | Reuse existing impact and trace budgets of 1,500 and 4,000 visited nodes respectively, with at most 500 neighbors per expansion and existing edge budgets. No recursive per-result graph queries. |
 | Context | One graph root, up to 12 implementation candidates, 40 literal hits, 8 excerpts, 21 lines and 4,000 characters per excerpt. Charge literal verification and excerpt reads against a shared 512 KiB allowance using indexed sizes. Report skipped large files. |
 | Output | Default 12 KiB structured result. Accept 2,048 to 32,768 bytes for context. Limit complete tool reply to 64 KiB, including text fallback. Remove whole low-priority items until both fit. Preserve status and counts. Fail explicitly if the minimum cannot fit. |

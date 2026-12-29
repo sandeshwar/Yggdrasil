@@ -22,10 +22,19 @@ assert(price(4) === 16);
 ```
 
 - Use synchronous JavaScript or TypeScript with ES modules. The runner rejects async functions, promises and dynamic imports in the probe and in modules it loads, even in unused functions. An immediately rejected promise can otherwise escape detection. The guest also blocks indirect access to the built-in Promise constructor and dynamic code generation through eval or function constructors. Attempting these operations invalidates the run even if the code catches the exception. The built-in `assert` expects the boolean `true`. Auri reports the first failing assertion by its execution order. If an exception is part of the bug, catch it in the probe and assert the expected outcome.
+- Ordinary data such as `({ Promise: 8 }).Promise` and the string `"__auri16"` is allowed. Probe identifiers starting with `__auri` are reserved for assertion tracking. Calls such as `Promise.resolve(8)` still invalidate the run.
 - Call `assert(condition)` directly. Auri cannot identify a failure through an alias, a callback such as `values.forEach(assert)`, or `assert.call(...)`. Rewrite such failures as direct assertions before verifying.
 - Load every changed file in both runs, directly or through its callers. The verifier checks module loading, so design assertions that actually exercise the changed behavior. Include edge cases, and avoid clock or random values.
-- Use virtual paths like `r1/src/price.ts` in the probe only. Source modules can use relative imports within a repository or a unique linked package name. A relative `.js` import can resolve to the corresponding `.ts` source. Bare package imports require the selected entry file itself. If a manifest declares an export map, its root must permit an ES module import. Resolution follows the declared order of Node 24 conditions, including `module-sync`. Without an export map, the verifier checks the legacy `main` and root index before considering source-only hints. A subpath-only map, blocked root or missing target prevents verification through that name. Use `import type` for type-only dependencies.
+- Use virtual paths like `r1/src/price.ts` in the probe only. Source modules can use relative imports within a repository or a unique linked package name. Use `import type` for type-only dependencies.
 - Only the selected files are available. The runner cannot install packages, find unselected files, interpret project-specific aliases, run CommonJS, or launch a test framework. No DOM, Node APIs, shell, network or filesystem bindings are exposed to the code.
+
+### Check import targets
+
+For a relative import such as `./fee`, Auri tries the supported file extensions before directory entries. If the index resolves that import to `fee.tsx`, select that file. Selecting only `fee/index.ts` leaves the import unavailable. A relative `.js` import can resolve to the corresponding `.ts` source. Inferred paths must agree with the workspace index. For a new relative import, name the exact selected file including its extension.
+
+Bare package imports require the selected entry file itself. If a manifest declares an export map, its root must permit an ES module import. Resolution follows the declared order of Node 24 conditions, including `module-sync`. A subpath-only map, blocked root or missing export target prevents verification through that name.
+
+Without an export map, Auri checks the legacy `main` and root index before considering source-only hints. A missing `main` target can fall back to `index.js` once Auri confirms the earlier candidates are absent. An excluded, unreadable or symlinked entry blocks that fallback even if navigation suggests the index file. Auri rechecks those absences before and after you approve a write.
 
 ### Check conditional cases
 

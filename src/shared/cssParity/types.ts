@@ -34,7 +34,7 @@ export type CssParityReport = {
     matchedFindings?: number;
     truncated: boolean;
     suppressedByBaseline: number;
-    parityScore: number;
+    parityScore: number | null;
     error: number;
     warning: number;
     info: number;

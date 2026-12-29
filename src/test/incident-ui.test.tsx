@@ -131,6 +131,45 @@ it('keeps logs out of the model and shares only an explicit selection with diagn
   expect(screen.getByLabelText('Stack trace or build output')).toHaveValue(privateLog);
   expect(screen.queryByText('Continue in diagnosis')).not.toBeInTheDocument();
 }, 15000);
+
+it('keeps a custom question through a retrace but requires fresh approval for the evidence', async () => {
+  const { refresh, inquire, diagnose, query } = setup();
+  const label = 'Question for the model or diagnosis';
+  const custom = 'Why does guest checkout lose the order ID after two refreshes?';
+  fireEvent.click(screen.getByText('Use trace from Search'));
+  fireEvent.click(screen.getByText('Trace locally'));
+  fireEvent.change(await screen.findByLabelText(label), { target: { value: custom } });
+  fireEvent.click(screen.getByLabelText('Select cart.ts'));
+  refresh(1);
+  expect(screen.getByLabelText(label)).toHaveValue(custom);
+  expect(screen.getByLabelText('Select cart.ts')).toBeChecked();
+  refresh(2);
+  expect(screen.queryByLabelText('Select cart.ts')).toBeNull();
+  expect(screen.getByLabelText('Stack trace or build output')).toHaveValue(privateLog);
+  fireEvent.click(screen.getByText('Trace locally'));
+  expect(await screen.findByLabelText(label)).toHaveValue(custom);
+  expect(screen.getByLabelText('Select cart.ts')).not.toBeChecked();
+  expect(screen.getByText('Investigate with model')).toBeDisabled();
+  expect(screen.getByText('Build regression test')).toBeDisabled();
+  expect(screen.getByText('Continue in diagnosis')).toBeDisabled();
+  expect(JSON.stringify(query.mock.calls)).not.toContain(custom);
+  expect(inquire).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText('Select cart.ts'));
+  fireEvent.click(screen.getByText('Continue in diagnosis'));
+  expect(diagnose).toHaveBeenCalledWith(expect.objectContaining({ question: custom }));
+  fireEvent.click(screen.getByText('Investigate with model'));
+  await screen.findByText('Check the caller');
+  expect(inquire.mock.calls[0][0].question).toBe(custom);
+  expect(JSON.stringify(inquire.mock.calls)).not.toContain('internal-ticket');
+
+  fireEvent.change(screen.getByLabelText('Stack trace or build output'), {
+    target: { value: 'TypeError: another error\n    at checkout (cart.ts:2)' },
+  });
+  fireEvent.click(screen.getByText('Trace locally'));
+  expect(await screen.findByLabelText(label)).not.toHaveValue(custom);
+  expect(screen.getByLabelText('Select cart.ts')).not.toBeChecked();
+});
+
 it('can start from the validated local CI line without importing other stack text or report data', async () => {
   const { query, inquire, go } = setup(true);
   fireEvent.click(screen.getByText('Trace locally'));
@@ -306,7 +345,15 @@ it('opts into compiler links only for the selected investigation and invalidates
     expect.objectContaining({ semantic: true, direction: 'in' }),
   ]);
   fireEvent.click(screen.getByLabelText('Select cart.ts'));
+  const label = 'Question for the model or diagnosis';
+  fireEvent.change(screen.getByLabelText(label), { target: { value: '' } });
   fireEvent.click(compiler);
   expect(screen.queryByText('Ranked hypotheses')).toBeNull();
+  fireEvent.click(screen.getByText('Trace locally'));
+  expect(await screen.findByLabelText(label)).toHaveValue('');
+  expect(screen.getByLabelText('Select cart.ts')).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText('Select cart.ts'));
+  expect(screen.getByText('Investigate with model')).toBeDisabled();
+  expect(screen.getByText('Continue in diagnosis')).toBeDisabled();
   expect(inquire).not.toHaveBeenCalled();
 }, 10000);

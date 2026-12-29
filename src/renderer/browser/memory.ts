@@ -1,6 +1,7 @@
 import { runAnalysis, type AnalysisIndex } from '../../shared/analysisQuery.js';
 import { simulate } from '../../shared/simulation.js';
 import { cssParity } from '../../shared/cssParity/audit.js';
+import { CssOmissions } from '../../shared/cssParity/inputs.js';
 import { systems } from '../../shared/systems.js';
 import { SemanticIndex, semanticSearch } from '../../shared/meaning.js';
 import { StaticModel } from 'mini-semantic-search';
@@ -37,6 +38,7 @@ const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')
 
 export class MemoryIndex implements GraphSource, AnalysisIndex {
   private readonly data = new Map<string, RecordData>();
+  private readonly omissions = new CssOmissions();
   private readonly children = new Map<string, Entry[]>([['', []]]);
   private readonly ranked: string[] = [];
   private readonly info: Summary = {
@@ -59,7 +61,7 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
     const warn = (message: string) => {
       if (info.warnings!.length < 10) info.warnings!.push(message.slice(0, 300));
     };
-    for await (const { path, body, bytes } of sources(selection, warn)) {
+    for await (const { path, body, bytes } of sources(selection, warn, index.omissions)) {
       const language = languageFor(path);
       const detail: Detail = {
         path,
@@ -203,8 +205,14 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
     for (const { detail } of this.data.values()) if (!dir || detail.path.startsWith(dir + '/')) yield detail;
   }
 
-  private *sources(dir: string) {
-    for (const { path } of this.files(dir)) yield { path, read: () => this.file(path).body };
+  *sources(dir: string) {
+    for (const { path, bytes } of this.files(dir)) yield { path, bytes, read: () => this.file(path).body };
+  }
+  sourceBytes(path: string) {
+    return this.data.get(path)?.detail.bytes;
+  }
+  cssOmissions() {
+    return this.omissions.paths;
   }
   private *edges() {
     for (const { path, imports } of this.files()) {
@@ -254,18 +262,17 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
     if (query.length > 256 || /[\r\n\0]/.test(query))
       throw new Error('Search one line up to 256 characters.');
     const hits: Hit[] = [];
-    if (mode === 'text' && [...query].length < 3) return hits;
-    const needle = query.toLowerCase();
-    const literal = mode === 'text' ? literalPattern(query) : undefined;
+    if (!limit || (mode === 'text' && [...query].length < 3)) return hits;
+    const literal = literalPattern(query);
     for (const [path, { detail, body }] of this.data) {
       if (dir && !path.startsWith(dir + '/')) continue;
-      if (mode === 'files' && path.toLowerCase().includes(needle)) {
-        hits.push({ path, line: 1, label: path, kind: detail.language });
+      if (mode === 'files') {
+        if (literal.test(path)) hits.push({ path, line: 1, label: path, kind: detail.language });
       } else if (mode === 'symbols') {
         for (const { name, kind, line } of detail.symbols) {
-          if (name.toLowerCase().includes(needle)) hits.push({ path, label: name, line, kind });
+          if (literal.test(name)) hits.push({ path, label: name, line, kind });
         }
-      } else if (literal?.test(body)) {
+      } else if (literal.test(body)) {
         let line = 0;
         for (const text of body.split(/\r\n|[\r\n]/)) {
           line++;
@@ -276,9 +283,9 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
           if (hits.length >= limit) return hits;
         }
       }
-      if (!needle && hits.length >= limit) break;
+      if (!query && hits.length >= limit) break;
     }
-    if (needle && mode !== 'text') {
+    if (query && mode !== 'text') {
       hits.sort(
         (a, b) =>
           Number(b.label === query) - Number(a.label === query) ||
@@ -301,7 +308,7 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
         throw new Error('Repository memory requires the desktop app.');
       case 'cssParity':
         if (!this.cssEngine) throw new Error('Load the CSS analyzer first.');
-        return cssParity(this.sources(''), q.dir, this.cssEngine, !!this.info.warnings?.length, q);
+        return cssParity(this, q.dir, this.cssEngine, q);
       case 'systems':
         return systems(this.sources(q.dir), q);
       case 'simulation':
@@ -350,6 +357,8 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
       case 'compare':
       case 'history':
         throw new Error('Git history is available in the desktop app. Browser folders exclude .git.');
+      case 'textSearch':
+        return { hits: this.search('text', q.query), incomplete: false };
       case 'search':
         return this.search(q.mode, q.query);
       default:

@@ -16,6 +16,7 @@ const result: EvolutionResult = {
   dir: '',
   shallow: false,
   truncated: false,
+  reducedWindow: false,
   skipped: 0,
   tip: ['src/new.ts', 'lib/moved.ts', 'stable.ts'],
   commits: [
@@ -96,6 +97,19 @@ describe('time machine controls', () => {
   afterEach(() => {
     window.yggdrasil = original;
     vi.useRealTimers();
+  });
+  it('distinguishes a shorter retry from a confirmed earlier transition', async () => {
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ ...result, reducedWindow: true })
+      .mockResolvedValueOnce({ ...result, truncated: true });
+    window.yggdrasil = { query } as unknown as Platform;
+    render(<Evolution workspace={{ name: 'repo' } as Workspace} compare={vi.fn()} go={vi.fn()} />);
+    expect(await screen.findByText(/shorter history window/)).toBeVisible();
+    expect(screen.queryByText('Earlier revisions available')).toBeNull();
+    fireEvent.click(screen.getByText('Load revisions'));
+    expect(await screen.findByText('Earlier revisions available')).toBeVisible();
+    expect(screen.queryByText(/shorter history window/)).toBeNull();
   });
   it('retains the selected snapshot and metric until the hash leaves the window', async () => {
     let current = result;

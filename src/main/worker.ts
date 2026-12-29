@@ -95,6 +95,14 @@ function execute(q: Query): Results[keyof Results] {
       return index.list(q.dir, q.offset, PAGE_SIZE);
     case 'detail':
       return index.detail(q.path);
+    case 'textSearch': {
+      const coverage: { incomplete: boolean; limited?: boolean } = { incomplete: false };
+      const hits = index.search('text', q.query, RESULT_LIMIT, '', (_, reason) => {
+        coverage.incomplete = true;
+        if (reason === 'limit') coverage.limited = true;
+      });
+      return { hits, ...coverage };
+    }
     case 'search':
       return index.search(q.mode, q.query, RESULT_LIMIT);
     case 'source':

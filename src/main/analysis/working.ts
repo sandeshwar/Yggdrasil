@@ -4,15 +4,26 @@ import { join } from 'node:path';
 import { checkedPath } from '../core/files.js';
 import type { WorkspaceIndex } from '../core/index.js';
 import { isWorkingQuery, type WorkingQuery, type WorkingResult } from '../../shared/working.js';
-import { HASH, included, reader, type ReadGit } from './gitReader.js';
-import { markIndexed, parseDiff, patch, type Entry } from './review.js';
+import { GitBinaryError, HASH, included, reader, type ReadGit } from './gitReader.js';
+import { countPage, markIndexed, parseDiff, rawDiffFlags, readDiff, patch, type Entry } from './review.js';
 import { compare } from './compare.js';
 
 const stale = 'The checkout or staging area changed. Reload changes and select the file again.';
 const unavailable = 'Open a local Git worktree to inspect staged or unstaged changes.';
 const filesLimit = 1000;
+export const workingAgentLimit = 100000;
+export const changePageSize = 50;
 const byteLimit = 64 * 1024 * 1024;
 
+type Git = ReturnType<typeof reader>;
+type Options = {
+  limit?: number;
+  focus?: string;
+  offset?: number;
+  recheck?: boolean;
+  expectedComparison?: string;
+};
+type Selection = Options & { limit: number };
 type Scan = {
   inventory: string;
   entries: Entry[];
@@ -20,57 +31,102 @@ type Scan = {
   conflicts: number;
   truncated: boolean;
   selectedText?: string;
+  sourceLimit?: number;
+  supplement?: Entry;
 };
-type Snapshot = { report: WorkingResult; entries: Entry[] };
+type Snapshot = { report: WorkingResult; entries: Entry[]; selection: Selection; supplement?: Entry };
 const snapshots = new WeakMap<WorkspaceIndex, Snapshot>();
 
-function scope(q: WorkingQuery) {
-  return q.path ?? (q.dir ? q.dir + '/' : '.');
+// Paged agent requests can interleave. Remember only recent source cutoffs,
+// never source text or a substitute for re-reading the whole Git inventory.
+const sourceLimits = new WeakMap<WorkspaceIndex, Map<string, number>>();
+
+export class WorkingVerificationTimeout extends Error {
+  constructor() {
+    super('Could not verify the previous scan in time. Reload changes in a smaller folder.');
+  }
 }
 
-function staged(git: ReadGit, q: WorkingQuery): Scan {
+function scope(q: WorkingQuery) {
+  return q.dir ? q.dir + '/' : '.';
+}
+
+function keep(entries: Entry[], entry: Entry, { limit, focus }: Selection) {
+  if (entries.length < limit) {
+    entries.push(entry);
+    return true;
+  }
+  if (entry.file.path === focus) entries[limit - 1] = entry;
+  return false;
+}
+
+function page(entries: Entry[], { focus, offset }: Selection) {
+  if (focus) return entries.filter((entry) => entry.file.path === focus);
+  return offset === undefined ? entries : entries.slice(offset, offset + changePageSize);
+}
+
+const cached = ['--cached', '--ita-invisible-in-index', '--no-renames', '--diff-filter=ADMT'];
+const stagedError = 'Cannot read staged changes. Check the Git index and try a smaller folder.';
+
+function staged(git: Git, q: WorkingQuery, selection: Selection): Scan {
   // --cached inspects trees and the Git index. Never use git status,
   // diff-files or git diff against disk: they can execute clean filters.
-  const raw = git(
-    [
-      'diff',
-      '--cached',
-      '--ita-invisible-in-index',
-      '--raw',
-      '--numstat',
-      '-z',
-      '--no-abbrev',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--ignore-submodules=all',
-      '--no-color',
-      '--no-renames',
-      '--diff-filter=ADMT',
-      '--relative',
-      '--',
-      scope(q),
-    ],
-    'Cannot read staged changes. Check the Git index and try a smaller folder.',
+  const entries: Entry[] = [];
+  let skipped = 0,
+    truncated = false,
+    header = '';
+  const raw = git.inventory(
+    ['diff', ...rawDiffFlags, ...cached, '--', scope(q)],
+    stagedError,
+    q.path || selection.recheck
+      ? undefined
+      : (field) => {
+          // With renames disabled each raw header has exactly one path.
+          if (!header) {
+            if (!field.startsWith(':')) throw new Error(stagedError);
+            header = field;
+            return;
+          }
+          const [entry] = parseDiff(header + '\0' + field + '\0');
+          header = '';
+          if (!entry.allowed) skipped++;
+          else if (!keep(entries, entry, selection)) truncated = true;
+        },
   );
-  const changes = parseDiff(raw);
-  const eligible = changes.filter((change) => change.allowed);
-  const unmerged = git(['ls-files', '--unmerged', '-z', '--', scope(q)], unavailable);
-  const conflicts = new Set(
-    unmerged
-      .split('\0')
-      .filter(Boolean)
-      .map((line) => line.slice(line.indexOf('\t') + 1)),
+  if (header) throw new Error(stagedError);
+  // Git emits the stages for a conflicted path consecutively.
+  let conflicts = 0,
+    previousConflict: string | undefined;
+  const unmerged = git.inventory(
+    ['ls-files', '--unmerged', '-v', '-z', '--', scope(q)],
+    stagedError,
+    q.path || selection.recheck
+      ? undefined
+      : (row) => {
+          const record = parseRecord(row);
+          if (!record.conflict) throw new Error(stagedError);
+          if (record.path !== previousConflict) conflicts++;
+          previousConflict = record.path;
+        },
   );
-  return {
-    inventory: createHash('sha256').update(raw).update(unmerged).digest('hex'),
-    entries: eligible.slice(0, filesLimit),
-    skipped: changes.length - eligible.length,
-    conflicts: conflicts.size,
-    truncated: eligible.length > filesLimit,
-  };
+  if (q.path) {
+    const result = readDiff(git, [...cached, '--', q.path], stagedError);
+    entries.push(...result.changes.filter((entry) => entry.allowed && entry.file.path === q.path));
+  } else if (!selection.recheck) {
+    const selected = page(entries, selection);
+    if (selected.length <= filesLimit) countPage(git, selected);
+  }
+  return { inventory: raw + unmerged, entries, skipped, conflicts, truncated };
 }
 
-type PathRecord = { path: string; previous: string; mode: string; omitted: boolean; conflict: boolean };
+type PathRecord = {
+  path: string;
+  previous: string;
+  mode: string;
+  omitted: boolean;
+  conflict: boolean;
+  intent?: boolean;
+};
 function parseRecord(row: string): PathRecord {
   if (row.startsWith('? '))
     return { path: row.slice(2), previous: '', mode: '', omitted: false, conflict: false };
@@ -143,75 +199,158 @@ function observe(root: string, index: WorkspaceIndex, record: PathRecord, budget
 // Ask Git for the paths it would actually stage against the empty tree.
 // --cached keeps this independent of working-tree filters, including on
 // unborn branches. Only run the extra inventory for an empty-blob candidate.
-function stagedPaths(git: ReadGit, q: WorkingQuery, hashLength: number) {
+function stagedPaths(git: ReadGit, paths: string[], hashLength: number) {
   const emptyTree = createHash(hashLength === 40 ? 'sha1' : 'sha256')
     .update('tree 0\0')
     .digest('hex');
-  return new Set(
-    git(
-      [
-        'diff',
-        '--cached',
-        '--ita-invisible-in-index',
-        '--name-only',
-        '--no-renames',
-        '--no-ext-diff',
-        '--no-textconv',
-        '--relative',
-        '-z',
-        emptyTree,
-        '--',
-        scope(q),
-      ],
-      'Cannot distinguish intent-to-add files. Choose a smaller folder.',
-    ).split('\0'),
+  const raw = git(
+    [
+      'diff',
+      '--cached',
+      '--ita-invisible-in-index',
+      '--name-only',
+      '--no-renames',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--relative',
+      '-z',
+      emptyTree,
+      '--',
+      ...paths,
+    ],
+    'Cannot distinguish intent-to-add files. Choose a smaller folder.',
   );
+  // This is a membership test. Only a successful, complete read can
+  // establish that a candidate was absent.
+  if (raw && !raw.endsWith('\0')) throw new Error(unavailable);
+  const staged = new Set(raw ? raw.slice(0, -1).split('\0') : []);
+  const requested = new Set(paths);
+  for (const path of staged) if (!requested.has(path)) throw new Error(unavailable);
+  return staged;
 }
 
-function unstaged(git: ReadGit, root: string, index: WorkspaceIndex, q: WorkingQuery): Scan {
-  const inventory = git(
-    ['ls-files', '--stage', '--others', '--exclude-standard', '-v', '-z', '--', scope(q)],
-    'Cannot read the staging area. Choose a smaller folder.',
-  );
-  const rows = inventory.split('\0');
-  const entries: Entry[] = [];
-  const conflicts = new Set<string>();
-  const budget = { bytes: 0 };
-  const deadline = performance.now() + 3500;
-  let stagedFiles: Set<string> | undefined;
+function indexInventory(
+  git: Git,
+  index: WorkspaceIndex,
+  pathspec: string,
+  visit?: (record: PathRecord) => void,
+) {
+  // ls-files gives intent-to-add and tracked empty files the same ID.
+  // Bind these distinctions to the pin even outside the source scan window.
+  const intents = createHash('sha256');
   let emptyBlob: string | undefined;
+  let pending: PathRecord[] = [],
+    candidates: PathRecord[] = [],
+    bytes = 0;
+  let incomplete = false;
+  function flush() {
+    if (candidates.length) {
+      let staged: Set<string> | undefined;
+      try {
+        staged = stagedPaths(
+          git,
+          candidates.map((record) => record.path),
+          candidates[0].previous.length,
+        );
+      } catch {
+        incomplete = true;
+      }
+      for (const record of candidates) {
+        if (!staged) record.omitted = true;
+        else record.intent = !staged.has(record.path);
+        intents.update(record.omitted ? '?' : record.intent ? '1' : '0');
+      }
+    }
+    if (visit) for (const record of pending) visit(record);
+    pending = [];
+    candidates = [];
+    bytes = 0;
+  }
+  const digest = git.inventory(
+    ['ls-files', '--stage', '--others', '--exclude-standard', '-v', '-z', '--', pathspec],
+    'Cannot read the staging area. Choose a smaller folder.',
+    (row) => {
+      const record = parseRecord(row);
+      if (
+        !record.conflict &&
+        !record.omitted &&
+        record.previous &&
+        record.previous === (emptyBlob ??= objectId('', record.previous)) &&
+        included(record.path) &&
+        index.contains(record.path)
+      ) {
+        // Bound both argument count and command length, including quoting.
+        const size = Buffer.byteLength(record.path) + 3;
+        if (bytes + size > 12000) flush();
+        bytes += size;
+        candidates.push(record);
+      }
+      pending.push(record);
+      if (pending.length >= 256) flush();
+    },
+  );
+  flush();
+  return { inventory: digest + intents.digest('hex'), incomplete };
+}
+
+function unstaged(
+  git: Git,
+  root: string,
+  index: WorkspaceIndex,
+  q: WorkingQuery,
+  selection: Selection,
+  replay?: number,
+): Scan {
+  const entries: Entry[] = [];
+  const budget = { bytes: 0 };
+  const observations = createHash('sha256');
+  const deadline = performance.now() + 3500;
+  let conflicts = 0,
+    previousConflict: string | undefined;
   let skipped = 0,
     truncated = false,
-    selectedText: string | undefined;
-  for (const row of rows) {
-    if (!row) continue;
-    if (entries.length >= filesLimit || budget.bytes >= byteLimit || performance.now() > deadline) {
-      truncated = true;
-      break;
-    }
-    const record = parseRecord(row);
+    selectedText: string | undefined,
+    supplement: Entry | undefined;
+  let scanned = 0,
+    covered = 0,
+    stopped = false;
+  function atLimit() {
+    if (covered === replay || scanned >= workingAgentLimit || budget.bytes >= byteLimit) return true;
+    if (performance.now() <= deadline) return false;
+    if (replay !== undefined) throw new WorkingVerificationTimeout();
+    return true;
+  }
+  function inspect(record: PathRecord, literal = false) {
     const { path } = record;
+    if (literal && path !== q.path) return;
     if (record.conflict) {
-      conflicts.add(path);
-      continue;
+      if (path !== previousConflict) conflicts++;
+      previousConflict = path;
+      return;
     }
     if (record.omitted || !included(path)) {
       skipped++;
-      continue;
+      return;
+    }
+    if (!literal) {
+      // Count all attempts, including clean files and failed stamp checks.
+      // Replays must stop at the same boundary even if counts are deferred.
+      if (!stopped && atLimit()) {
+        observations.update(JSON.stringify(['limit', covered]));
+        stopped = true;
+        truncated = true;
+      }
+      // One explicitly requested, indexed file may use its own source
+      // allowance. It still goes through the ordinary stamp and mode checks.
+      if (!stopped) covered++;
+      else if (path !== selection.focus) return;
     }
     const untracked = !record.previous;
     // An intent entry that disappeared from disk is still a deletion of
     // the empty index blob. Only a present file needs the addition override.
-    if (
-      !untracked &&
-      record.previous === (emptyBlob ??= objectId('', record.previous)) &&
-      index.contains(path)
-    ) {
-      stagedFiles ??= stagedPaths(git, q, record.previous.length);
-      if (!stagedFiles.has(path)) {
-        record.previous = '';
-        record.mode = '';
-      }
+    if (record.intent) {
+      record.previous = '';
+      record.mode = '';
     }
     const { previous } = record;
     let observed;
@@ -219,9 +358,12 @@ function unstaged(git: ReadGit, root: string, index: WorkspaceIndex, q: WorkingQ
       observed = observe(root, index, record, budget);
     } catch {
       skipped++;
-      continue;
+      // The workspace watcher may not have advanced the generation yet.
+      // Invalidate a previous observation as soon as its stamp fails.
+      if (!literal && !stopped) observations.update(JSON.stringify(['skipped', path]));
+      return;
     }
-    if (!observed) continue;
+    if (!observed) return;
     const { status, current, text, modeChanged } = observed;
     const file: Entry['file'] = {
       path,
@@ -234,32 +376,50 @@ function unstaged(git: ReadGit, root: string, index: WorkspaceIndex, q: WorkingQ
       countPending: true,
       ...(untracked ? { untracked: true } : {}),
     };
-    entries.push({ file, previous, current, allowed: true });
-    if (q.path) {
-      if (q.path === path) selectedText = text;
-      continue;
+    const entry = { file, previous, current, allowed: true };
+    if (literal) {
+      entries.push(entry);
+      selectedText = text;
+      return;
     }
+    // Check a supplementary selection separately. Neither its success nor
+    // its failure should change the pin for the ordinary scan.
+    if (!stopped) {
+      observations.update(JSON.stringify(identity(entry)));
+      scanned++;
+    } else supplement = entry;
+    if (q.path || selection.recheck) return;
+    if (!keep(entries, entry, selection)) truncated = true;
     // A large refactor should still list files quickly. Compute remaining
     // counts on demand when the user opens a patch.
-    if (entries.length <= 20 && performance.now() < deadline - 1000) {
+    const wantsCounts = selection.focus ? path === selection.focus : scanned <= 20 && !selection.offset;
+    if (wantsCounts && performance.now() < deadline - 1000) {
       try {
         const prior = previous ? git(['cat-file', 'blob', previous], 'The staged file is unavailable.') : '';
         const delta = compare(prior, text ?? '');
         file.additions = delta.additions;
         file.deletions = delta.deletions;
         file.countPending = false;
-      } catch {
-        // Unavailable local blob, binary comparison or diff budget reached.
+      } catch (error) {
+        if (error instanceof GitBinaryError) {
+          file.binary = true;
+          file.countPending = false;
+        }
+        // Other failures leave counts pending for a later patch request.
       }
     }
   }
+  const { inventory, incomplete } = indexInventory(git, index, scope(q), inspect);
+  if (q.path) indexInventory(git, index, q.path, (record) => inspect(record, true));
   return {
-    inventory: createHash('sha256').update(inventory).digest('hex'),
+    inventory: inventory + observations.digest('hex'),
     entries,
     skipped,
-    truncated,
-    conflicts: conflicts.size,
+    truncated: truncated || incomplete,
+    conflicts,
     selectedText,
+    sourceLimit: stopped ? covered : undefined,
+    supplement,
   };
 }
 
@@ -267,9 +427,29 @@ function identity({ file, previous, current }: Entry) {
   return [file.path, file.status, previous, current, file.modeChanged, !!file.untracked];
 }
 
-export function working(root: string, index: WorkspaceIndex, q: WorkingQuery): WorkingResult {
-  if (!isWorkingQuery(q)) throw new Error('Invalid local review request.');
+function same(a: Entry, b: Entry) {
+  return JSON.stringify(identity(a)) === JSON.stringify(identity(b));
+}
+
+export function working(
+  root: string,
+  index: WorkspaceIndex,
+  q: WorkingQuery,
+  options: Options = {},
+): WorkingResult {
+  const { focus, offset, limit = filesLimit, recheck } = options;
+  if (
+    !isWorkingQuery(q) ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) ||
+    (focus !== undefined &&
+      (!included(focus) || (q.dir && !focus.startsWith(q.dir + '/')) || (q.path && q.path !== focus)))
+  )
+    throw new Error('Invalid local review request.');
   const prior = snapshots.get(index);
+  const selection =
+    q.path && prior ? prior.selection : { focus, offset, limit: Math.min(limit, workingAgentLimit), recheck };
   const expected = q.path ? prior?.entries.find((entry) => entry.file.path === q.path) : undefined;
   if (
     q.path &&
@@ -283,27 +463,61 @@ export function working(root: string, index: WorkspaceIndex, q: WorkingQuery): W
   const git = reader(root);
   if (git(['rev-parse', '--is-inside-work-tree'], unavailable).trim() !== 'true')
     throw new Error(unavailable);
-  const { inventory, entries, skipped, truncated, conflicts, selectedText } =
-    q.scope === 'staged' ? staged(git, q) : unstaged(git, root, index, q);
-  for (const entry of entries) markIndexed(index, entry.file);
+  const updated = index.summary().updated;
+  const pin =
+    q.snapshot ??
+    options.expectedComparison ??
+    (recheck && prior?.report.scope === q.scope && prior.report.dir === q.dir
+      ? prior.report.snapshot
+      : undefined);
+  const replay = pin ? (sourceLimits.get(index)?.get(pin) ?? Infinity) : undefined;
+  const { inventory, entries, skipped, truncated, conflicts, selectedText, sourceLimit, supplement } =
+    q.scope === 'staged' ? staged(git, q, selection) : unstaged(git, root, index, q, selection, replay);
+  // Keep the pin independent of presentation limits, focus and optional
+  // counts. The index generation binds all stamp-checked workspace reads.
+  const snapshot = createHash('sha256')
+    .update(JSON.stringify([q.scope, q.dir, inventory, updated]))
+    .digest('hex');
   if (q.path) {
     // Resolve again by literal path. Never trust object IDs from the renderer
     // or pair an old list entry with a newly staged or externally edited file.
     const actual = entries.find((entry) => entry.file.path === q.path);
-    if (
-      !prior ||
-      !actual ||
-      !expected ||
-      JSON.stringify(identity(actual)) !== JSON.stringify(identity(expected))
-    )
+    if (!prior || !actual || !expected || snapshot !== q.snapshot || !same(actual, expected))
       throw new Error(stale);
-    return { ...prior.report, patch: patch(git, index, actual, selectedText) };
+    // The literal read verifies identity without recomputing counts.
+    if (expected.file.binary) actual.file.binary = true;
+    markIndexed(index, actual.file);
+    try {
+      return { ...prior.report, patch: patch(git, index, actual, selectedText) };
+    } catch (error) {
+      if (!(error instanceof GitBinaryError)) throw error;
+      // Deferred counts can make this the first read of the index blob.
+      // Return the corrected summary without any inline source or patch.
+      expected.file = { ...expected.file, binary: true, countPending: false };
+      prior.report = { ...prior.report, files: prior.entries.map((entry) => entry.file) };
+      return prior.report;
+    }
   }
-  // A conflict or a change outside the visible prefix can leave every
-  // displayed row unchanged. Pin the full Git inventory without exposing it.
-  const snapshot = createHash('sha256')
-    .update(JSON.stringify([q.scope, q.dir, inventory, skipped, conflicts, truncated, entries.map(identity)]))
-    .digest('hex');
+  // A focused agent response must still verify the selected file even if
+  // that file is outside the source coverage of the shared comparison.
+  if (
+    focus &&
+    prior?.supplement?.file.path === focus &&
+    prior.report.snapshot === pin &&
+    (!supplement || !same(prior.supplement, supplement))
+  )
+    throw new Error(stale);
+  // Rechecks return only usable identity, never a replacement list.
+  if (recheck)
+    return { scope: q.scope, dir: q.dir, snapshot, files: [], skipped, truncated: true, conflicts };
+  if (sourceLimit !== undefined) {
+    const limits = sourceLimits.get(index) ?? new Map<string, number>();
+    limits.delete(snapshot);
+    limits.set(snapshot, sourceLimit);
+    if (limits.size > 32) limits.delete(limits.keys().next().value!);
+    sourceLimits.set(index, limits);
+  }
+  for (const entry of page(entries, selection)) markIndexed(index, entry.file);
   const report: WorkingResult = {
     scope: q.scope,
     dir: q.dir,
@@ -313,6 +527,6 @@ export function working(root: string, index: WorkspaceIndex, q: WorkingQuery): W
     truncated,
     conflicts,
   };
-  snapshots.set(index, { report, entries });
+  snapshots.set(index, { report, entries, selection, supplement });
   return report;
 }

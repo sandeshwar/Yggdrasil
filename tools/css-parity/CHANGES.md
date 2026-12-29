@@ -43,8 +43,9 @@ Otherwise the finding says which token fits and why it was not applied.
 
 ## Limits
 
-- It does not follow the CSS import graph. It assumes a token defined in a
-  package is loaded everywhere in that package.
+- It generally assumes styles in a package load together. A sheet reached
+  through a conditional local CSS import needs an unconditional path from the
+  consumer to supply a safe replacement. Media queries are not evaluated.
 - `el.style.x = ...` and style objects outside `style={{}}` or styled templates
   are not checked.
 - Variables built from data outside the scan, such as a remote theme,

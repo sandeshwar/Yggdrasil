@@ -30,6 +30,7 @@ export type Location = {
   zoom?: ZoomLevel;
   path: string;
   view: View;
+  flowSymbol?: string;
   line: number;
   root: string | null;
   depth: number;
@@ -38,6 +39,7 @@ export type Location = {
   route?: Graph;
   grouped?: boolean;
   excludeTypes?: boolean;
+  impactFilters?: { filter: string; scope: string };
   folder?: string;
 };
 export type Navigation = { entries: Location[]; cursor: number };
@@ -63,13 +65,17 @@ export function navigate(state: Navigation, action: Action): Navigation {
           validate: undefined,
           line: 1,
           zoom: undefined,
+          flowSymbol: undefined,
+          impactFilters: undefined,
           comparison: undefined,
           route: undefined,
         };
       }
       const root = row.root && removed.has(row.root) ? row.path : row.root;
-      return row.route || root !== row.root || incomplete
-        ? { ...row, root, route: undefined, validate: incomplete || row.validate }
+      // Symbol IDs can change when declarations move within the target file.
+      const flowSymbol = incomplete || changes?.modified.includes(row.path) ? undefined : row.flowSymbol;
+      return row.route || root !== row.root || incomplete || row.flowSymbol !== flowSymbol
+        ? { ...row, root, flowSymbol, route: undefined, validate: incomplete || row.validate }
         : row;
     });
     return { ...state, entries };
@@ -78,6 +84,9 @@ export function navigate(state: Navigation, action: Action): Navigation {
     return { ...state, cursor: Math.max(0, Math.min(state.cursor + action.move, state.entries.length - 1)) };
   const current = state.entries[state.cursor];
   const next = { ...current, ...action.to };
+  if (next.view !== 'Impact' || next.path !== current.path) next.impactFilters = undefined;
+  if (next.view !== 'Flow' || next.path !== current.path || next.line !== current.line)
+    next.flowSymbol = next.view === 'Flow' ? action.to.flowSymbol : undefined;
   if ((Object.keys(next) as (keyof Location)[]).every((k) => current[k] === next[k])) return state;
   if (action.replace)
     return { ...state, entries: state.entries.map((row, i) => (state.cursor === i ? next : row)) };

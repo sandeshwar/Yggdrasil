@@ -1,4 +1,10 @@
-import { history, revisionText } from '../main/analysis/gitAnalysis';
+import {
+  getFilesChangedInCommit,
+  getRecentCommits,
+  history,
+  revisionText,
+} from '../main/analysis/gitAnalysis';
+import * as gitReader from '../main/analysis/gitReader';
 import { working } from '../main/analysis/working';
 import { reviewArchitecture } from '../main/analysis/reviewProof';
 import { HistoryReader } from '../main/analysis/historyReader';
@@ -8,7 +14,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isReviewQuery } from '../shared/review.js';
 import { WorkspaceIndex } from '../main/core/index.js';
 import { timeline } from '../main/analysis/timeline.js';
@@ -97,6 +103,116 @@ describe('committed PR review', () => {
     write('other.ts', 'export const outer = true;\n');
     commit('fork');
   });
+  it('reads all 40 large subjects and compares literal file revisions beyond 1 MiB of metadata', () => {
+    const sub = path.join(root, 'pkg');
+    const file = 'service[1].ts';
+    const base = git('rev-parse', 'HEAD');
+    const subject = (i: number) => i + ' | ' + 's'.repeat(27000);
+    const edits = Array.from({ length: 40 }, (_, i) =>
+      [
+        'commit refs/heads/main',
+        'committer Test | Author <test@example.com> 1700000000 +0000',
+        'data ' + subject(i).length,
+        subject(i),
+        ...(i === 0 ? ['from ' + base] : []),
+        'M 100644 inline pkg/' + file,
+        'data ' + String(i).length,
+        String(i),
+        '',
+      ].join('\n'),
+    ).join('\n');
+    execFileSync('git', ['-C', root, 'fast-import', '--quiet'], { input: edits });
+    const entries = history(sub, file);
+    expect(entries).toHaveLength(40);
+    expect(entries[0].subject).toBe(subject(39).slice(0, 400));
+    expect(entries[39].reducedWindow).toBeUndefined();
+    expect(revisionText(sub, file, entries[39].hash)).toBe('0');
+    const recent = getRecentCommits(root, 40);
+    expect(recent.map((c) => c.hash)).toEqual(entries.map((c) => c.hash));
+    expect(recent[0]).toMatchObject({ author: 'Test | Author', message: subject(39) });
+  });
+
+  it('reports the listing limit if even one revision is too large', () => {
+    const tree = git('rev-parse', 'HEAD^{tree}');
+    const huge = execFileSync(
+      'git',
+      ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit-tree', tree],
+      { input: Buffer.alloc(16 * 1024 * 1024, 'x'), encoding: 'utf8' },
+    ).trim();
+    git('update-ref', 'HEAD', huge);
+    expect(() => history(root, 'pkg/service.ts')).toThrow(/listing exceeds 16 MiB/);
+    expect(() => getRecentCommits(root, 1)).toThrow(/listing exceeds 16 MiB/);
+  }, 15000);
+
+  it('keeps the exact source byte limit, NUL and UTF-8 guards when comparing a listed file', () => {
+    const sub = path.join(root, 'pkg');
+    const atLimit = 'x'.repeat(1024 * 1024);
+    write('pkg/-z', atLimit);
+    write('pkg/large.ts', atLimit + 'x');
+    write('pkg/binary.ts', Buffer.from([0]));
+    write('pkg/invalid.ts', Buffer.from([0xff]));
+    const head = commit('source limits');
+    expect(revisionText(sub, '-z', head).length).toBe(atLimit.length);
+    for (const file of ['large.ts', 'binary.ts', 'invalid.ts']) {
+      expect(() => revisionText(sub, file, head)).toThrow(/UTF-8 blobs up to 1 MiB/);
+    }
+  });
+
+  it('pairs commit statuses with literal paths and counts, including zero-line additions and pure insertions', () => {
+    const renamed = process.platform === 'win32' ? 'pkg/new [1].ts' : 'pkg/new\t[1]\n.ts';
+    git('mv', 'pkg/original name.ts', renamed);
+    git('rm', 'pkg/removed.ts');
+    write('pkg/empty.ts', '');
+    write('pkg/service.ts', 'export function before() {}\nexport const extra=1;\n');
+    const head = commit('four changes');
+    const blob = git('rev-parse', 'HEAD:pkg/empty.ts');
+    expect(() => getFilesChangedInCommit(root, blob)).toThrow(/changes in this commit/);
+    const changes = getFilesChangedInCommit(root, head);
+    expect(changes).toHaveLength(4);
+    expect(changes).toEqual(
+      expect.arrayContaining([
+        { commitHash: head, filePath: renamed, changeType: 'R', additions: 0, deletions: 0 },
+        { commitHash: head, filePath: 'pkg/empty.ts', changeType: 'A', additions: 0, deletions: 0 },
+        { commitHash: head, filePath: 'pkg/removed.ts', changeType: 'D', additions: 0, deletions: 1 },
+        { commitHash: head, filePath: 'pkg/service.ts', changeType: 'M', additions: 1, deletions: 0 },
+      ]),
+    );
+  });
+
+  it('retries whole revisions at the resolved head without claiming extra history at the root', () => {
+    const file = 'service[1].ts';
+    const sub = path.join(root, 'pkg');
+    write('pkg/' + file, 'package');
+    write(file, 'root');
+    const head = commit('only transition');
+    const original = gitReader.reader;
+    const spy = vi.spyOn(gitReader, 'reader').mockImplementation((dir) => {
+      const read = original(dir);
+      let retry = false;
+      const limited: gitReader.ReadGit = (args, failure) => {
+        if (args.includes('log')) {
+          expect(args[args.indexOf('--') - 1]).toBe(head);
+          if (!retry) {
+            retry = true;
+            throw new gitReader.GitLimitError('output', Buffer.from('incomplete'));
+          }
+        }
+        return read(args, failure);
+      };
+      return Object.assign(limited, read);
+    });
+    try {
+      expect(history(sub, file)).toMatchObject([{ hash: head, reducedWindow: true }]);
+      expect(revisionText(sub, file, head)).toBe('package');
+      expect(getRecentCommits(root, 2).map((c) => c.hash)).toEqual([head]);
+      for (const result of [timeline(root, { type: 'timeline' }), evolution(root, { type: 'evolution' })]) {
+        expect(result).toMatchObject({ reducedWindow: true, truncated: false, commits: [{ hash: head }] });
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('compares a file deleted only during a merge against an empty snapshot', () => {
     const file = 'pkg/service.ts';
     git('switch', '-q', '-c', 'side');
@@ -284,6 +400,75 @@ describe('committed PR review', () => {
       scoped.close();
     }
   });
+  it('reviews changes after more than 1 MiB of excluded Git paths across all comparison views', () => {
+    const path = 'zz-review.ts';
+    write(path, 'export const value = 1;\n');
+    git('add', path);
+    const blob = git('rev-parse', ':' + path);
+    // Populate only the Git index. The sole visible change comes after the
+    // old output ceiling even in the most compact file inventory.
+    const count = 6000;
+    const prefix = 'vendor/' + 'x'.repeat(170);
+    const input = Array.from(
+      { length: count },
+      (_, i) => '100644 ' + blob + '\t' + prefix + i + '.ts\n',
+    ).join('');
+    execFileSync('git', ['-C', root, 'update-index', '--index-info'], { input });
+    const q = { type: 'working', scope: 'staged', dir: '' } as const;
+    const staged = working(root, index, q);
+    const expected = { files: [{ path, status: 'A', additions: 1 }], skipped: count, truncated: false };
+    expect(staged).toMatchObject(expected);
+    expect(working(root, index, { ...q, snapshot: staged.snapshot, path }).patch?.additions).toBe(1);
+    git('commit', '-qm', 'large listing');
+    const changed = getFilesChangedInCommit(root, git('rev-parse', 'HEAD'));
+    expect(changed).toHaveLength(count + 1);
+    expect(changed[count]).toMatchObject({ filePath: path, changeType: 'A', additions: 1 });
+    const report = review(root, index, { type: 'review' });
+    expect(report).toMatchObject(expected);
+    expect(
+      review(root, index, { type: 'review', base: report.base, head: report.head, path }).patch?.additions,
+    ).toBe(1);
+    expect(timeline(root, { type: 'timeline' })).toMatchObject({
+      commits: [{ files: [{ path, additions: 1 }] }],
+      skipped: count,
+      truncated: false,
+    });
+    const changes = evolution(root, { type: 'evolution' });
+    expect(changes.tip).toContain(path);
+    expect(changes.commits).toMatchObject([{ files: [{ path, additions: 1 }] }]);
+    expect(reviewArchitecture(root)).toMatchObject({
+      before: { files: 5 },
+      after: { files: 6 },
+      partial: false,
+    });
+    write(path, 'export const value = 2;\n');
+    index.refresh();
+    expect(working(root, index, { ...q, scope: 'unstaged' })).toMatchObject({
+      ...expected,
+      files: [{ path, status: 'M', additions: 1, deletions: 1 }],
+    });
+  }, 20000);
+
+  it('keeps committed binary flags and export evidence stable when local diff attributes change', () => {
+    const file = 'pkg/added.ts';
+    write(file, 'export const added = 1;\n');
+    write('pkg/data.dat', 'a\0b');
+    const head = commit('add export');
+    const q = { type: 'review', head, base: git('rev-parse', 'HEAD~1') } as const;
+    write('.git/info/attributes', '*.ts -diff\n*.dat diff\n');
+    const summary = review(root, index, q);
+    expect(summary.files).toMatchObject([
+      { path: file, binary: false, additions: 1 },
+      { path: 'pkg/data.dat', binary: true, additions: 0 },
+    ]);
+    const open = () => review(root, index, { ...q, path: file }).patch;
+    const original = open();
+    expect(original?.contracts).toMatchObject([{ kind: 'Export', change: 'added', name: 'added' }]);
+    write('.git/info/attributes', '');
+    expect(review(root, index, q)).toEqual(summary);
+    expect(open()).toEqual(original);
+  });
+
   it('limits paths, treats binary data and large blobs as unavailable and rejects malformed refs', () => {
     write('.env.local', 'private\n');
     write('vendor/module.ts', 'vendor copy\n');
@@ -295,6 +480,11 @@ describe('committed PR review', () => {
     const result = review(root, index, { type: 'review' });
     expect(result.skipped).toBe(2);
     expect(result.files).toHaveLength(3);
+    expect(result.files).toMatchObject([
+      { path: 'binary.dat', binary: true },
+      { path: 'large.ts', countPending: true },
+      { path: 'new file.ts', additions: 1 },
+    ]);
     const select = (path: string) =>
       review(root, index, { type: 'review', base: result.base, head: result.head, path });
     expect(() => select('.env.local')).toThrow(/listed/);

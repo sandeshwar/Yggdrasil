@@ -193,13 +193,10 @@ async function open(id: unknown) {
   const request = new OpenRequest();
   const original = active;
   operation = request;
-  // A manual refresh creates a replacement worker against the same database.
-  // Stop the old listener before it can consume the replacement's change set.
-  const previous = id === 'refresh' ? active : undefined;
-  const resume = previous?.status().enabled;
-  if (resume) previous?.status(false);
-  const current = () =>
-    !request.cancelled && win === owner && !owner.isDestroyed() && !owner.webContents.isDestroyed();
+  let previous: Session | undefined;
+  let resume = false;
+  const present = () => win === owner && !owner.isDestroyed() && !owner.webContents.isDestroyed();
+  const current = () => !request.cancelled && present();
   try {
     let root: string | undefined;
     if (id === 'pick') {
@@ -217,6 +214,13 @@ async function open(id: unknown) {
       throw new Error('Workspace moved. Select the folder again.');
     const database = await cacheFile(location);
     if (!current()) return null;
+    // A refresh or reopening the active folder replaces the same cache.
+    // Suspend its old listener before it can consume the new change set.
+    if (active?.root === location) {
+      previous = active;
+      resume = previous.status().enabled;
+      if (resume) previous.status(false);
+    }
     inspector.close();
     const onUpdate = (status: IndexStatus) => {
       if (active !== candidate || win !== owner || owner.isDestroyed()) return;
@@ -244,7 +248,7 @@ async function open(id: unknown) {
     request.pending = candidate;
     if (previous && !resume) candidate.status(false);
     const workspace = await candidate.load();
-    if (!current()) return null;
+    if (!present() || !request.acceptLoaded(previous)) return null;
     closeConnections();
     assistant.reset(id === 'refresh');
     active?.close();

@@ -27,8 +27,12 @@ function snapshot(updated: number): Workspace {
     summary: { updated, files: 2, edges: 0, skipped: 0, symbols: 1, languages: [] },
   };
 }
-function Editor({ workspace }: { workspace: Workspace }) {
-  const state = useAuri(selection, pin, workspace);
+function Editor({ workspace, review }: { workspace: Workspace; review?: boolean }) {
+  const state = useAuri(
+    selection,
+    review ? { ...pin, comparison: { base: 'a'.repeat(40), head: 'b'.repeat(40) } } : pin,
+    workspace,
+  );
   const recording = useRecording(workspace);
   return (
     <IndexRevision.Provider value={workspace.summary.updated}>
@@ -40,14 +44,28 @@ function Editor({ workspace }: { workspace: Workspace }) {
 
 const send = () => screen.getByLabelText('Send to model');
 const compose = (value: string) => fireEvent.change(screen.getByLabelText('Ask Auri'), { target: { value } });
-async function openChat() {
+async function openChat(options?: {
+  graph?: boolean;
+  diff?: boolean;
+  matches?: boolean;
+  incomplete?: boolean;
+}) {
   const load = vi.fn(async (path: string): Promise<Detail> => ({ ...detail, path }));
   const ask = vi.fn<AssistantBridge['ask']>().mockResolvedValue({ answer: 'First reply', findings: [] });
   const query = vi.fn(async (q: Query) => {
     if (q.type === 'detail') return load(q.path);
     if (q.type === 'inspect')
       return { issues: [], duplicates: [], cycle: [], tests: [], direct: 0, reachable: 0, filesChecked: 0 };
-    if (q.type === 'knowledge') return { nodes: [], edges: [], steps: [] };
+    if (q.type === 'knowledge') return { nodes: [], edges: [], steps: [], truncated: options?.graph };
+    if (q.type === 'review')
+      return {
+        patch: {
+          matchesWorkspace: options?.matches,
+          truncated: options?.diff,
+          rows: [{ type: 'add', text: 'previousTotal' }],
+        },
+      };
+    if (q.type === 'investigate') return { terms: ['marzipan'], matches: [], partial: options?.incomplete };
     if (q.type === 'source') return ['return 42;'];
   });
   vi.stubGlobal('yggdrasil', {
@@ -63,7 +81,7 @@ async function openChat() {
     },
   });
   let workspace = snapshot(1);
-  const view = render(<Editor workspace={workspace} />);
+  const view = render(<Editor workspace={workspace} review={options?.matches !== undefined} />);
   await screen.findByLabelText('Ask Auri', {}, { timeout: 14000 });
   compose('Explain this line');
   await waitFor(() => expect(send()).toBeEnabled());
@@ -71,7 +89,7 @@ async function openChat() {
     const next = snapshot(workspace.summary.updated + 1);
     continueWorkspace(workspace, next);
     workspace = next;
-    view.rerender(<Editor workspace={workspace} />);
+    view.rerender(<Editor workspace={workspace} review={options?.matches !== undefined} />);
     return workspace;
   }
   return { ...view, ask, load, query, update };
@@ -222,3 +240,69 @@ it.each(['before', 'after'])(
     expect(screen.getByText('Suggested change')).toBeInTheDocument();
   },
 );
+
+function selectDiff() {
+  fireEvent.click(screen.getByText('Context'));
+  fireEvent.click(screen.getByLabelText('Git diff'));
+  fireEvent.click(screen.getByText('Context'));
+}
+function previewEvidence(container: HTMLElement) {
+  fireEvent.click(screen.getByText('Preview request'));
+  const { evidence } = JSON.parse(container.querySelector('.auri-preview pre')!.textContent!);
+  fireEvent.click(screen.getByLabelText('Close preview'));
+  return evidence;
+}
+it.each([
+  [true, true],
+  [true, false],
+  [false, true],
+  [false, false],
+])('keeps graph partial=%s and diff partial=%s in preview and request', async (graph, diff) => {
+  const { container, ask } = await openChat({ graph, diff, matches: true });
+  selectDiff();
+  await waitFor(() => expect(send()).toBeEnabled());
+  const evidence = previewEvidence(container);
+  expect(evidence).toMatchObject({
+    graphPartial: graph,
+    diffPartial: diff,
+    partial: graph || diff,
+    changedLines: [{ text: 'previousTotal' }],
+  });
+  fireEvent.click(send());
+  await screen.findByText('First reply');
+  expect(JSON.parse(ask.mock.calls[0][0].evidence)).toEqual(evidence);
+});
+
+it('withholds an outdated Git diff after refresh until the user removes it or reviews again', async () => {
+  const options = { matches: true };
+  const { container, update, ask } = await openChat(options);
+  selectDiff();
+  await waitFor(() => expect(send()).toBeEnabled());
+  update();
+  await waitFor(() => expect(send()).toBeEnabled());
+  expect(previewEvidence(container).changedLines).toHaveLength(1);
+  options.matches = false;
+  update();
+  await screen.findByText(/Git diff no longer matches/);
+  expect(send()).toBeDisabled();
+  expect(previewEvidence(container).changedLines).toBeUndefined();
+  fireEvent.keyDown(screen.getByLabelText('Ask Auri'), { key: 'Enter' });
+  expect(ask).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText('Remove Git diff'));
+  expect(send()).toBeEnabled();
+  fireEvent.click(send());
+  await screen.findByText('First reply');
+  expect(JSON.parse(ask.mock.calls[0][0].evidence).changedLines).toBeUndefined();
+});
+
+it.each([true, false])('qualifies empty investigations only for incomplete=%s', async (incomplete) => {
+  await openChat({ incomplete });
+  fireEvent.click(screen.getByText('Investigate a feature'));
+  const field = screen.getByLabelText('Feature or question');
+  fireEvent.change(field, { target: { value: 'marzipan' } });
+  fireEvent.submit(field.closest('form')!);
+  await screen.findByText(
+    incomplete ? /Search was incomplete.*Refresh the index/ : /No matches for marzipan/,
+  );
+  if (incomplete) expect(screen.queryByText(/No matches for/)).toBeNull();
+});

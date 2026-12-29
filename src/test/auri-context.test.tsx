@@ -77,6 +77,8 @@ it('passes the current impact location, evidence line and selected removal symbo
       onMap={vi.fn()}
       excludeTypes={false}
       setExcludeTypes={vi.fn()}
+      filters={undefined}
+      setFilters={vi.fn()}
       choose={vi.fn()}
     />,
   );

@@ -45,7 +45,9 @@ export type ValueEdge = Position & {
   /** Static field access through an object, array or destructured binding. */
   field?:
     | { action: 'put' | 'take'; key: string }
+    | { action: 'spread' }
     | { action: 'putFrom'; minimum: number }
+    | { action: 'exclude'; keys: string[] }
     | { action: 'slice'; start: number };
 };
 export type DataflowResult = {

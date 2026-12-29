@@ -4,6 +4,8 @@ export interface VerificationFile {
   path: string;
   before: string;
   after: string;
+  /** Indexed relative imports whose targets are also in this desktop selection. */
+  relativeImports?: Map<string, string>;
 }
 
 export interface VerificationOutcome {

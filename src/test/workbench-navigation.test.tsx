@@ -142,7 +142,7 @@ async function build(removed: boolean) {
   return MemoryIndex.build({ name: 'orders', skipped: 0, files });
 }
 
-async function open(view: 'Source' | 'Review' | 'Impact' | 'Flow' | 'Map') {
+async function open(view: 'Source' | 'Review' | 'Impact' | 'Flow' | 'Map', line = view === 'Flow' ? 2 : 1) {
   let index = await build(false);
   const workspace: Workspace = {
     id: 'orders',
@@ -163,7 +163,7 @@ async function open(view: 'Source' | 'Review' | 'Impact' | 'Flow' | 'Map') {
     mode: '2d',
     current: {
       path: view === 'Map' ? destination : path,
-      line: view === 'Flow' ? 2 : 1,
+      line,
       view,
       root: view === 'Map' ? destination : path,
       depth: 1,
@@ -379,6 +379,26 @@ it('restores the exact selection in unchanged Source and traces the selected lin
     () => expect(query).toHaveBeenCalledWith(expect.objectContaining({ type: 'knowledge', path, line: 2 })),
     { timeout: 10000 },
   );
+});
+
+it('applies a repeated request even after the user moved the cursor, without duplicating history', async () => {
+  await open('Source');
+  const view = await source();
+  const field = screen.getByLabelText('Go to line');
+  selectCheckout(view);
+  fireEvent.submit(field.closest('form')!);
+  expect(view.state.selection.main).toMatchObject({ anchor: 0, head: 0 });
+  expect(screen.getByTitle('Back (Alt+Left)')).toBeDisabled();
+});
+
+it('pins and announces the displayed line when a requested source location is outside the file', async () => {
+  await open('Source', 99999);
+  const view = await source();
+  expect(view.state.selection.main.anchor).toBe(view.state.doc.line(2).from);
+  expect(screen.getByText('Line outside file')).toBeVisible();
+  expect(screen.getByText('Source · ' + path + ' · line 2')).toBeInTheDocument();
+  fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
+  expect(await screen.findByTitle('Open ' + path + ' at line 2')).toBeVisible();
 });
 
 it('resets the selection on deliberate line navigation and when the displayed source changes', async () => {

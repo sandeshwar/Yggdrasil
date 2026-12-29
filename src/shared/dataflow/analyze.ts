@@ -4,7 +4,16 @@ import type { Detail } from '../platform.js';
 import type { DataflowResult, Position, ValueEdge, ValueNode } from '../dataflow.js';
 
 type Binding = { id: number; name?: string; restStart?: number; excluded?: Set<string> };
-type Signature = { name: string; parameters: Binding[][]; rest: boolean; results: number[] };
+type Capture = { input?: number; output?: number };
+type Signature = {
+  name: string;
+  parent?: Signature;
+  parameters: Binding[][];
+  rest: boolean;
+  results: number[];
+  sites: { id: number; at: ts.Node }[];
+  captures: Map<number, Capture>;
+};
 type Callable = ts.FunctionLikeDeclaration;
 const LIMIT = 2400;
 const MAX_EDGES = 5000;
@@ -60,9 +69,12 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
   const checker = program.getTypeChecker();
   const declarations = new Map<ts.Node, number>();
   const functions = new Map<ts.Node, Signature>();
-  const owners = new Map<ts.Node, string>();
+  const owners = new Map<ts.Node, Signature>();
+  const scopes: (Signature | undefined)[] = [];
   const expressions = new Map<ts.Expression, number>();
   const jobs: (() => void)[] = [];
+  const captureJobs: (() => void)[] = [];
+  const capturedWrites = new Map<number, ts.ExpressionStatement>();
   let work = 50_000;
   let capacity = LIMIT / 2;
   const tick = () => {
@@ -72,26 +84,41 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
     const file = n.getSourceFile();
     return { path: file.fileName.slice(1), ...scriptLocations(file).positionAt(n.getStart(file)) };
   }
-  function node(n: ts.Node, kind: ValueNode['kind'], label: string) {
-    const id = result.nodes.length;
-    if (id >= capacity) throw limit;
-    let owner = 'module';
+  function scope(n: ts.Node) {
     for (let p = n.parent; p; p = p.parent) {
       tick();
       const fn = owners.get(p);
-      if (fn) {
-        owner = fn;
-        break;
-      }
+      if (fn) return fn;
     }
-    result.nodes.push({ id, kind, label: clean(label), owner: clean(owner), ...position(n) });
+  }
+  function node(n: ts.Node, kind: ValueNode['kind'], label: string, owner = scope(n)) {
+    const id = result.nodes.length;
+    if (id >= capacity) throw limit;
+    scopes[id] = owner;
+    result.nodes.push({
+      id,
+      kind,
+      label: clean(label),
+      owner: clean(owner?.name ?? 'module'),
+      ...position(n),
+    });
     return id;
   }
   function field(action: 'put' | 'take', key: string | undefined): ValueEdge['field'] {
     // Keys are identifiers or constant array positions, never string literal contents.
     return key && key.length <= 96 ? { action, key } : undefined;
   }
+  function without(keys: Set<string>): ValueEdge['field'] {
+    if (!keys.size) return;
+    // Keep the projection bounded and expose only static identifier keys.
+    if (keys.size > 96 || [...keys].some((key) => key.length > 96)) {
+      result.truncated = true;
+      return;
+    }
+    return { action: 'exclude', keys: [...keys] };
+  }
   function bindingField(binding: Binding): ValueEdge['field'] {
+    if (binding.excluded) return without(binding.excluded);
     return binding.restStart === undefined
       ? field('take', binding.name)
       : { action: 'slice', start: binding.restStart };
@@ -132,6 +159,84 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
       found = item;
     }
     return found;
+  }
+  // Captured reads are implicit arguments and writes are implicit results.
+  // Use the exact call site so both walks preserve the outer invocation.
+  function capture(
+    binding: number,
+    at: ts.Node,
+    fn: Signature | undefined,
+    kind: keyof Capture,
+  ): number | undefined {
+    const owner = scopes[binding];
+    if (fn === owner) return binding;
+    // An escaped closure has no known enclosing invocation here.
+    let parent = fn?.parent;
+    while (parent && parent !== owner) {
+      tick();
+      parent = parent.parent;
+    }
+    if (!fn || !parent) {
+      result.truncated = true;
+      return;
+    }
+    const slots: Capture = fn.captures.get(binding) ?? {};
+    if (slots[kind] !== undefined) return slots[kind];
+    const local = node(at, kind, 'capture · ' + result.nodes[binding].label, fn);
+    slots[kind] = local;
+    fn.captures.set(binding, slots);
+    // Calls can occur after the captured use. Propagate through intermediate
+    // callers only once per binding, including recursive closures.
+    captureJobs.push(() => {
+      // An incoming value may be a previous invocation's write. Keep
+      // possible inputs, but don't claim to know the order of those calls.
+      if (fn.sites.length > 1 && slots.input !== undefined && slots.output !== undefined)
+        result.truncated = true;
+      if (!fn.sites.length) {
+        if (kind === 'input') link(binding, local, 'initialize', at);
+        else link(local, binding, 'write', at);
+      }
+      for (const site of fn.sites) {
+        tick();
+        const outer = capture(binding, site.at, scopes[site.id], kind);
+        if (outer === undefined) continue;
+        if (kind === 'input') link(outer, local, 'argument', site.at, site.id);
+        else link(local, outer, 'result', site.at, site.id);
+      }
+    });
+    return local;
+  }
+  function bindingFor(ref: ts.Expression, assignment?: ts.Expression) {
+    const id = resolve(ref, declarations);
+    if (id === undefined || !scopes[id]) return id;
+    const fn = scope(ref);
+    if (fn === scopes[id]) return id;
+    if (assignment) {
+      const output = capture(id, ref, fn, 'output');
+      let statement = assignment.parent;
+      while (ts.isParenthesizedExpression(statement)) {
+        tick();
+        statement = statement.parent;
+      }
+      if (output !== undefined && ts.isExpressionStatement(statement) && ts.isBlock(statement.parent))
+        capturedWrites.set(output, statement);
+      return output;
+    }
+    // A standalone assignment in an enclosing block has already run on
+    // reaching this read. Stay in the current invocation: routing through
+    // the outer binding would let the value re-enter at another call site.
+    const output = fn?.captures.get(id)?.output;
+    if (output !== undefined) {
+      const write = capturedWrites.get(output);
+      if (write && write.end <= ref.pos) {
+        for (let parent = ref.parent; parent; parent = parent.parent) {
+          tick();
+          if (parent === write.parent) return output;
+          if (callable(parent)) break;
+        }
+      }
+    }
+    return capture(id, ref, fn, 'input');
   }
   function declare(
     d: ts.VariableDeclaration | ts.BindingElement | ts.ParameterDeclaration,
@@ -181,7 +286,7 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
     }
     return entries;
   }
-  function register(n: Callable): Signature {
+  function register(n: Callable, outer?: Signature): Signature {
     const parent = n.parent;
     const container =
       ts.isVariableDeclaration(parent) || ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent)
@@ -196,8 +301,16 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
           : (identifier(n.name) ??
             identifier(container?.name) ??
             (ts.isFunctionDeclaration(n) ? 'default' : 'callback'));
-    const fn: Signature = { name, parameters: [], rest: false, results: [] };
-    owners.set(n, name);
+    const fn: Signature = {
+      name,
+      parent: outer,
+      parameters: [],
+      rest: false,
+      results: [],
+      sites: [],
+      captures: new Map(),
+    };
+    owners.set(n, fn);
     // Scope parameters and writes in accessors and constructors without
     // treating their implicit invocations as ordinary function calls.
     if (!ts.isConstructorDeclaration(n) && !ts.isGetAccessorDeclaration(n) && !ts.isSetAccessorDeclaration(n))
@@ -221,7 +334,7 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
     if (ts.isTypeNode(n) || ts.isImportDeclaration(n)) return;
     if (callable(n)) {
       if (!n.body) return;
-      owner = register(n);
+      owner = register(n, owner);
       if (ts.isArrowFunction(n) && !ts.isBlock(n.body)) returned(n.body, owner, n.body);
     } else if (ts.isFunctionLike(n)) {
       // Ignore signatures without a concrete implementation.
@@ -283,11 +396,12 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
     const callee = expr.expression;
     const fn = ts.isCallExpression(expr) ? resolve(callee, functions) : undefined;
     const id = node(expr, fn ? 'call' : 'external', targetLabel(callee) + '()');
+    fn?.sites.push({ id, at: expr });
     expressions.set(expr, id);
     if (!fn && ts.isPropertyAccessExpression(callee))
       link(value(callee.expression), id, 'external', callee.expression);
     if (!fn && ts.isIdentifier(callee)) {
-      const receiver = resolve(callee, declarations);
+      const receiver = bindingFor(callee);
       if (receiver !== undefined) link(receiver, id, 'external', callee);
     }
     for (const { i, item: arg, minimum, spread } of positions(expr.arguments ?? [])) {
@@ -338,6 +452,7 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
       (!ts.isIdentifier(tag.tagName) || !/^[a-z]/.test(tag.tagName.text))
         ? resolve(tag.tagName, functions)
         : undefined;
+    fn?.sites.push({ id, at: expr });
     function prop(at: ts.Node, source: number, name?: string) {
       if (!fn) {
         link(source, id, 'display', at);
@@ -346,11 +461,7 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
       for (const binding of fn.parameters[0] ?? []) {
         tick();
         if (name && (binding.excluded?.has(name) || (binding.name && name !== binding.name))) continue;
-        const projection = binding.name
-          ? !name
-            ? field('take', binding.name)
-            : undefined
-          : field('put', name);
+        const projection = !name ? bindingField(binding) : binding.name ? undefined : field('put', name);
         link(source, binding.id, 'argument', at, id, projection);
       }
     }
@@ -384,16 +495,69 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
     for (const input of inputs) link(value(input), id, kind, input);
     return id;
   }
+  // In assignment position the parser represents patterns as literals.
+  // Project each write separately and route captured targets through the
+  // same output bindings as plain assignments. The expression returns its RHS.
+  function unpack(
+    pattern: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression,
+    source: number,
+    assignment: ts.Expression,
+  ) {
+    function write(target: ts.Expression, projection: ValueEdge['field'], fallback?: ts.Expression) {
+      tick();
+      while (transparentExpression(target)) target = target.expression;
+      if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        fallback = target.right;
+        target = target.left;
+      }
+      const nested =
+        ts.isObjectLiteralExpression(target) || ts.isArrayLiteralExpression(target) ? target : undefined;
+      const id = node(target, 'write', nested ? 'Unpack' : targetLabel(target) + ' ←');
+      link(source, id, 'write', target, undefined, projection);
+      if (fallback) link(value(fallback), id, 'default', fallback);
+      if (nested) return unpack(nested, id, assignment);
+      const binding = bindingFor(target, assignment);
+      if (binding === undefined) result.truncated = true;
+      else link(id, binding, 'write', target);
+    }
+    if (ts.isArrayLiteralExpression(pattern)) {
+      for (const [index, item] of pattern.elements.entries()) {
+        if (ts.isOmittedExpression(item)) continue;
+        if (ts.isSpreadElement(item)) write(item.expression, { action: 'slice', start: index });
+        else write(item, field('take', String(index)));
+      }
+      return;
+    }
+    const consumed = new Set<string>();
+    for (const item of pattern.properties) {
+      if (ts.isSpreadAssignment(item)) {
+        write(item.expression, without(consumed));
+      } else if (ts.isPropertyAssignment(item) || ts.isShorthandPropertyAssignment(item)) {
+        const key = identifier(item.name);
+        if (key) consumed.add(key);
+        const projection = field('take', key);
+        if (!projection) result.truncated = true;
+        if (ts.isShorthandPropertyAssignment(item))
+          write(item.name, projection, item.objectAssignmentInitializer);
+        else write(item.initializer, projection);
+      }
+    }
+  }
   function assign(expr: ts.Expression, ref: ts.Expression, rhs?: ts.Expression, compound = true) {
+    if (!compound && rhs && (ts.isObjectLiteralExpression(ref) || ts.isArrayLiteralExpression(ref))) {
+      const source = value(rhs);
+      unpack(ref, source, expr);
+      return source;
+    }
     const id = node(expr, 'write', targetLabel(ref) + ' ←');
-    const binding = resolve(ref, declarations);
+    const binding = bindingFor(ref, expr);
     if (rhs) link(value(rhs), id, 'write', rhs);
     if (compound) link(value(ref), id, 'compute', ref);
     if (binding !== undefined) link(id, binding, 'write', ref);
     return id;
   }
   function expression(expr: ts.Expression): number {
-    if (ts.isIdentifier(expr)) return resolve(expr, declarations) ?? node(expr, 'input', expr.text);
+    if (ts.isIdentifier(expr)) return bindingFor(expr) ?? node(expr, 'input', expr.text);
     const label = literalLabel(expr);
     if (label) return node(expr, 'literal', label);
     if (ts.isCallExpression(expr) || ts.isNewExpression(expr)) return call(expr);
@@ -401,7 +565,7 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
     if (transparentExpression(expr)) return value(expr.expression);
     if (ts.isPropertyAccessExpression(expr) || ts.isElementAccessExpression(expr)) {
       const named = ts.isPropertyAccessExpression(expr);
-      const bound = named ? resolve(expr, declarations) : undefined;
+      const bound = named ? bindingFor(expr) : undefined;
       if (bound !== undefined) return bound;
       const id = node(expr, 'operation', named ? targetLabel(expr) : 'Read item');
       const key = named
@@ -451,7 +615,8 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
         if (ts.isShorthandPropertyAssignment(p) || ts.isPropertyAssignment(p)) {
           const input = ts.isPropertyAssignment(p) ? p.initializer : p.name;
           link(value(input), id, 'compute', input, undefined, field('put', identifier(p.name)));
-        } else if (ts.isSpreadAssignment(p)) link(value(p.expression), id, 'compute', p);
+        } else if (ts.isSpreadAssignment(p))
+          link(value(p.expression), id, 'compute', p, undefined, { action: 'spread' });
       }
       return id;
     }
@@ -494,6 +659,7 @@ export function analyze(files: Map<string, Detail>, sources: Map<string, string>
   capacity = LIMIT;
   try {
     for (const job of jobs) job();
+    for (const connect of captureJobs) connect();
   } catch (error) {
     if (error !== limit) throw error;
     result.truncated = true;

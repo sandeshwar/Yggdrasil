@@ -550,3 +550,52 @@ test('discards an incomplete delta after a second worker removed an entry', asyn
   write('b.js', 'exports.b=3333');
   assert.equal((await reader.load()).changes.total, 1);
 });
+
+test('refresh cancellation after commit accepts the usable paused generation and clears the cancellation', async (t) => {
+  const { OpenRequest } = await import('../dist-electron/main/main/openRequest.js');
+  const { create, write } = fixture(t);
+  write('price.ts', 'export const oldPrice = 2');
+  const previous = create(undefined, () => {});
+  previous.status(false);
+  await previous.load();
+  write('price.ts', 'export const newPrice = 4');
+  const request = new OpenRequest();
+  const candidate = (request.pending = create(undefined, () => {}));
+  candidate.status(false);
+  await candidate.load();
+  // Gate on a committed primary, before the owner activates the replacement.
+  request.cancel();
+  assert.equal(request.acceptLoaded(), false);
+  assert.equal(request.acceptLoaded(previous), true);
+  assert.equal(candidate.status().enabled, false);
+  assert.equal(
+    (await candidate.query({ type: 'search', mode: 'symbols', query: 'newPrice' }))[0].path,
+    'price.ts',
+  );
+  assert.equal((await candidate.query({ type: 'list', dir: '', offset: 0 })).length, 1);
+  write('price.ts', 'export const newerPrice = 8');
+  await candidate.load();
+  assert.equal((await candidate.query({ type: 'search', mode: 'symbols', query: 'newerPrice' })).length, 1);
+});
+
+test('paused Finder distinguishes stale text evidence from a clean miss and keeps valid matches', async (t) => {
+  const { create, write } = fixture(t);
+  write('a.ts', 'export const quokka = "onlyHere"');
+  write('b.ts', 'export const quokka = 1');
+  const session = create(undefined, () => {});
+  session.status(false);
+  await session.load();
+  const search = (query) => session.query({ type: 'textSearch', query });
+  assert.equal((await search('quokka')).hits.length, 2);
+  write('a.ts', 'export const quokka = "onlyHere"; // changed');
+  assert.deepEqual(await search('onlyHere'), { hits: [], incomplete: true });
+  const mixed = await search('quokka');
+  assert.equal(mixed.incomplete, true);
+  assert.deepEqual(
+    mixed.hits.map((hit) => hit.path),
+    ['b.ts'],
+  );
+  assert.deepEqual(await search('absentTerm'), { hits: [], incomplete: false });
+  await session.load();
+  assert.equal((await search('onlyHere')).incomplete, false);
+});

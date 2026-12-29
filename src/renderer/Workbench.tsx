@@ -79,6 +79,8 @@ export function Workbench({
   blocked: boolean;
 }) {
   const content = useRef<HTMLElement>(null);
+  const inspectorToggle = useRef<HTMLButtonElement>(null);
+  const explorerToggle = useRef<HTMLButtonElement>(null);
   const [history, dispatch] = useReducer(navigate, start, (s) =>
     s ? { entries: [s.current], cursor: 0 } : initial(workspace.entry || ''),
   );
@@ -151,7 +153,14 @@ export function Workbench({
     dispatch({ reindex: adjacent ? workspace : { ...workspace, changes: undefined } });
   }, [workspace]);
   const recorded = useRecording(workspace);
-  const auri = useAuri({ path, line }, start?.auri, workspace);
+  const detail = useQuery(path ? { type: 'detail', path } : null);
+  // Source retains the requested line to warn about an out-of-range jump.
+  const selectedLine = Math.max(1, Math.min(line, detail.data?.lines ?? 1));
+  const auri = useAuri(
+    detail.data || line === 1 ? { path, line: selectedLine } : undefined,
+    start?.auri,
+    workspace,
+  );
   const feed = useMemo(() => new LiveFeed(workspace.id), [workspace.id]);
   const [focusFeed, requestFeedFocus] = useState(false);
   const activityView = view === 'Review' && (section === 'live' || section === 'activity');
@@ -183,7 +192,6 @@ export function Workbench({
     dispatch({ to: { folder }, replace: true });
   }
   const architecture = dir !== undefined;
-  const detail = useQuery(path ? { type: 'detail', path } : null);
   const checkRoot = current.validate && root !== path ? root : null;
   const rootDetail = useQuery(checkRoot ? { type: 'detail', path: checkRoot } : null);
   useLayoutEffect(() => {
@@ -252,13 +260,33 @@ export function Workbench({
     };
   }, []);
   function toggleLeft() {
+    if (window.innerWidth < 930 && document.activeElement?.closest('.explorer'))
+      explorerToggle.current?.focus();
     if (window.innerWidth < 760) auri.hide();
     if (window.innerWidth < 760) showRight(false);
     showLeft((v) => !v);
   }
+  const inspectorVisible = right && !auri.visible && !wide;
+  const inspectorWasVisible = useRef(false);
+  useLayoutEffect(() => {
+    const opening = inspectorVisible && !inspectorWasVisible.current;
+    inspectorWasVisible.current = inspectorVisible;
+    if (!inspectorVisible || window.innerWidth >= 760) return;
+    // Replacing the drawer during a reload can drop focus to the body.
+    // Leave an explicit move to a header or footer control alone.
+    if (!opening && document.activeElement !== document.body) return;
+    const panel = content.current?.parentElement?.querySelector<HTMLElement>('.inspector');
+    (panel?.querySelector('button') ?? panel)?.focus();
+  }, [inspectorVisible, activeFolder, detail.data?.path]);
+  function hideInspector() {
+    if (window.innerWidth < 760 && document.activeElement?.closest('.inspector'))
+      inspectorToggle.current?.focus();
+    showRight(false);
+  }
   function toggleRight() {
     if (auri.visible) {
       auri.hide();
+      if (window.innerWidth < 760) showLeft(false);
       showRight(true);
       return;
     }
@@ -293,8 +321,9 @@ export function Workbench({
         return;
       }
       if (k === 'escape' && window.innerWidth < 930) {
+        if (e.target instanceof Element && e.target.closest('.explorer')) explorerToggle.current?.focus();
         showLeft(false);
-        if (window.innerWidth < 760) showRight(false);
+        if (window.innerWidth < 760) hideInspector();
       }
       if (e.altKey && (k === 'arrowleft' || k === 'arrowright')) {
         e.preventDefault();
@@ -327,16 +356,26 @@ export function Workbench({
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [overlay, path, line, auri.visible, auri.expanded, auri.target]);
-  const go: Go = (file, next = view, at = 1) => {
+  }, [overlay, path, line, !!detail.data, selectedLine, auri.visible, auri.expanded, auri.target]);
+  const [sourceJump, jumpToSource] = useReducer((n: number) => n + 1, 0);
+  const go: Go = (file, next = view, at = 1, flowSymbol) => {
     if (next === 'Assist') {
       auri.open({ path: file, line: at, task: view === 'Impact' ? 'Improve' : undefined });
       return;
     }
     auri.browse();
+    if (window.innerWidth < 930) showLeft(false);
+    if (window.innerWidth < 760) showRight(false);
+    if (next === 'Source') {
+      jumpToSource();
+      // A repeated jump moves the editor without resetting the map scope
+      // or adding an identical destination to Back history.
+      if (view === next && path === file && line === at) return;
+    }
     dispatch({
       to: {
         path: file,
+        flowSymbol,
         comparison: undefined,
         zoom: next === 'Zoom' ? { file, dir: file.split('/').slice(0, -1).join('/'), line: at } : undefined,
         root: file,
@@ -349,16 +388,14 @@ export function Workbench({
         folder: undefined,
       },
     });
-    if (window.innerWidth < 930) showLeft(false);
-    if (window.innerWidth < 760) showRight(false);
   };
   // An explicit cursor action or citation can target the already mounted file and line after
   // the user has changed the Flow tab or picked another symbol in Impact.
   const [citation, refocus] = useReducer((n: number) => n + 1, 0);
-  const followLocation: Go = (file, next, at) => {
+  const followLocation: Go = (file, next, at, flowSymbol) => {
     if (next === 'Flow') selectCallTree(workspaceSession(workspace));
     if (next === 'Flow' || (next === 'Impact' && at !== undefined)) refocus();
-    go(file, next, at);
+    go(file, next, at, flowSymbol);
   };
   function move(step: number) {
     dispatch({ move: step });
@@ -466,12 +503,19 @@ export function Workbench({
             <Terminal size={17} />
           </button>
           <i />
-          <button className="icon" title="Toggle explorer" aria-pressed={left} onClick={toggleLeft}>
+          <button
+            ref={explorerToggle}
+            className="icon"
+            title="Toggle explorer"
+            aria-pressed={left}
+            onClick={toggleLeft}
+          >
             <PanelLeft size={17} />
           </button>
           <button
             hidden={wide}
             className="icon"
+            ref={inspectorToggle}
             title="Toggle inspector"
             aria-pressed={right && !auri.visible}
             onClick={toggleRight}
@@ -492,7 +536,7 @@ export function Workbench({
             title={auri.notice ? 'Auri · ' + auri.notice + ' changes to review' : 'Auri (Ctrl / ⌘ J)'}
             aria-keyshortcuts="Control+J Meta+J"
             aria-pressed={auri.visible}
-            disabled={!path}
+            disabled={!path || (!auri.target && !auri.selection)}
             onClick={auri.toggle}
           >
             <AudioLines size={17} strokeWidth={2.3} />
@@ -525,13 +569,21 @@ export function Workbench({
           </div>
         ) : (
           <>
-            <main ref={content} tabIndex={-1} aria-label={view + ' view'}>
+            <main
+              ref={content}
+              tabIndex={-1}
+              aria-label={view + ' view'}
+              onFocusCapture={() => {
+                if (left && window.innerWidth < 930) showLeft(false);
+                if (inspectorVisible && window.innerWidth < 760) showRight(false);
+              }}
+            >
               <span className="sr-only" role="status" aria-atomic="true">
                 {view +
                   ' · ' +
                   (wide || view === 'Profile'
                     ? workspace.name
-                    : path + (view === 'Source' ? ' · line ' + line : ''))}
+                    : path + (view === 'Source' && detail.data ? ' · line ' + selectedLine : ''))}
               </span>
               {path && (
                 <Toolbar
@@ -723,6 +775,7 @@ export function Workbench({
                             workspace={workspace}
                             key={path + '\0' + citation}
                             detail={detail.data ?? { path }}
+                            symbol={current.flowSymbol}
                             line={line}
                             go={go}
                           />
@@ -736,6 +789,7 @@ export function Workbench({
                       <Suspense fallback={<Pending />}>
                         <Source
                           key={path}
+                          jump={sourceJump}
                           detail={detail.data}
                           go={followLocation}
                           line={line}
@@ -746,15 +800,17 @@ export function Workbench({
                       <Pending error={detail.error} />
                     )
                   ) : view === 'Impact' ? (
-                    detail.data ? (
+                    !detail.error ? (
                       <Impact
                         citation={citation}
-                        line={line}
+                        line={selectedLine}
+                        filters={current.impactFilters}
+                        setFilters={(impactFilters) => dispatch({ to: { impactFilters }, replace: true })}
                         key={path}
                         workspace={workspace}
                         excludeTypes={!!current.excludeTypes}
                         setExcludeTypes={(excludeTypes) => dispatch({ to: { excludeTypes }, replace: true })}
-                        detail={detail.data}
+                        detail={detail.data ?? { path }}
                         onMap={(g) =>
                           dispatch({
                             to: {
@@ -783,9 +839,7 @@ export function Workbench({
                 </div>
               )}
             </main>
-            {right &&
-              !auri.visible &&
-              !wide &&
+            {inspectorVisible &&
               (activeFolder && map ? (
                 <FolderInfo
                   graph={map}
@@ -801,11 +855,11 @@ export function Workbench({
                   view={view}
                   go={go}
                   copy={copy}
-                  close={() => showRight(false)}
+                  close={hideInspector}
                   focus={architecture || grouped || route ? null : root}
                 />
               ) : (
-                <aside className="inspector">
+                <aside className="inspector" tabIndex={-1}>
                   <Pending error={detail.error} />
                 </aside>
               ))}
@@ -919,12 +973,22 @@ export function Workbench({
           close={() => setModal(undefined)}
           save={(next) => {
             setModal(undefined);
-            const first = filterMap(fullMap, anchor, next).nodes[0];
+            const { nodes } = filterMap(fullMap, anchor, next);
+            const keepFolder =
+              folder && nodes.some((node) => node.path === folder && node.language === 'Folder');
+            const keepFile = nodes.some((node) => node.path === path && node.language !== 'Folder');
+            const replacement = keepFolder || keepFile ? undefined : nodes[0];
             dispatch({
               to: {
                 filter: next,
-                folder: undefined,
-                ...(first && first.language !== 'Folder' ? { path: first.path, line: 1 } : {}),
+                folder: keepFolder
+                  ? folder
+                  : replacement?.language === 'Folder'
+                    ? replacement.path
+                    : undefined,
+                ...(replacement && replacement.language !== 'Folder'
+                  ? { path: replacement.path, line: 1, zoom: undefined, comparison: undefined }
+                  : {}),
               },
             });
           }}

@@ -52,4 +52,5 @@ export interface EvolutionResult {
   skipped: number;
   shallow: boolean;
   truncated: boolean;
+  reducedWindow: boolean;
 }

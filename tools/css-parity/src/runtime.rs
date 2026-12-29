@@ -117,6 +117,33 @@ fn imports(t: Tokens<'_>) -> HashMap<&str, (&str, &str)> {
     result
 }
 
+// Map public names to module bindings. A list can precede its declaration.
+// Re-exports and type-only entries do not expose a local value.
+fn exports(t: Tokens<'_>) -> HashMap<&str, &str> {
+    let mut result = HashMap::new();
+    let mut depth = 0;
+    for i in 0..t.len() {
+        depth += nesting(t[i]);
+        if depth != 0 { continue; }
+        match &t[i..] {
+            ["export", "const" | "let" | "var", name, ..] => { result.insert(*name, *name); }
+            ["export", "{", rest @ ..] => {
+                let Some((names, after)) = group(rest) else { continue };
+                if after.starts_with(&["from"]) { continue; }
+                for member in members(names) {
+                    match member {
+                        [name] => { result.insert(*name, *name); }
+                        [name, "as", alias] => { result.insert(*alias, *name); }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    result
+}
+
 // Only binding names shadow outer keys, not the names in a type annotation.
 fn parameter_names<'a>(arg: Tokens<'a>, mut add: impl FnMut(&'a str)) {
     let arg = match arg {
@@ -332,11 +359,33 @@ fn literal_array<'a>(before: Tokens<'a>, mut rest: Tokens<'a>) -> Option<(Arc<[S
 pub fn writes(lx: &Lexed, base: usize, out: &mut Vec<Write>) -> HashSet<usize> {
     let mut offsets = HashSet::new();
     let mut claimed = HashSet::new();
-    if !lx.bare.contains("setProperty")
-        || !(lx.bare.contains("Object") || lx.bare.contains("forEach")) { return offsets; }
+    let palettes = lx.bare.contains("setProperty") && (lx.bare.contains("Object") || lx.bare.contains("forEach"));
+    let registrations = lx.bare.contains("registerProperty");
+    if !palettes && !registrations { return offsets; }
     let t = tokens(lx);
     let imports = imports(&t);
     let scopes = Scopes::new(&t);
+    // A registration can change inheritance or supply a different initial
+    // value. Treat only its literal name as runtime-defined in this package.
+    if registrations {
+        for i in 0..t.len() {
+            let ["CSS", ".", "registerProperty", "(", "{", rest @ ..] = &t[i..] else { continue };
+            let global = match &t[..i] {
+                [.., owner @ ("window" | "globalThis" | "self"), "."] => *owner,
+                [.., "."] => continue,
+                _ => "CSS",
+            };
+            if scopes.declaration(i, global).is_some() || imports.contains_key(global) { continue; }
+            let Some((fields, _)) = group(rest) else { continue };
+            for (key, value) in properties(fields) {
+                let ("name", [literal]) = (key, value) else { continue };
+                if let Some(name) = quoted(literal).filter(|s| is_custom_name(s)) {
+                    out.push(Write::exact(name));
+                }
+            }
+        }
+    }
+    if !palettes { return offsets; }
     // Prefer an inner binding when nested loops reuse the key name.
     for i in (0..t.len()).rev() {
         let (method, name, selection, after, array) = match &t[i..] {
@@ -410,11 +459,9 @@ pub fn writes(lx: &Lexed, base: usize, out: &mut Vec<Write>) -> HashSet<usize> {
     offsets
 }
 
-// Resolve relative names against the snapshot, including TypeScript sources
-// imported with their emitted .js extension. Never traverse above its root.
-fn resolve<'a>(rel: &str, path: &str, files: &HashMap<&str, &'a FileScan>) -> Option<&'a FileScan> {
-    if !path.starts_with("./") && !path.starts_with("../") { return None; }
-    let mut parts: Vec<_> = rel.split('/').collect();
+/// Resolve a local import against the snapshot, never traversing above its root.
+pub(crate) fn local_path(rel: &str, path: &str) -> Option<String> {
+    let mut parts: Vec<_> = if path.starts_with('/') { Vec::new() } else { rel.split('/').collect() };
     parts.pop();
     for part in path.split('/') {
         match part {
@@ -423,7 +470,13 @@ fn resolve<'a>(rel: &str, path: &str, files: &HashMap<&str, &'a FileScan>) -> Op
             _ => parts.push(part),
         }
     }
-    let path = parts.join("/");
+    Some(parts.join("/"))
+}
+
+// Accept TypeScript sources imported with their emitted .js extension.
+fn resolve<'a>(rel: &str, path: &str, files: &HashMap<&str, &'a FileScan>) -> Option<&'a FileScan> {
+    if !path.starts_with("./") && !path.starts_with("../") { return None; }
+    let path = local_path(rel, path)?;
     if let Some(file) = files.get(path.as_str()) { return (!file.is_style).then_some(file); }
     let base = path.strip_suffix(".js").unwrap_or(&path);
     for stem in [base.to_owned(), format!("{base}/index")] {
@@ -486,7 +539,7 @@ fn collect(object: Tokens<'_>, write: &Write, package: &str, defs: &mut Definiti
 pub fn definitions(files: &[FileScan], by_rel: &HashMap<&str, &FileScan>) -> Result<Definitions, String> {
     let mut defs = Definitions::new();
     let mut budget = 8 * 1024 * 1024;
-    let mut requests = HashMap::<(&str, usize, usize), HashMap<&str, Vec<(&str, &Write)>>>::new();
+    let mut requests = HashMap::<(&str, usize, usize), Vec<(&str, &Write)>>::new();
     for file in files {
         for write in &file.facts.palette_writes {
             let source = match &write.origin {
@@ -506,16 +559,29 @@ pub fn definitions(files: &[FileScan], by_rel: &HashMap<&str, &FileScan>) -> Res
                 // quotes and unrelated scripts declaring the same binding.
                 Origin::Local { start, end, .. } => (file.rel.as_str(), *start, *end),
             };
-            requests.entry(source).or_default().entry(&write.binding).or_default()
-                .push((&file.package, write));
+            requests.entry(source).or_default().push((&file.package, write));
         }
     }
     for ((rel, start, end), requests) in requests {
         let lx = js::lex(&by_rel[rel].source[start..end]);
         let t = tokens(&lx);
+        let exports = exports(&t);
+        let mut by_name = HashMap::<&str, Vec<_>>::new();
+        for (package, write) in requests {
+            let name = match write.origin {
+                Origin::Import(_) => {
+                    let Some(&name) = exports.get(write.binding.as_str()) else { continue };
+                    name
+                }
+                _ => &write.binding,
+            };
+            by_name.entry(name).or_default().push((package, write));
+        }
+        let mut depth = 0;
         for i in 0..t.len() {
+            depth += nesting(t[i]);
             let ["const" | "let" | "var", name, rest @ ..] = &t[i..] else { continue };
-            let Some(writes) = requests.get(name) else { continue };
+            let Some(writes) = by_name.get(name) else { continue };
             let rest = match rest {
                 [":", annotation @ ..] => {
                     let Some(pos) = annotation.iter().position(|v| matches!(*v, "=" | ";")) else { continue };
@@ -525,10 +591,9 @@ pub fn definitions(files: &[FileScan], by_rel: &HashMap<&str, &FileScan>) -> Res
             };
             let ["=", "{", rest @ ..] = rest else { continue };
             let Some((object, _)) = group(rest) else { continue };
-            let exported = i > 0 && t[i - 1] == "export";
             for (package, write) in writes {
                 match write.origin {
-                    Origin::Import(_) if !exported => continue,
+                    Origin::Import(_) if depth != 0 => continue,
                     Origin::Local { site, .. } if site != offset(&lx, t[i]) => continue,
                     _ => collect(object, write, package, &mut defs, &mut budget)?,
                 }

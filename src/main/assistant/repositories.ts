@@ -1,13 +1,14 @@
 import { pinRepositories } from './snapshot.js';
 import { linkedImpact } from './linkedImpact.js';
 import { packageExport } from '../../shared/packageExports.js';
+import { EXCLUDED_DIRS } from '../../shared/exclusions.js';
 import { validIndexedPath } from '../../shared/indexValidation.js';
 import { validPackage, type ReachResult } from '../../shared/reach.js';
 import { lstatSync } from 'node:fs';
 import { checkedPath, signature } from '../core/files.js';
 import { realpath } from 'node:fs/promises';
 import { isBuiltin } from 'node:module';
-import { basename, isAbsolute, relative, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import {
   RESULT_LIMIT,
   type Detail,
@@ -25,7 +26,7 @@ import { savedLinks } from './savedLinks.js';
 import { Session } from '../session.js';
 
 type Cache = ReturnType<typeof linkedCache>;
-type Description = RepoInfo & { manifestStamp?: string };
+type Description = RepoInfo & { manifestStamp?: string; missingEntries?: string[] };
 type Repository = {
   cache?: Cache;
   info: Description;
@@ -78,17 +79,39 @@ async function indexed(session: Session, path: string) {
   }
 }
 
-function currentManifest(session: Session, info: Description) {
-  if (!info.manifestStamp) return true;
+// An index miss alone cannot distinguish an absent legacy entry from an
+// ignored or unreadable one. Inspect metadata only, without following links
+// or descending into excluded directories. A directory is not a file match.
+function missingEntry(root: string, target: string) {
+  if (!validIndexedPath(target)) return false;
+  let path = root;
   try {
-    return signature(lstatSync(checkedPath(session.root, manifest))) === info.manifestStamp;
+    const parts = target.split('/');
+    for (const [i, part] of parts.entries()) {
+      path = join(path, part);
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (!stat) return true;
+      if (!stat.isDirectory() || (i < parts.length - 1 && EXCLUDED_DIRS.has(part))) return false;
+    }
+    return true;
   } catch {
     return false;
   }
 }
 
-// Use only indexed files. A manifest isn't required and never controls a disk
-// read, a module resolution call, or a command.
+function currentManifest(session: Session, info: Description) {
+  if (!info.manifestStamp) return true;
+  try {
+    return (
+      signature(lstatSync(checkedPath(session.root, manifest))) === info.manifestStamp &&
+      (!info.missingEntries || info.missingEntries.every((path) => missingEntry(session.root, path)))
+    );
+  } catch {
+    return false;
+  }
+}
+
+// Only indexed files can supply contents or become verification entries.
 async function describe(session: Session, alias: string, workspace: Workspace): Promise<Description> {
   const info: Description = { alias, name: workspace.name, files: workspace.summary.files };
   const detail = await indexed(session, manifest);
@@ -105,8 +128,18 @@ async function describe(session: Session, alias: string, workspace: Workspace): 
   }
   if (!validPackage(pkg?.name)) return info;
   info.packageName = pkg.name;
+  const exported = packageExport(pkg.exports, 'import');
   const entry = pkg.exports?.['.'] ?? pkg.exports;
-  const declared = [pkg.source, entry, entry?.import, entry?.default, entry?.require, pkg.module, pkg.main];
+  const declared = [
+    pkg.source,
+    exported,
+    entry,
+    entry?.import,
+    entry?.default,
+    entry?.require,
+    pkg.module,
+    pkg.main,
+  ];
   const candidates = new Set<string>();
   for (const item of declared) {
     if (typeof item !== 'string' || item.length > 512) continue;
@@ -124,7 +157,7 @@ async function describe(session: Session, alias: string, workspace: Workspace): 
   // Navigation may suggest source even when an exports map forbids importing
   // the package root. Verification must follow the selected import condition.
   if (pkg.exports != null) {
-    const target = packageExport(pkg.exports, 'import')?.slice(2);
+    const target = exported?.slice(2);
     if (validIndexedPath(target) && (target === info.entry || (await indexed(session, target))))
       info.verificationEntry = target;
   } else {
@@ -143,14 +176,19 @@ async function describe(session: Session, alias: string, workspace: Workspace): 
         ...targets.map((name) => main + '/' + name),
       );
     }
+    const missing: string[] = [];
     for (const target of targets) {
       if (validIndexedPath(target) && (target === info.entry || (await indexed(session, target)))) {
         info.verificationEntry = target;
         break;
       }
+      if (!missingEntry(session.root, target)) return info;
+      missing.push(target);
     }
     // Source-only packages without a main or built index retain their local mapping.
     if (!main) info.verificationEntry ??= info.entry;
+    // A previously absent entry can appear without changing the manifest or index.
+    if (info.verificationEntry && missing.length) info.missingEntries = missing;
   }
   return info;
 }
@@ -300,7 +338,7 @@ export class Repositories {
       )
     )
       throw new Error('Package resolution is out of date. Wait for indexing or refresh the workspace.');
-    return records.map(({ info: { manifestStamp: _stamp, ...info } }) => info);
+    return records.map(({ info: { manifestStamp: _stamp, missingEntries: _missing, ...info } }) => info);
   }
 
   resolve(alias: string): Session {

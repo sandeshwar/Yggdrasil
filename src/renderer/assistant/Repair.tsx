@@ -4,38 +4,36 @@ import type { Connection } from '../../shared/assistant';
 import { attemptLimit, repairMessages, type RepairLog, type Scope } from '../../shared/diagnosis';
 import { projectExclusions, suites, type ProjectChecks, type Suite } from '../../shared/projectChecks';
 import type { RepairLead } from './Investigation';
-import { TestBuilder } from './TestBuilder';
+import { TestBuilder, type TestDraft } from './TestBuilder';
 import { probeLimit, type VerificationOutcome } from '../../shared/verification';
 import { useState, useRef, useEffect } from 'react';
 
+export type RepairDraft = { attempts: number; probe: string; guard: string; builder?: TestDraft };
+
 export function RepairForm({
+  draft,
+  update,
   reproduce,
   lead,
   files,
   report,
-  probe,
-  guard,
-  setGuard,
-  change,
   connection,
   submit,
   original,
   test,
 }: {
+  draft: RepairDraft;
+  update: (changes: Partial<RepairDraft>) => void;
   reproduce?: boolean;
   lead?: RepairLead;
   files: Scope[];
   report: string;
-  probe: string;
-  guard: string;
-  setGuard: (value: string) => void;
-  change: (probe: string) => void;
   connection: Connection;
   submit: (attempts: number) => void;
   original?: VerificationOutcome;
   test: () => void;
 }) {
-  const [attempts, setAttempts] = useState(2);
+  const { attempts, probe, guard, builder } = draft;
   const panel = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     if (!reproduce || !panel.current) return;
@@ -84,10 +82,12 @@ export function RepairForm({
         )}
         <TestBuilder
           files={files}
-          useProbe={change}
+          draft={builder}
+          change={(builder) => update({ builder })}
+          useProbe={(probe) => update({ probe })}
           overwrite={!!probe}
           focus={lead?.path}
-          useGuard={setGuard}
+          useGuard={(guard) => update({ guard })}
           hasGuard={!!guard.trim()}
         />
       </details>
@@ -99,7 +99,7 @@ export function RepairForm({
           rows={5}
           maxLength={probeLimit}
           value={probe}
-          onChange={(e) => change(e.target.value)}
+          onChange={(e) => update({ probe: e.target.value })}
           placeholder={"import { total } from 'r0/cart';\nassert(total(4) === 16);"}
         />
       </label>
@@ -132,7 +132,7 @@ export function RepairForm({
             rows={4}
             maxLength={probeLimit}
             value={guard}
-            onChange={(event) => setGuard(event.target.value)}
+            onChange={(event) => update({ guard: event.target.value })}
             placeholder={"import { total } from 'r0/cart';\nassert(total(0) === 0);"}
           />
         </label>
@@ -143,7 +143,7 @@ export function RepairForm({
       </details>
       <label>
         Maximum model requests
-        <select value={attempts} onChange={(e) => setAttempts(Number(e.target.value))}>
+        <select value={attempts} onChange={(e) => update({ attempts: Number(e.target.value) })}>
           {Array.from({ length: attemptLimit }, (_, i) => (
             <option key={i} value={i + 1}>
               {i + 1}

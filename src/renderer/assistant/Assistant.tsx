@@ -18,7 +18,7 @@ import type { Detail, Workspace } from '../../shared/platform';
 import { keywords } from '../../shared/investigate';
 import { configured, resolvedConnection } from '../../shared/model';
 import { ModelSetup } from './ModelSetup';
-import { Research } from './Research';
+import { Research, incompleteSearch } from './Research';
 import { api, download, type Go, message, number, Pending, useQuery } from '../ui';
 import { ChatTools } from './ChatTools';
 import './assistant.css';
@@ -189,10 +189,27 @@ function Conversation({
   const flags = facts ? facts.issues.length + facts.duplicates.length + Number(!!facts.cycle.length) : 0;
   const links = graph.data;
   const nodes = new Map(links?.nodes.map((n) => [n.id, n]));
-  const selected = patch.data?.patch;
+  const selected = diff ? patch.data?.patch : undefined;
+  // A committed patch can outlive the indexed file it was compared with.
+  // Keep a mismatched patch out of both the preview and the request.
+  const changed = selected?.matchesWorkspace ? selected : undefined;
+  const includeFacts = shareGraph && !detailIssue && !!links && !!facts;
+  const graphPartial = !!(
+    includeFacts &&
+    (links.truncated ||
+      facts.partial ||
+      facts.truncated ||
+      detail.truncated ||
+      detail.symbols.length > 32 ||
+      detail.imports.length > 25 ||
+      detail.dependents.length > 20 ||
+      links.steps.length > 25 ||
+      facts.cycle.length > 12)
+  );
+  const diffPartial = !!(changed && (changed.truncated || changed.rows.length > 100));
   const evidence = JSON.stringify(
     {
-      ...(shareGraph && !detailIssue && links && facts
+      ...(includeFacts
         ? {
             analysis: 'Static imports and inferred calls. Samples only.',
             language: detail.language,
@@ -200,7 +217,7 @@ function Conversation({
             imports: detail.imports.slice(0, 25),
             callers: detail.dependents.slice(0, 20),
             mode: links.mode,
-            partial: links.truncated,
+            graphPartial,
             flow: links.steps.slice(0, 25).map((step) => {
               const edge = links.edges[step.edge];
               const target = nodes.get(edge.to);
@@ -217,13 +234,8 @@ function Conversation({
           }
         : {}),
       ...(logs ? { stackTrace: stackText.slice(0, 8000) } : {}),
-      ...(diff && selected
-        ? {
-            comparison,
-            changedLines: selected.rows.slice(0, 100),
-            partial: selected.truncated || selected.rows.length > 100,
-          }
-        : {}),
+      ...(changed ? { comparison, changedLines: changed.rows.slice(0, 100), diffPartial } : {}),
+      ...(includeFacts || changed ? { partial: graphPartial || diffPartial } : {}),
       ...(previous && history[0]
         ? {
             previousPath: history[0].path,
@@ -243,9 +255,11 @@ function Conversation({
         ? report.error || graph.error || 'Preparing local evidence…'
         : diff && !selected
           ? patch.error || 'Preparing diff…'
-          : evidence.length > 64000
-            ? 'Reduce context to fit 64,000 characters.'
-            : '');
+          : selected && !changed
+            ? 'The Git diff no longer matches the workspace. Remove it from context or reopen Review to select a matching comparison.'
+            : evidence.length > 64000
+              ? 'Reduce context to fit 64,000 characters.'
+              : '');
   async function localSearch(): Promise<Answer> {
     const result = await api().query({ type: 'investigate', query: question.trim().replace(/\s+/g, ' ') });
     const count = result.matches.length;
@@ -258,7 +272,9 @@ function Conversation({
           result.terms.join(', ') +
           (count > 4 ? '. Here are the top four.' : '.') +
           (result.partial ? ' Results may be incomplete.' : '')
-        : 'No matching files. Try a function name or a different keyword.',
+        : result.partial
+          ? incompleteSearch
+          : 'No matching files. Try a function name or a different keyword.',
       findings: result.matches.slice(0, 4).map(({ path, line, reason }) => ({
         path,
         line,

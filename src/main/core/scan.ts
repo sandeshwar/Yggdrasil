@@ -1,4 +1,5 @@
 import { readFailure } from '../../shared/discovery.js';
+import { CssOmissions } from '../../shared/cssParity/inputs.js';
 import { posix as path } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ChangeSet, Progress, Summary } from '../../shared/platform.js';
@@ -145,12 +146,16 @@ export function scan(
   }
   const stats: ScanStats = { skipped: 0, warnings: [] };
   let discovering = false;
-  db.exec('BEGIN IMMEDIATE');
+  let acquired = false;
   try {
+    // A busy writer can reject BEGIN after the monitor has consumed its
+    // hints. The next scan must reconcile those edits too.
+    db.exec('BEGIN IMMEDIATE');
+    acquired = true;
     emit('Indexing files', 0, 0, true);
     // Plugin version changes invalidate every cached fact. A cancellation
     // must recover both old facts and the previous version marker.
-    const metadata = db.prepare('SELECT version,summary FROM metadata').get();
+    const metadata = db.prepare('SELECT version,summary,css_omissions FROM metadata').get();
     let prior: Summary | undefined;
     let frameworks: Summary['frameworks'];
     const changes: ChangeSet = { added: [], modified: [], removed: [], total: 0 };
@@ -217,8 +222,9 @@ export function scan(
     }
     let topologyChanged = false;
     let configChanged = false;
+    const omissions = new CssOmissions();
     if (!patch)
-      for (const file of discover(root, stats, check, state.watch)) {
+      for (const file of discover(root, stats, check, state.watch, (path) => omissions.add(path))) {
         emit('Indexing files', changed + reused, 0);
         const old = previous.get(file.path);
         if (old?.stamp === file.stamp) {
@@ -230,6 +236,7 @@ export function scan(
         try {
           source = readText(root, file.path, file.stamp);
         } catch (error) {
+          omissions.add(file.path);
           const warning = readFailure(file.path, error);
           if (warning) warn(stats, warning);
           stats.skipped++;
@@ -336,11 +343,13 @@ export function scan(
 
     const n = changed + reused;
     emit('Updating index', n, n, true);
+    const cssOmissions = patch ? metadata?.css_omissions : JSON.stringify(omissions.paths);
     // Consumers pin memory and casebook operations to this generation. A
     // sweep that only reuses files must not silently invalidate those pins.
     const unchanged =
       prior &&
       !changes.total &&
+      cssOmissions === metadata?.css_omissions &&
       prior.skipped === stats.skipped &&
       JSON.stringify(prior.warnings ?? []) === JSON.stringify(stats.warnings);
     const summary: Summary = {
@@ -366,7 +375,10 @@ export function scan(
               })),
     };
     check();
-    db.prepare('UPDATE metadata SET summary=?').run(JSON.stringify(summary));
+    db.prepare('UPDATE metadata SET summary=?,css_omissions=?').run(
+      JSON.stringify(summary),
+      cssOmissions ?? null,
+    );
     db.exec('COMMIT');
     // A delta against another writer's generation omits changes since our
     // caller's last view. Force navigation to revalidate the whole selection.
@@ -381,7 +393,7 @@ export function scan(
     state.needsFullScan = true;
     // A lazy plugin may have initialized from an uncommitted manifest.
     state.resolver = undefined;
-    db.exec('ROLLBACK');
+    if (acquired && db.isTransaction) db.exec('ROLLBACK');
     throw error;
   } finally {
     if (discovering) state.end?.(!state.needsFullScan);

@@ -27,6 +27,11 @@ export function sameRange(a: Scope, b: Scope) {
   return a.start === b.start && a.text.split('\n').length === b.text.split('\n').length;
 }
 
+// Only an outstanding edit can follow an excerpt to a new baseline.
+function withRevision(file: Draft, revision: string | undefined): Draft {
+  return { ...file, revision: revision === file.text ? undefined : revision };
+}
+
 export function diagnosisEditor(state: Editor, action: Action): Editor {
   const { drafts, result } = state;
   switch (action.type) {
@@ -36,8 +41,11 @@ export function diagnosisEditor(state: Editor, action: Action): Editor {
       return { drafts: drafts.filter((f) => f.repo !== action.alias) };
     case 'excerptRemoved':
       return { drafts: drafts.filter((f) => f !== action.file) };
-    case 'excerptEdited':
-      return { drafts: drafts.map((f) => (f === action.file ? { ...f, ...action.changes } : f)) };
+    case 'excerptEdited': {
+      const { file, changes } = action;
+      const next = 'revision' in changes ? withRevision(file, changes.revision) : { ...file, ...changes };
+      return { drafts: drafts.map((f) => (f === file ? next : f)) };
+    }
     case 'excerptReplaced': {
       const { file } = action;
       const previous = drafts.find((f) => scopeKey(f) === scopeKey(file));
@@ -47,7 +55,7 @@ export function diagnosisEditor(state: Editor, action: Action): Editor {
       if (!keep && previous.revision !== undefined && action.discard !== previous) return state;
       return {
         drafts: drafts.map((f) =>
-          f === previous ? { ...file, revision: keep ? previous.revision : undefined } : f,
+          f === previous ? withRevision(file, keep ? previous.revision : undefined) : f,
         ),
       };
     }
@@ -64,7 +72,7 @@ export function diagnosisEditor(state: Editor, action: Action): Editor {
       return {
         drafts: drafts.map((file) => {
           const edit = result?.plan?.changes.find((change) => change.path === scopeKey(file));
-          return edit ? { ...file, revision: edit.revision } : file;
+          return edit ? withRevision(file, edit.revision) : file;
         }),
       };
     case 'verificationCleared':

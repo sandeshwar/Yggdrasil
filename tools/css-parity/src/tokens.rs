@@ -1,8 +1,9 @@
 //! Token inventory and the rules for when a literal may be replaced by var().
 
 use crate::color::{self, Rgba};
-use crate::css::Scope;
+use crate::css::{self, Scope};
 use crate::value;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, Clone)]
@@ -106,6 +107,15 @@ pub struct Inventory {
     tokens: Vec<Token>,
 }
 
+/// Sheets reached through a conditional import need an unconditional path
+/// from this consumer before they can supply a replacement.
+pub struct Visibility<'a> {
+    pub rel: &'a str,
+    pub package: &'a str,
+    pub conditional: &'a HashSet<&'a str>,
+    pub loaded: HashSet<&'a str>,
+}
+
 #[derive(Default)]
 pub struct Package {
     pub defs: BTreeMap<String, Vec<TokenDef>>,
@@ -117,13 +127,12 @@ pub struct Package {
 }
 
 /// The name inside a value that is nothing but `var(--name)`.
-pub fn alias(value: &str) -> Option<&str> {
+pub fn alias(value: &str) -> Option<Cow<'_, str>> {
     let (func, rest) = value.trim().split_once('(')?;
     if !func.eq_ignore_ascii_case("var") {
         return None;
     }
-    let inner = rest.strip_suffix(')')?.trim();
-    (inner.starts_with("--") && inner.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')).then_some(inner)
+    css::custom_name(rest.strip_suffix(')')?)
 }
 
 type ConstantCache<'a> = HashMap<(&'a str, usize), Option<Canon>>;
@@ -133,6 +142,11 @@ impl Package {
         let start = tokens.len();
         let mut cache = HashMap::new();
         tokens.extend(self.defs.iter().filter_map(|(name, defs)| {
+            // Decoded punctuation can participate in lookups, but inserting
+            // it verbatim in var() or a utility class would change its syntax.
+            if !name.chars().all(css::name_char) || name.contains(char::REPLACEMENT_CHARACTER) {
+                return None;
+            }
             let base = defs.iter().find(|d| d.is_base())?;
             let canon = self.resolve(&base.value, 0)?;
             let constant = self.constant(name, 0, &mut cache).is_some();
@@ -146,7 +160,7 @@ impl Package {
     pub fn resolve(&self, value: &str, depth: usize) -> Option<Canon> {
         match alias(value) {
             Some(name) if depth < 10 => {
-                let defs = self.defs.get(name)?;
+                let defs = self.defs.get(name.as_ref())?;
                 let base = defs.iter().find(|d| d.is_base())?;
                 self.resolve(&base.value, depth + 1)
             }
@@ -177,7 +191,10 @@ impl Package {
         let mut found: Option<Canon> = None;
         for def in self.defs.get(name)? {
             let v = match alias(&def.value) {
-                Some(target) => self.constant(target, depth + 1, cache)?,
+                Some(target) => {
+                    let (key, _) = self.defs.get_key_value(target.as_ref())?;
+                    self.constant(key, depth + 1, cache)?
+                }
                 None => Canon::of(&def.value)?,
             };
             match &found {
@@ -194,7 +211,7 @@ impl Package {
 
     /// All alias targets, including those in local overrides, must exist
     /// unconditionally in CSS available here. JSON only supplies suggestions.
-    fn visible(&self, name: &str, rel: &str, page_only: bool) -> bool {
+    fn visible(&self, name: &str, source: &Visibility<'_>, page_only: bool) -> bool {
         let mut pending = vec![name];
         let mut seen = HashSet::new();
         while let Some(name) = pending.pop() {
@@ -204,12 +221,15 @@ impl Package {
             let Some(defs) = self.defs.get(name) else { return false };
             let mut root = false;
             for d in defs {
-                if (page_only || d.page_only) && d.rel_path != rel {
+                if (page_only || d.page_only) && d.rel_path != source.rel {
                     continue;
                 }
-                root |= d.scope.unconditional_root;
+                let path = d.rel_path.as_str();
+                root |= d.scope.unconditional_root
+                    && (!source.conditional.contains(path) || source.loaded.contains(path));
                 if let Some(target) = alias(&d.value) {
-                    pending.push(target);
+                    let Some((key, _)) = self.defs.get_key_value(target.as_ref()) else { return false };
+                    pending.push(key);
                 }
             }
             if !root {
@@ -242,14 +262,14 @@ impl Inventory {
         self.packages.values().chain([&self.external]).flat_map(|p| p.defs.keys())
     }
 
-    /// Looks for a token to replace `literal` in file `rel` of `package`.
-    pub fn find(&self, literal: &str, category: Category, rel: &str, package: &str, page_only: bool, threshold: f64) -> Match<'_> {
+    /// Looks for a token to replace `literal` at the given source.
+    pub fn find(&self, literal: &str, category: Category, source: &Visibility<'_>, page_only: bool, threshold: f64) -> Match<'_> {
         let Some(want) = Canon::of(literal) else { return Match::None };
-        let local = &self.packages[package];
+        let local = &self.packages[source.package];
         let matches = |t: &&Token| category.accepts(&t.name, &t.canon) && t.canon.same(&want);
         let equal: Vec<&Token> = self.tokens[local.tokens.clone()].iter().filter(matches).collect();
         if !equal.is_empty() {
-            let visible = |t: &&&Token| local.visible(&t.name, rel, page_only);
+            let visible = |t: &&&Token| local.visible(&t.name, source, page_only);
             let safe: Vec<&Token> = equal.iter().filter(|t| t.constant).filter(visible).copied().collect();
             let names = equal.iter().map(|t| t.name.as_str()).collect();
             return match safe.as_slice() {

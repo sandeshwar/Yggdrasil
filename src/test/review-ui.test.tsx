@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { IndexRevision } from '../renderer/ui';
 import { Review } from '../renderer/review/Review';
+import { History } from '../renderer/Insights';
 import { Timeline } from '../renderer/review/Timeline';
 import type { Workspace } from '../shared/platform';
 import type { ReviewQuery, ReviewResult } from '../shared/review';
@@ -44,6 +45,14 @@ const report: ReviewResult = {
     modeChanged: false,
   })),
 };
+it('distinguishes a partial scan without visible files from a clean comparison', async () => {
+  vi.stubGlobal('yggdrasil', { query: async () => ({ ...report, files: [], truncated: true }) });
+  render(<Review desktop workspace={workspace()} go={vi.fn()} />);
+  expect(await screen.findByText('Partial scan')).toBeVisible();
+  expect(screen.getByText(/Some files were left unchecked/)).toBeVisible();
+  expect(screen.queryByText('No reviewable changes')).toBeNull();
+});
+
 it('pins review patches, remembers progress and offers model and source actions only for matching files', async () => {
   const query = vi.fn(async (q: ReviewQuery): Promise<ReviewResult> =>
     q.path
@@ -109,6 +118,36 @@ it('retains review marks across reindexing only for an unchanged comparison', as
   expect(await screen.findByText('0 reviewed')).toBeVisible();
 });
 
+it('shows the retry notice on the listed file revision and still opens its comparison', async () => {
+  const entry = { hash, author: 'Editor', subject: 'One change', date: '2026-01-02', reducedWindow: true };
+  const query = vi.fn(async (q: { type: string }) =>
+    q.type === 'history' ? [entry] : { rows: [], additions: 0, deletions: 0 },
+  );
+  vi.stubGlobal('yggdrasil', { query });
+  render(<History path="file.ts" go={vi.fn()} copy={vi.fn()} />);
+  expect(await screen.findByText(/shorter history window/)).toBeVisible();
+  fireEvent.click(screen.getByText('Compare'));
+  expect(await screen.findByText('No changes from this revision')).toBeVisible();
+  expect(query).toHaveBeenLastCalledWith({ type: 'compare', path: 'file.ts', revision: hash });
+});
+
+it('reports a reduced timeline even when no eligible changes were returned', async () => {
+  vi.stubGlobal('yggdrasil', {
+    query: async () => ({ head: hash, commits: [], reducedWindow: true, truncated: false, skipped: 1 }),
+  });
+  render(<Timeline workspace={workspace()} compare={vi.fn()} go={vi.fn()} />);
+  expect(await screen.findByText(/shorter history window/)).toBeVisible();
+  expect(screen.queryByText(/Only part of the history was checked/)).toBeNull();
+});
+
+it('warns when a shortened history contains no visible commits', async () => {
+  vi.stubGlobal('yggdrasil', {
+    query: async () => ({ head: hash, commits: [], truncated: true, shallow: false, skipped: 1 }),
+  });
+  render(<Timeline workspace={workspace()} compare={vi.fn()} go={vi.fn()} />);
+  expect(await screen.findByText(/Only part of the history was checked/)).toBeVisible();
+});
+
 it('scrubs from oldest to newest and compares the selected revision against its first parent', async () => {
   const latest: TimelineCommit = {
     hash,
@@ -125,6 +164,7 @@ it('scrubs from oldest to newest and compares the selected revision against its 
     query: async () => ({
       head: hash,
       commits: [latest, first],
+      reducedWindow: true,
       skipped: 0,
       truncated: false,
       shallow: true,
@@ -134,6 +174,8 @@ it('scrubs from oldest to newest and compares the selected revision against its 
   render(<Timeline workspace={workspace()} compare={compare} go={vi.fn()} />);
   expect(await screen.findByText('Latest change')).toBeVisible();
   expect(screen.getByText('Shallow checkout')).toBeVisible();
+  expect(screen.getByText(/shorter history window/)).toBeVisible();
+  expect(screen.queryByText('Earlier revisions available')).toBeNull();
   fireEvent.click(screen.getByLabelText('Previous commit'));
   expect(screen.getByText('First change')).toBeVisible();
   fireEvent.click(screen.getByText('Compare revision'));

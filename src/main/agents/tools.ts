@@ -2,7 +2,7 @@ import { rules as cssRules, validCssFolder } from '../../shared/cssParity/rules.
 import { z } from 'zod';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { validIndexedPath } from '../../shared/indexValidation.js';
-import { validReviewPath, validRef } from '../../shared/review.js';
+import { includedReviewPath, validReviewPath, validRef } from '../../shared/review.js';
 import type { EvidenceRequest, EvidenceResult } from '../../shared/evidence/read.js';
 
 export type Access = Readonly<{ source: boolean; git: boolean }>;
@@ -36,14 +36,16 @@ const changes = z
   .strictObject({
     ...read,
     scope: z.enum(['staged', 'unstaged', 'committed']),
+    dir: path.refine((dir) => includedReviewPath(dir + '/file')).optional(),
     path: path.optional(),
     base: ref,
     head: ref,
     expectedComparison: snapshot,
-    offset: z.int().min(1).max(999).optional(),
+    offset: z.int().positive().optional(),
     architecture: z.boolean().optional(),
   })
   .refine((q) => q.scope === 'committed' || (!q.base && !q.head && q.architecture === undefined))
+  .refine((q) => !q.dir || !q.path || q.path.startsWith(q.dir + '/'))
   .refine((q) => q.offset === undefined || (q.path === undefined && !!q.expectedComparison))
   .meta({
     allOf: [
@@ -141,7 +143,7 @@ const definitions = {
     cssParity,
   ],
   changes: [
-    'Review staged, unstaged or committed changes. Pass path for file evidence. Only committed reviews accept base, head and architecture. For another page, pass nextOffset as offset with expectedSnapshot and expectedComparison, without path.',
+    'Review staged, unstaged or committed changes. Pass dir for a workspace-relative folder, or path for file evidence. Only committed reviews accept base, head and architecture. For another page, repeat the same scope and folder with nextOffset as offset, expectedSnapshot and expectedComparison, without path.',
     changes,
   ],
 } as const;

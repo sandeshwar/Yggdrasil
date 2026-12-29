@@ -1,5 +1,6 @@
 import type { Detail, Hit, SearchMode } from './platform.js';
 import { looksLikeTest } from './reports/index.js';
+import type { IncompleteSearch } from './search.js';
 import { codeWindows } from './inspection.js';
 
 export type InvestigationQuery = { type: 'investigate'; query: string };
@@ -10,7 +11,7 @@ export interface ResearchIndex {
     query: string,
     limit: number,
     dir?: string,
-    onIncomplete?: (path: string) => void,
+    onIncomplete?: IncompleteSearch,
     allowRead?: (bytes: number, path: string) => boolean,
   ): Hit[];
   detail(path: string): Detail;
@@ -42,7 +43,7 @@ const filler = new Set(
 // Search identifiers as written. Also try the component words of camel/snake names
 // so a feature can be followed across language and naming conventions.
 export function keywords(query: string) {
-  const words = query.match(/[\p{L}\p{N}_]+/gu) ?? [];
+  const words = query.match(/[$\p{ID_Continue}\u200c\u200d]+/gu) ?? [];
   const parts = words.flatMap((word) => word.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[_ ]+/));
   const result = new Map<string, string>();
   for (const word of [...words, ...parts]) {

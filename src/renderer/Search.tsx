@@ -67,6 +67,22 @@ async function resolveFrames(text: string, active: () => boolean) {
 
 const modes = { files: File, symbols: CodeXml, text: TextSearch, semantic: Brain, stack: Terminal };
 type Mode = keyof typeof modes;
+type Selection = { hit: Hit; uniqueSymbol: boolean };
+
+function sameSymbol(a: Hit, b: Hit) {
+  return a.path === b.path && a.label === b.label && a.kind === b.kind;
+}
+
+function selectionIndex(hits: Hit[], { hit, uniqueSymbol }: Selection) {
+  const exact = hits.indexOf(hit);
+  if (exact >= 0) return exact;
+  const location = hits.findIndex((item) => item.line === hit.line && sameSymbol(item, hit));
+  if (location >= 0 || !uniqueSymbol) return location;
+  // A line insertion can move an otherwise unchanged declaration.
+  const matches = hits.filter((item) => sameSymbol(item, hit));
+  return matches.length === 1 ? hits.indexOf(matches[0]) : -1;
+}
+
 export type SearchState = { mode: Mode; query?: string; target?: boolean };
 export function Finder({
   initial,
@@ -86,7 +102,7 @@ export function Finder({
   const helpId = useId();
   const [mode, change] = useState(initial.mode);
   const [input, set] = useState(initial.mode === 'stack' ? stackText : initial.query || '');
-  const [index, pick] = useState(0);
+  const [selected, pick] = useState<Selection>();
   const active = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const stack = mode === 'stack';
@@ -101,8 +117,9 @@ export function Finder({
     meaning && phrase && !/^in:/.test(phrase) ? { type: 'semantic', query: phrase, dir } : null,
     230,
   );
+  const literal = useQuery(mode === 'text' ? { type: 'textSearch', query } : null, 110);
   const { data, error } = useQuery(
-    stack || meaning ? null : { type: 'search', mode: mode as SearchMode, query },
+    stack || meaning || mode === 'text' ? null : { type: 'search', mode: mode as SearchMode, query },
     110,
   );
   const hits = stack
@@ -111,7 +128,17 @@ export function Finder({
       ? phrase && !/^in:/.test(phrase)
         ? semantic.data?.hits
         : []
-      : data;
+      : mode === 'text'
+        ? literal.data?.hits
+        : data;
+  // A refresh can reorder or remove results without changing the search text.
+  // The visual cursor, live region and Enter action must agree on a single hit.
+  const position = selected && hits ? selectionIndex(hits, selected) : -1;
+  const index = Math.max(0, position);
+  useEffect(() => {
+    if (selected && hits && position < 0) pick(undefined);
+  }, [selected, hits, position]);
+  const incomplete = mode === 'text' && literal.data?.incomplete;
   useEffect(() => {
     active.current?.scrollIntoView?.({ block: 'nearest' });
   }, [index, hits]);
@@ -136,11 +163,14 @@ export function Finder({
             return;
           if (e.key === 'Enter') {
             e.preventDefault();
-            open(hits[index] ?? hits[0]);
+            open(hits[index]);
           }
           if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
             e.preventDefault();
-            pick((index + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length);
+            const hit = hits[(index + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length];
+            const uniqueSymbol =
+              mode === 'symbols' && hits.filter((item) => sameSymbol(item, hit)).length === 1;
+            pick({ hit, uniqueSymbol });
           }
         }}
       >
@@ -154,7 +184,7 @@ export function Finder({
                   aria-pressed={m === mode}
                   onClick={() => {
                     change(m);
-                    pick(0);
+                    pick(undefined);
                     if (m === 'stack' || stack) {
                       set(m === 'stack' ? stackText : '');
                     }
@@ -180,7 +210,7 @@ export function Finder({
             onChange={(e) => {
               saveStack(e.target.value);
               set(e.target.value);
-              pick(0);
+              pick(undefined);
             }}
           />
         ) : (
@@ -203,24 +233,35 @@ export function Finder({
               value={input}
               onChange={(e) => {
                 set(e.target.value);
-                pick(0);
+                pick(undefined);
               }}
             />
           </label>
         )}
         <div className="hits scroll">
+          {incomplete && (
+            <p className="warning" role="status">
+              {literal.data?.limited
+                ? 'Search reached the file verification limit. Try a more specific search.'
+                : 'Some matching files changed or could not be read. Refresh the index to check them.'}
+            </p>
+          )}
           {!hits ? (
-            <Pending error={stack ? frameError : meaning ? semantic.error : error} />
+            <Pending
+              error={stack ? frameError : meaning ? semantic.error : mode === 'text' ? literal.error : error}
+            />
           ) : hits.length === 0 ? (
-            <div className="empty">
+            <div className="empty" role="status">
               {(meaning &&
                 (!phrase || /^in:/.test(phrase)) &&
                 'Search file names and definitions by meaning. Try “in:src login sessions” to narrow the results.') ||
                 (stack
                   ? 'No matching frames yet'
-                  : mode === 'text' && query.length < 3
-                    ? 'Enter at least three characters'
-                    : 'No matches')}
+                  : incomplete
+                    ? 'No verified matches'
+                    : mode === 'text' && [...query].length < 3
+                      ? 'Enter at least three characters'
+                      : 'No matches')}
             </div>
           ) : (
             hits.map((h, i) => {
@@ -273,20 +314,18 @@ export function Finder({
           )}
         </div>
         <span className="sr-only" role="status" aria-atomic="true">
-          {hits &&
-            (hits.length
-              ? stack
-                ? hits.length + ' matching frames'
-                : index +
-                  1 +
-                  ' of ' +
-                  hits.length +
-                  ' · ' +
-                  hits[index]?.label +
-                  ' · ' +
-                  hits[index]?.path +
-                  (hits[index]?.line ? ' · line ' + hits[index].line : '')
-              : 'No matches')}
+          {!!hits?.length &&
+            (stack
+              ? hits.length + ' matching frames'
+              : index +
+                1 +
+                ' of ' +
+                hits.length +
+                ' · ' +
+                hits[index]?.label +
+                ' · ' +
+                hits[index]?.path +
+                (hits[index]?.line ? ' · line ' + hits[index].line : ''))}
         </span>
         <footer id={helpId}>
           {hits?.length ?? 0}

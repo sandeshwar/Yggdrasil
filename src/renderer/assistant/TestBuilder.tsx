@@ -8,29 +8,41 @@ type GuardOptions = {
   useGuard?: (probe: string) => void;
   hasGuard?: boolean;
 };
+type ExampleDraft = {
+  cases: TestCase[];
+  control?: TestCase;
+  output?: ReturnType<typeof generate> & { guard?: string };
+};
+export type TestDraft = {
+  selected: string;
+  examples?: ReadonlyMap<string, ExampleDraft>;
+};
+
 function Examples({
   target,
+  draft,
+  change,
   useProbe,
   overwrite,
   useGuard,
   hasGuard,
 }: GuardOptions & {
   target: TestTarget;
+  draft?: ExampleDraft;
+  change: (draft: ExampleDraft) => void;
   useProbe: (code: string) => void;
   overwrite: boolean;
 }) {
-  const [cases, setCases] = useState<TestCase[]>([{ args: target.examples[0], expected: '' }]);
+  const cases = draft?.cases ?? [{ args: target.examples[0], expected: '' }];
+  const control = draft?.control;
+  const output = draft?.output;
   const [warning, warn] = useState('');
-  const [control, setControl] = useState<TestCase>();
-  const [output, show] = useState<ReturnType<typeof generate> & { guard?: string }>();
   function privateCase(row?: TestCase) {
-    setControl(row);
-    show(undefined);
+    change({ cases, control: row });
     warn('');
   }
   function update(rows: TestCase[]) {
-    setCases(rows);
-    show(undefined);
+    change({ cases: rows, control });
     warn('');
   }
   function build() {
@@ -40,7 +52,7 @@ function Examples({
       if (guard && result.probe.split('\n').includes(guard.split('\n')[1])) {
         throw new Error('Use a separate example for the private check.');
       }
-      show({ ...result, guard });
+      change({ cases, control, output: { ...result, guard } });
       warn('');
     } catch (error) {
       warn(message(error));
@@ -183,6 +195,8 @@ function Examples({
 export function TestBuilder({
   files,
   focus,
+  draft,
+  change,
   useProbe,
   overwrite,
   useGuard,
@@ -190,24 +204,27 @@ export function TestBuilder({
 }: GuardOptions & {
   files: Scope[];
   focus?: string;
+  draft?: TestDraft;
+  change: (draft: TestDraft) => void;
   useProbe: (code: string) => void;
   overwrite: boolean;
 }) {
-  const [selected, select] = useState('');
   const code = JSON.stringify(files.map(({ path, text, repo }) => [repo, path, text]));
   const options = useMemo(() => targets(files), [code]);
   const key = (item: TestTarget) => item.module + '/' + item.name;
   const target =
-    options.find((item) => key(item) === selected) ??
+    options.find((item) => key(item) === draft?.selected) ??
     options.find((item) => focus && item.module === 'r0/' + focus) ??
     options[0];
+  // Reuse examples only for the same export and parameter list.
+  const signature = target ? JSON.stringify([key(target), target.parameters]) : '';
   return (
     <div className="test-builder">
       {target ? (
         <>
           <label>
             Export to test
-            <select value={key(target)} onChange={(e) => select(e.target.value)}>
+            <select value={key(target)} onChange={(e) => change({ ...draft, selected: e.target.value })}>
               {options.map((option) => (
                 <option key={key(option)} value={key(option)}>
                   {option.module} · {option.name}
@@ -216,8 +233,12 @@ export function TestBuilder({
             </select>
           </label>
           <Examples
-            key={key(target) + JSON.stringify(target.parameters)}
+            key={signature}
             target={target}
+            draft={draft?.examples?.get(signature)}
+            change={(examples) =>
+              change({ selected: key(target), examples: new Map(draft?.examples).set(signature, examples) })
+            }
             useProbe={useProbe}
             useGuard={useGuard}
             hasGuard={hasGuard}

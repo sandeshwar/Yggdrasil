@@ -12,6 +12,12 @@ export type ServicePair = {
 };
 const unknown = 'Unknown service';
 
+// A label can be shortened or sanitized. The optional key distinguishes
+// original service names without exposing any discarded text.
+export function serviceIdentity(span: RecordedSpan) {
+  return JSON.stringify([span.service, span.serviceKey]);
+}
+
 // O(spans + crossings log crossings). Do not infer missing parentage from
 // timestamps. Clock skew and concurrent requests can invalidate time ordering.
 export function servicePairs(traces: RecordedTrace[]) {
@@ -19,24 +25,44 @@ export function servicePairs(traces: RecordedTrace[]) {
   let missing = 0,
     unnamed = 0,
     total = 0;
-  const services = new Set<string>();
+  const labels = new Map<string, string>();
+  const counts = new Map<string, number>();
+  for (const trace of traces) {
+    for (const span of trace.spans) {
+      if (span.service === unknown) continue;
+      const key = serviceIdentity(span);
+      if (labels.has(key)) continue;
+      labels.set(key, span.service);
+      counts.set(span.service, (counts.get(span.service) ?? 0) + 1);
+    }
+  }
+  // Number collisions once per capture so filters and paging keep the labels.
+  const ordinals = new Map<string, number>();
+  for (const [key, label] of labels) {
+    if (counts.get(label) === 1) continue;
+    const ordinal = (ordinals.get(label) ?? 0) + 1;
+    ordinals.set(label, ordinal);
+    labels.set(key, label + ' · ' + ordinal);
+  }
+  const serviceLabel = (span: RecordedSpan) => labels.get(serviceIdentity(span)) ?? unknown;
   traces.forEach((trace, index) => {
     const spans = new Map(trace.spans.map((s) => [s.id, s]));
     for (const child of trace.spans) {
       if (child.service === unknown) unnamed++;
-      else services.add(child.service);
       if (!child.parent) continue;
       const parent = spans.get(child.parent);
       if (!parent) {
         missing++;
         continue;
       }
-      if (parent.service === child.service || parent.service === unknown || child.service === unknown)
-        continue;
-      const key = JSON.stringify([parent.service, child.service]);
+      if (parent.service === unknown || child.service === unknown) continue;
+      const from = serviceIdentity(parent);
+      const to = serviceIdentity(child);
+      if (from === to) continue;
+      const key = JSON.stringify([from, to]);
       const pair: ServicePair = pairs.get(key) ?? {
-        from: parent.service,
-        to: child.service,
+        from: serviceLabel(parent),
+        to: serviceLabel(child),
         calls: [],
         failures: 0,
         p95: 0n,
@@ -58,7 +84,7 @@ export function servicePairs(traces: RecordedTrace[]) {
     (a, b) =>
       b.failures - a.failures || (b.p95 > a.p95 ? 1 : b.p95 < a.p95 ? -1 : b.calls.length - a.calls.length),
   );
-  return { rows, missing, unnamed, total, services: services.size };
+  return { rows, missing, unnamed, total, services: labels.size, serviceLabel };
 }
 
 // Walk at most one trace in reverse. Within-service frames are deliberately
@@ -69,7 +95,8 @@ export function servicePath(crossing: Crossing) {
   let here: RecordedSpan | undefined = crossing.child;
   let remaining = spans.size;
   while (here && remaining-- > 0) {
-    if (here.service !== path[path.length - 1]?.service) path.push(here);
+    const previous = path[path.length - 1];
+    if (!previous || serviceIdentity(here) !== serviceIdentity(previous)) path.push(here);
     here = here.parent ? spans.get(here.parent) : undefined;
   }
   return path.reverse();
@@ -78,7 +105,15 @@ export function servicePath(crossing: Crossing) {
 // No arbitrary filesystem access. Only the basename is sent to the local
 // file index. Always check the full recorded suffix against returned paths.
 export function traceFile(file: string) {
-  const raw = file.replace(/\\/g, '/').replace(/[?#].*$/, '');
+  // Strip URL decorations before decoding. Escaped # and ? are filename
+  // characters. Validate decoded separators and parent traversals below.
+  let raw = file.replace(/[?#].*$/, '');
+  try {
+    raw = decodeURIComponent(raw);
+  } catch {
+    // Literal percent signs can occur in filesystem paths.
+  }
+  raw = raw.replace(/\\/g, '/');
   const pieces = raw.split('/').filter((part) => part && part !== '.');
   const name = pieces[pieces.length - 1];
   if (!name || name.length > 256 || pieces.includes('..') || /[\x00-\x1f]/.test(raw)) return;

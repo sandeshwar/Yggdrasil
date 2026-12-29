@@ -1,10 +1,11 @@
+import { useState } from 'react';
 import { Investigation } from '../renderer/assistant/Investigation';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { Changes } from '../renderer/assistant/Changes';
 import { IndexRevision } from '../renderer/ui';
 import { AuriDock, useAuri } from '../renderer/assistant/Dock';
-import { TestBuilder } from '../renderer/assistant/TestBuilder';
+import { TestBuilder, type TestDraft } from '../renderer/assistant/TestBuilder';
 import { generate, targets } from '../renderer/assistant/generate';
 import { reviewChanges } from '../renderer/assistant/reviewChanges';
 import { inspect, type Inspection } from '../shared/inspection';
@@ -235,6 +236,24 @@ describe('continuous Auri checks', () => {
 });
 
 describe('local regression generator', () => {
+  function renderBuilder(
+    useProbe: (probe: string) => void,
+    useGuard?: (probe: string) => void,
+    text = file.text,
+  ) {
+    function Builder() {
+      const [draft, change] = useState<TestDraft>();
+      return (
+        <TestBuilder
+          files={[{ ...file, text }]}
+          overwrite={false}
+          {...{ draft, change, useProbe, useGuard }}
+        />
+      );
+    }
+    render(<Builder />);
+  }
+
   it('identifies top-level synchronous exports from the selected source and suggests boundary inputs', () => {
     const result = targets([
       {
@@ -281,7 +300,7 @@ describe('local regression generator', () => {
   it('keeps the control case out of the outgoing regression probe', () => {
     const useGuard = vi.fn(),
       useProbe = vi.fn();
-    render(<TestBuilder files={[file]} useProbe={useProbe} overwrite={false} useGuard={useGuard} />);
+    renderBuilder(useProbe, useGuard);
     fireEvent.change(screen.getByLabelText('Expected 1'), { target: { value: '9' } });
     fireEvent.click(screen.getByLabelText('Keep a passing case private'));
     fireEvent.change(screen.getByLabelText('Private arguments · JSON array'), {
@@ -296,9 +315,35 @@ describe('local regression generator', () => {
     fireEvent.change(screen.getByLabelText('Private expected value'), { target: { value: '1' } });
     expect(screen.queryByText('Use regression probe and private check')).toBeNull();
   });
+  it('isolates public and private drafts by export and restores the generated test on return', () => {
+    const useProbe = vi.fn(),
+      useGuard = vi.fn();
+    renderBuilder(useProbe, useGuard, file.text + '\nexport function tax(q: number) {return q/10}');
+    const select = screen.getByLabelText('Export to test');
+    fireEvent.change(screen.getByLabelText('Arguments 1 · JSON array'), { target: { value: '[41]' } });
+    fireEvent.change(screen.getByLabelText('Expected 1'), { target: { value: '82' } });
+    fireEvent.click(screen.getByLabelText('Keep a passing case private'));
+    fireEvent.change(screen.getByLabelText('Private expected value'), { target: { value: '42' } });
+    fireEvent.click(screen.getByText('Generate test'));
+    const use = 'Use regression probe and private check';
+    expect(screen.getByText(use)).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: 'r0/price.ts/tax' } });
+    expect(screen.getByLabelText('Expected 1')).toHaveValue('');
+    expect(screen.queryByText(use)).toBeNull();
+    expect(screen.queryByLabelText('Private expected value')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Expected 1'), { target: { value: '99' } });
+    fireEvent.change(select, { target: { value: 'r0/price.ts/price' } });
+    expect(screen.getByLabelText('Arguments 1 · JSON array')).toHaveValue('[41]');
+    expect(screen.getByLabelText('Expected 1')).toHaveValue('82');
+    expect(screen.getByLabelText('Private expected value')).toHaveValue('42');
+    fireEvent.click(screen.getByText(use));
+    expect(useGuard).toHaveBeenCalledOnce();
+    expect(useProbe.mock.calls[0][0]).not.toContain('42');
+  });
+
   it('requires expected values, invalidates edited examples and copies a test only on request', () => {
     const useProbe = vi.fn();
-    render(<TestBuilder files={[file]} useProbe={useProbe} overwrite={false} />);
+    renderBuilder(useProbe);
     fireEvent.click(screen.getByText('Generate test'));
     expect(screen.getByRole('alert')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Expected 1'), { target: { value: '0' } });

@@ -73,6 +73,7 @@ type Position = {
   path: string;
   start: number;
   focus: number;
+  jump: number;
   doc: EditorState['doc'];
   selection: EditorState['selection'];
   scroll: ReturnType<EditorView['scrollSnapshot']>;
@@ -82,6 +83,7 @@ function Code({
   lines,
   start,
   focus,
+  jump,
   detail,
   lookup,
   go,
@@ -90,6 +92,7 @@ function Code({
   lines: string[];
   start: number;
   focus: number;
+  jump: number;
   detail: Detail;
   lookup: (word: string) => void;
   go: Go;
@@ -97,7 +100,7 @@ function Code({
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView>();
   const [wrap, toggle] = useState(false);
-  const focusedLine = useRef(focus);
+  const focusedLine = useRef({ focus, jump });
   const [word, pick] = useState('');
   const dark = useScheme() === 'dark';
   const themeConfig = useRef(new Compartment()).current;
@@ -177,7 +180,7 @@ function Code({
       position.current = {
         path: detail.path,
         start,
-        focus: focusedLine.current,
+        ...focusedLine.current,
         doc: view.state.doc,
         selection: view.state.selection,
         scroll: view.scrollSnapshot(),
@@ -196,7 +199,7 @@ function Code({
   useLayoutEffect(() => {
     const view = editor.current;
     if (!view) return;
-    focusedLine.current = focus;
+    focusedLine.current = { focus, jump };
     const saved = position.current;
     position.current = undefined;
     if (
@@ -204,6 +207,7 @@ function Code({
       saved.path === detail.path &&
       saved.start === start &&
       saved.focus === focus &&
+      saved.jump === jump &&
       saved.doc.eq(view.state.doc)
     ) {
       view.dispatch({ selection: saved.selection, effects: saved.scroll });
@@ -211,7 +215,7 @@ function Code({
     }
     const anchor = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, focus - start + 1))).from;
     view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) });
-  }, [focus, lines, detail, start, position]);
+  }, [focus, jump, lines, detail, start, position]);
   function atCursor(next: 'Flow' | 'Assist') {
     const state = editor.current?.state;
     go(detail.path, next, state ? start + state.doc.lineAt(state.selection.main.head).number - 1 : focus);
@@ -250,11 +254,13 @@ function Code({
 }
 
 export default function Source({
+  jump = 0,
   detail,
   line,
   go,
   lookup,
 }: {
+  jump?: number;
   detail?: Detail;
   line: number;
   go: Go;
@@ -278,6 +284,7 @@ export default function Source({
           detail={detail}
           start={start}
           focus={focus}
+          jump={jump}
           lines={data}
           lookup={lookup}
           go={go}
@@ -287,7 +294,7 @@ export default function Source({
       )}
       <div className="pager">
         <form
-          key={focus}
+          key={focus + ':' + jump}
           onSubmit={(e) => {
             e.preventDefault();
             const value = Number(new FormData(e.currentTarget).get('line'));

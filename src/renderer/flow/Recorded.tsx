@@ -250,8 +250,7 @@ function Jump({
     fail('');
     try {
       if ((view === 'Assist' && ask) || span.revision !== undefined) {
-        const decoded = decodeURIComponent(file.replace(/[?#].*$/, ''));
-        if (!traceFile(decoded)) throw new Error('Unsupported source location.');
+        if (!traceFile(file)) throw new Error('Unsupported source location.');
       }
       const hit = await resolveLocation(file, line);
       if (!button.isConnected || !button.getClientRects().length) return;

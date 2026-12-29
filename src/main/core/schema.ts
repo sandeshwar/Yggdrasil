@@ -25,7 +25,7 @@ export function initialize(db: DatabaseSync, root: string): void {
         DROP TABLE IF EXISTS dependencies;
         DROP TABLE IF EXISTS folders;
         DROP TABLE IF EXISTS metadata;
-        CREATE TABLE metadata (root TEXT, version TEXT, summary TEXT);
+        CREATE TABLE metadata (root TEXT, version TEXT, summary TEXT, css_omissions TEXT);
         CREATE TABLE files (
           id INTEGER PRIMARY KEY,
           path TEXT NOT NULL UNIQUE,
@@ -68,6 +68,9 @@ export function initialize(db: DatabaseSync, root: string): void {
         PRAGMA user_version=${VERSION};
       `);
       db.prepare('INSERT INTO metadata(root,version) VALUES(?,?)').run(root, LANGUAGE_VERSION);
+    } else if (!db.prepare("SELECT 1 FROM pragma_table_info('metadata') WHERE name='css_omissions'").get()) {
+      // Existing caches have unknown CSS coverage until the next discovery.
+      db.exec('ALTER TABLE metadata ADD COLUMN css_omissions TEXT');
     }
     db.exec(
       'CREATE INDEX IF NOT EXISTS package_consumers ON dependencies(specifier,src,line) WHERE target IS NULL',

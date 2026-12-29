@@ -426,7 +426,7 @@ test('language references require user opt-in and a separate command, with exact
     { uri: other.uri },
     undefined,
   ];
-  f.pick = (items) => items.find((i) => i.label === 'b.ts:2');
+  f.pick = (items) => items.find((i) => i.label === 'b.ts:2:4');
   await f.run('references');
   assert.equal(f.providers, 1);
   const view = JSON.stringify(f.picks.at(-1));
@@ -440,6 +440,26 @@ test('language references require user opt-in and a separate command, with exact
   );
   assert.equal(f.shown[0].doc, other);
   assert.deepEqual(f.shown[0].options.selection.start, new Position(1, 3));
+});
+
+test('same-line provider references show distinct one-based UTF-16 columns', async (t) => {
+  const f = await fixture(t);
+  f.write('b.ts', '// use\n😀 call(); call();\n');
+  const doc = f.open('b.ts');
+  f.user.languageEvidence = true;
+  f.provide = () => [location(doc, 1, 3), location(doc, 1, 11)];
+  for (const column of [3, 11]) {
+    f.pick = (items) => {
+      const rows = items.filter((item) => item.label.startsWith('b.ts:2:'));
+      assert.deepEqual(
+        rows.map((item) => item.label),
+        ['b.ts:2:4', 'b.ts:2:12'],
+      );
+      return rows.find((item) => item.label === 'b.ts:2:' + (column + 1));
+    };
+    await f.run('references');
+    assert.deepEqual(f.shown.at(-1).options.selection.start, new Position(1, column));
+  }
 });
 
 test('provider failure, divergence and unsupported references preserve independently verified static rows', async (t) => {
@@ -655,7 +675,7 @@ test('the jump uses the checked UTF-16 column even if the provider changes its r
   f.respond = (tool) => {
     if (tool === 'ygg_search') ref.range.start = new Position(1, 0);
   };
-  f.pick = (items) => items.find((item) => item.label === 'b.ts:2');
+  f.pick = (items) => items.find((item) => item.label === 'b.ts:2:4');
   await f.run('references');
   assert.deepEqual(f.shown[0].options.selection.start, new Position(1, 3));
 });
@@ -675,6 +695,35 @@ test('late membership results do not become language evidence', async (t) => {
   assert.doesNotMatch(view, /b.ts:2/);
   assert.match(view, /0 verified.*1 omitted.*limited/);
   assert.match(view, /a.test.ts:2/);
+});
+
+test('Git picker accepts a valid continuation past the desktop file limit', async (t) => {
+  const f = await fixture(t);
+  f.user.allowGit = true;
+  f.choice = 'committed';
+  f.pick = (items) => items.find((item) => item.label === 'Next page');
+  f.respond = (tool, args) => {
+    if (tool !== 'ygg_changes') return;
+    const offset = args.offset ?? 0;
+    return response(
+      {
+        scope: args.scope,
+        comparison: 'git1',
+        offset,
+        total: 1001,
+        nextOffset: offset === 1000 ? undefined : offset + 50,
+        items: Array.from({ length: offset === 1000 ? 1 : 50 }, (_, i) => ({
+          path: 'removed-' + (offset + i) + '.ts',
+          indexed: false,
+          status: 'D',
+        })),
+      },
+      'git',
+    );
+  };
+  await f.run('changes');
+  assert.deepEqual(f.warnings, []);
+  assert.equal(f.calls.filter((c) => c.tool === 'ygg_changes').at(-1).args.offset, 1000);
 });
 
 test('Git picker navigates pinned pages both ways and verifies selection before jumping', async (t) => {

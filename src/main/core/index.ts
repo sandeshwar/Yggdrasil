@@ -16,7 +16,7 @@ import { initialize } from './schema.js';
 import { architecture } from './architecture.js';
 import { scan, type IncrementalState } from './scan.js';
 import { search } from './search.js';
-import { symbolPathRank } from '../../shared/search.js';
+import { type IncompleteSearch, literalPattern, symbolPathRank } from '../../shared/search.js';
 
 function bounded(n: number, max: number) {
   return Number.isSafeInteger(n) ? Math.max(0, Math.min(n, max)) : 0;
@@ -43,7 +43,13 @@ export class WorkspaceIndex {
       this.noteKey = protectNotes(this.db, this.root, key);
       if (dbPath !== ':memory:') this.cacheCompiler = compilerCache(this.db);
       this.db.function('symbol_path_rank', { deterministic: true }, (file) => symbolPathRank(String(file)));
-      this.db.function('unicode_lower', { deterministic: true }, (text) => String(text).toLowerCase());
+      // Reuse one literal across metadata rows, before SQL ranking and LIMIT.
+      let last: { query: string; pattern: RegExp } | undefined;
+      this.db.function('literal_match', { deterministic: true }, (text, query) => {
+        if (!last || last.query !== query)
+          last = { query: String(query), pattern: literalPattern(String(query)) };
+        return Number(last.pattern.test(String(text)));
+      });
       this.info = this.db.prepare('SELECT path, language, lines, bytes, stamp FROM files WHERE path=?');
       this.incoming = this.db.prepare(
         'SELECT DISTINCT src AS path FROM dependencies WHERE target=? AND (?=0 OR type_only=0) ORDER BY src LIMIT ?',
@@ -66,6 +72,14 @@ export class WorkspaceIndex {
   private top?: string[];
   contains(path: string) {
     return !!this.info.get(path);
+  }
+  sourceBytes(path: string) {
+    const row = this.info.get(path);
+    return row && Number(row.bytes);
+  }
+  cssOmissions(): string[] | null {
+    const value = this.db.prepare('SELECT css_omissions FROM metadata').get()?.css_omissions;
+    return typeof value === 'string' ? JSON.parse(value) : null;
   }
   lineCount(path: string) {
     return Number(this.info.get(path)?.lines ?? 0);
@@ -132,7 +146,7 @@ export class WorkspaceIndex {
     query: string,
     limit: number,
     dir = '',
-    onIncomplete?: (path: string) => void,
+    onIncomplete?: IncompleteSearch,
     allowRead?: (bytes: number, path: string) => boolean,
   ): Hit[] {
     return search(this.db, this.root, mode, query, bounded(limit, 500), dir, onIncomplete, allowRead);
@@ -141,12 +155,12 @@ export class WorkspaceIndex {
   *sources(dir: string) {
     const rows = dir
       ? this.db
-          .prepare('SELECT path FROM files WHERE path>=? AND path<? ORDER BY path')
+          .prepare('SELECT path,bytes FROM files WHERE path>=? AND path<? ORDER BY path')
           .iterate(dir + '/', dir + '0')
-      : this.db.prepare('SELECT path FROM files ORDER BY path').iterate();
+      : this.db.prepare('SELECT path,bytes FROM files ORDER BY path').iterate();
     for (const row of rows) {
       const path = String(row.path);
-      yield { path, read: () => this.readSource(path) };
+      yield { path, bytes: Number(row.bytes), read: () => this.readSource(path) };
     }
   }
   *resolvedImports() {

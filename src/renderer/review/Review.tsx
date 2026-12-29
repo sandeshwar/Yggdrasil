@@ -69,8 +69,8 @@ export function Review({
   const [mode, setMode] = useState<Mode>(saved?.mode ?? 'commits');
   const [folder, editFolder] = useState(saved?.dir ?? '');
   const [dir, scan] = useState(folder);
-  const path = folder.trim().replace(/\/+$/, '');
-  const validFolder = !folder.trim() || validReviewPath(path);
+  const path = folder.replace(/\/+$/, '');
+  const validFolder = !folder || validReviewPath(path);
 
   const [initial] = useState(
     () => initialRange || sessions.get(workspace)?.range || { base: 'HEAD~1', head: 'HEAD' },
@@ -101,9 +101,10 @@ export function Review({
             if (!validFolder) return;
             scan(path);
           }
-          // Keep the applied controls while the new comparison loads. A
-          // failure or navigation away must not silently revert the range.
+          // Save the applied controls now. On a working reload, let Report
+          // check the new snapshot before discarding progress.
           sessions.set(workspace, {
+            ...(mode === 'commits' ? {} : sessions.get(workspace)),
             mode,
             dir: mode === 'commits' ? dir : path,
             range: mode === 'commits' ? inputs : range,
@@ -238,13 +239,16 @@ function Comparison({
 }
 
 function Report({
-  report,
+  report: initial,
   range,
   go,
   workspace,
   onAnalyze,
   onInspect,
 }: { report: ReportData; range: Range; go: Go; workspace: Workspace } & Analyze) {
+  const [corrected, updateReport] = useState<WorkingResult>();
+  const report =
+    corrected && 'snapshot' in initial && corrected.snapshot === initial.snapshot ? corrected : initial;
   const key = 'snapshot' in report ? report.snapshot : report.mergeBase + '..' + report.head;
   const last = sessions.get(workspace);
   const [selected, select] = useState(last?.key === key ? last.selected : undefined);
@@ -331,7 +335,9 @@ function Report({
           </span>
         )}
         {report.truncated && (
-          <strong className="warning">Partial · first {number(files.length)} files</strong>
+          <strong className="warning">
+            {files.length ? 'Partial · first ' + number(files.length) + ' files' : 'Partial scan'}
+          </strong>
         )}
         {report.skipped > 0 && <span>{number(report.skipped)} excluded</span>}
         <button
@@ -350,13 +356,15 @@ function Report({
       {!files.length ? (
         <div className="empty">
           <GitCompareArrows size={28} />
-          <h3>No reviewable changes</h3>
+          <h3>{report.truncated ? 'No reviewable changes in the scanned files' : 'No reviewable changes'}</h3>
           <p>
-            {'scope' in report
-              ? report.scope === 'staged'
-                ? 'Stage your changes in Git and choose Reload changes.'
-                : 'Save a file or try a different folder. Only readable indexed files and tracked deletions are eligible.'
-              : 'Compare a feature branch against its base using locally available Git history. Uncommitted edits are excluded.'}
+            {report.truncated
+              ? 'Some files were left unchecked. Try a smaller folder or revision range.'
+              : 'scope' in report
+                ? report.scope === 'staged'
+                  ? 'Stage your changes in Git and choose Reload changes.'
+                  : 'Save a file or try a different folder. Only readable indexed files and tracked deletions are eligible.'
+                : 'Compare a feature branch against its base using locally available Git history. Uncommitted edits are excluded.'}
           </p>
         </div>
       ) : (
@@ -491,6 +499,7 @@ function Report({
                 ) : (
                   <Patch
                     coverage={pinned}
+                    updateReport={updateReport}
                     onInspect={onInspect}
                     report={report}
                     file={file}
@@ -508,8 +517,8 @@ function Report({
 }
 
 function Counts({ file }: { file: Pick<ReviewFile, 'additions' | 'deletions' | 'binary' | 'countPending'> }) {
-  if (file.countPending) return <small className="muted">On open</small>;
   if (file.binary) return <small className="muted">Binary</small>;
+  if (file.countPending) return <small className="muted">On open</small>;
   return (
     <span className="pr-counts">
       <span className="positive">+{number(file.additions)}</span>{' '}
@@ -581,7 +590,7 @@ function Overview({
           <b>{number(summary.tests)}</b>Likely tests
         </button>
       </div>
-      {files.some((file) => file.countPending) && (
+      {files.some((file) => !file.binary && file.countPending) && (
         <p className="warning">
           Partial line totals. Open files marked “On open” to request individual patches.
         </p>
@@ -614,7 +623,7 @@ function Overview({
         </button>
       )}
       <p className="muted">
-        Git line counts exclude binary content
+        Line counts exclude binary content
         {summary.binary > 0 ? ' (' + summary.binary + ' binary files)' : ''}. Test names suggest what to
         inspect. No tests ran.
       </p>
@@ -624,12 +633,19 @@ function Overview({
 
 function Patch({
   coverage,
+  updateReport,
   report,
   file,
   go,
   onAnalyze,
   onInspect,
-}: { coverage?: PinnedCoverage; report: ReportData; file: ReviewFile; go: Go } & Analyze) {
+}: {
+  coverage?: PinnedCoverage;
+  updateReport: (report: WorkingResult) => void;
+  report: ReportData;
+  file: ReviewFile;
+  go: Go;
+} & Analyze) {
   const patchRef = useRef<HTMLDivElement>(null);
   const { data, error } = useQuery(
     'scope' in report
@@ -637,6 +653,15 @@ function Patch({
       : { type: 'review', base: report.base, head: report.head, path: file.path },
   );
   const patch = data?.patch;
+  useEffect(() => {
+    if (
+      data &&
+      'snapshot' in data &&
+      !patch &&
+      data.files.some((item) => item.path === file.path && item.binary)
+    )
+      updateReport(data);
+  }, [data, patch, file.path, updateReport]);
   if (!patch) return <Pending error={error} />;
   const lines = coverage && file.status !== 'D' ? lineCoverage(patch, coverage) : undefined;
   function focus(line: number) {
