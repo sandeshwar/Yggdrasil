@@ -37,7 +37,7 @@ Lenses reflect the currently displayed nodes and links, including any filters an
 | Move the 2D canvas | Drag the background | Shift + arrows |
 | Orbit the 3D camera | Drag the background | Shift + arrows |
 | Pan in 3D | Shift + drag or middle-button drag | Use Center selection to reframe a chosen node |
-| Adjust a node position | Drag the node | — |
+| Adjust a node position | Drag the node | No keyboard shortcut |
 | Zoom | Wheel at the pointer, or use − and + | − and + |
 | Fit the graph | Fit graph | 0 |
 

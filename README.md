@@ -1,4 +1,4 @@
-# Yggdrasil — Codebase visualization and change impact analysis
+# Yggdrasil for codebase visualization and change impact analysis
 
 Yggdrasil is a local code explorer that turns a repository into an interactive 2D or 3D dependency graph. Follow function calls, find affected files, and identify tests to run before a refactor. Explore the graph in a browser, the Electron desktop app, or the CLI. No account or API key is required.
 
