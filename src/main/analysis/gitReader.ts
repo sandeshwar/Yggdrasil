@@ -1,8 +1,8 @@
 import { isUtf8 } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import { dirname } from 'node:path';
-import { EXCLUDED_DIRS, EXCLUDED_FILE, MAX_BYTES } from '../../shared/exclusions.js';
-import { validReviewPath } from '../../shared/review.js';
+import { MAX_BYTES } from '../../shared/exclusions.js';
+export { includedReviewPath as included } from '../../shared/review.js';
 export const regular = (mode: string) => mode === '100644' || mode === '100755';
 export const HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const LARGE = 'Comparison exceeds the local Git budget. Choose a smaller range or open a subfolder.';
@@ -124,12 +124,6 @@ export function reader(root: string) {
     return result;
   }
   return Object.assign(read, { blobs });
-}
-
-export function included(path: string) {
-  if (!validReviewPath(path)) return false;
-  const parts = path.split('/');
-  return !EXCLUDED_FILE.test(parts.pop()!) && !parts.some((name) => EXCLUDED_DIRS.has(name));
 }
 
 export function resolve(git: ReadGit, ref: string, field: string) {

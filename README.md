@@ -78,6 +78,16 @@ The shortest import path from `App.tsx` to `format.ts` is two hops.
 
 To find dependents in the opposite direction, run `npm run --silent cli -- demo-project impact src/format.ts --no-cache`. Omit `--no-cache` to reuse the local index. See the [CLI reference](docs/cli.md) and [CI import policies](docs/boundaries.md#ci).
 
+## Use Yggdrasil with coding agents
+
+The [local MCP server](docs/agents.md) keeps one checkout indexed across requests. Ask for callers, import paths, ranked tests or compact task context. Start with metadata and grant source or Git access separately. To try the same test ranking on Yggdrasil after building the CLI, run
+
+```sh
+node scripts/yggdrasil.mjs . tests src/shared/packageExports.ts --source --focus module-sync --limit 2 --no-cache
+```
+
+Open citations in the [VS Code extension](docs/agent-ide.md). On desktop, [share selected decisions and check overlapping plans](docs/agent-coordination.md) before several agents edit the same checkout.
+
 ## Explore a repository
 
 | Question | Where to start |

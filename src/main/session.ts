@@ -1,10 +1,12 @@
+import type { Access, AgentRead } from './agents/tools.js';
+import type { EvidenceResult } from '../shared/evidence/read.js';
 import { SessionMetrics } from './metrics.js';
 import { Worker } from 'node:worker_threads';
 import type { IndexStatus, Progress, Query, Workspace, Project, Results } from '../shared/platform.js';
 import { validate } from './validation.js';
 
 // Internal worker request, never accepted by the public query validator.
-export type WorkerQuery = Query | { type: 'checkGeneration' };
+export type WorkerQuery = Query | { type: 'checkGeneration' } | { type: 'agentRead'; request: AgentRead };
 type Pending = {
   started: number;
   resolve: (value: unknown) => void;
@@ -74,9 +76,10 @@ export class Session {
     onProgress: (p: Progress) => void,
     private onUpdate?: (status: IndexStatus) => void,
     profileKey?: import('./protection.js').ProfileKey,
+    private readonly agentAccess?: Access,
   ) {
     this.worker = new Worker(new URL('./worker.js', import.meta.url), {
-      workerData: { root, dbPath, profileKey, signal: this.flag, continuous: !!onUpdate },
+      workerData: { root, dbPath, profileKey, agentAccess, signal: this.flag, continuous: !!onUpdate },
       resourceLimits: { maxOldGenerationSizeMb: 1536, stackSizeMb: 8 },
     });
     this.worker.on('message', ({ id, progress, error, result, monitor, dirty, stale }) => {
@@ -104,7 +107,7 @@ export class Session {
       // Advance before dispatching the next queued read. A no-op reconciliation
       // has no result, while a failed scan may have changed the index.
       if (stale || (!entry.query && (result || error))) this.revision++;
-      if (error) entry.reject(new Error(error));
+      if (error) entry.reject(new Error(stale && this.agentAccess ? 'STALE_SNAPSHOT' : error));
       else entry.resolve(result);
       this.dispatchNext();
     });
@@ -146,7 +149,13 @@ export class Session {
 
   async load(): Promise<Workspace> {
     const data = await this.call<Pick<Workspace, 'summary' | 'entry'>>(null);
+    this.error = undefined;
     return { ...this.project, ...data };
+  }
+
+  agentRead(request: AgentRead) {
+    if (!this.agentAccess) throw Error('OUT_OF_SCOPE');
+    return this.call<EvidenceResult>({ type: 'agentRead', request });
   }
 
   checkGeneration() {

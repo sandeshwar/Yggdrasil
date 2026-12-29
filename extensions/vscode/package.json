@@ -1,0 +1,90 @@
+{
+  "name": "yggdrasil-evidence",
+  "displayName": "Yggdrasil",
+  "description": "Inspect local repository evidence and candidate tests with a trusted Yggdrasil MCP installation.",
+  "publisher": "yggdrasil",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "main": "./extension.cjs",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "yggdrasil.inspect",
+        "category": "Yggdrasil",
+        "title": "Inspect Context and Tests"
+      },
+      {
+        "command": "yggdrasil.references",
+        "category": "Yggdrasil",
+        "title": "Inspect with Language References"
+      },
+      {
+        "command": "yggdrasil.search",
+        "category": "Yggdrasil",
+        "title": "Search the Index"
+      },
+      {
+        "command": "yggdrasil.changes",
+        "category": "Yggdrasil",
+        "title": "Review Changed Files"
+      },
+      {
+        "command": "yggdrasil.refresh",
+        "category": "Yggdrasil",
+        "title": "Refresh the Index"
+      }
+    ],
+    "configuration": {
+      "title": "Yggdrasil",
+      "properties": {
+        "yggdrasil.nodePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Canonical absolute path to a trusted Node.js 24.12 or newer executable outside the workspace."
+        },
+        "yggdrasil.installationPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Canonical absolute path to a trusted built Yggdrasil installation outside the workspace containing scripts/mcp.mjs."
+        },
+        "yggdrasil.allowSource": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Allow text searches, literal test focus and context excerpts from the local MCP host."
+        },
+        "yggdrasil.allowGit": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Allow Git evidence from the local MCP host for Review Changed Files."
+        },
+        "yggdrasil.languageEvidence": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Allow Inspect with Language References to query VS Code reference providers. Only enable this if you trust the providers and project code."
+        }
+      }
+    }
+  }
+}

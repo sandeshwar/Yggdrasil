@@ -21,6 +21,8 @@ flowchart LR
   UI --> Reports[Report plugins]
 ```
 
+The [read-only MCP host](agents.md) reuses this worker through a private query channel. See [agent architecture](agent-architecture.md) for the snapshot, capability and queue design.
+
 ## Responsibilities
 
 | Location | Contract |
@@ -95,7 +97,7 @@ The [simulator](simulation.md) operates on directed resolved imports in the inde
 
 [Linked impact](linked.md) traverses reverse imports inside each index and follows unambiguous JS and TS package entry imports between workers. A saved list contains paths. Reopening with a disk cache requires separate consent and stores the SQLite files under the primary workspace’s private profile namespace. Cache cleanup waits for retired workers to exit.
 
-The desktop main process owns three separate opt-in local connections. The [debugger](debugger.md) is a client with a command allowlist for a single Node inspector. The [agent feed](live-agents.md) is a loopback HTTP server accepting a small event schema and per-agent credentials. The [trace receiver](runtime.md) accepts OTLP JSON on a separate loopback port with its own temporary credential and bounded buffer. The renderer bridge never exposes raw sockets or process handles. Reloads, workspace replacement and renderer termination close all three connections.
+The desktop main process owns three separate opt-in local connections. The [debugger](debugger.md) is a client with a command allowlist for a single Node inspector. The [agent feed](live-agents.md) is a loopback HTTP server accepting a small event schema and per-agent credentials. Separate grants on that listener authorize [advisory plans and selected decisions](agent-coordination.md). The [trace receiver](runtime.md) accepts OTLP JSON on a separate loopback port with its own temporary credential and bounded buffer. The renderer bridge never exposes raw sockets or process handles. Reloads, workspace replacement and renderer termination close all three connections.
 
 [Auri repair](repair.md) keeps the verification program and original contents fixed while testing a bounded set of model proposals. Optional project tests run through an explicit native confirmation and a local Docker daemon. There is no project command string or container option controlled by the model. Review the [release procedure](release.md) for distribution and host security requirements.
 

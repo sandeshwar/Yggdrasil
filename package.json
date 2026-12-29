@@ -25,6 +25,9 @@
     "benchmark": "npm run build:main && node scripts/benchmark.mjs",
     "test:desktop": "npm run build && node scripts/desktop-smoke.mjs",
     "check": "npm run typecheck && npm run test:run && npm run build && npm run test:integration",
+    "mcp": "node scripts/mcp.mjs",
+    "benchmark:agents": "node scripts/benchmark-agents.mjs",
+    "test:agents": "node --test --test-concurrency=1 scripts/mcp.test.mjs extensions/vscode/test/*.test.cjs extensions/vscode/test/host.cjs",
     "cli": "node scripts/yggdrasil.mjs",
     "hub": "node scripts/hub.mjs",
     "test:cli": "npm run build:main && node --test scripts/cli.test.mjs",
@@ -40,7 +43,7 @@
     "benchmark:polyglot": "npm run build:main && node scripts/benchmark-polyglot.mjs",
     "test:exploration": "npm run build && node scripts/exploration-smoke.mjs && node scripts/connection-smoke.mjs",
     "test:browser": "npm run build:renderer && node scripts/browser-smoke.mjs",
-    "test:integration": "node --test scripts/cli.test.mjs scripts/session.test.mjs scripts/verification.test.mjs scripts/recovery.test.mjs scripts/release.test.mjs",
+    "test:integration": "node --test scripts/cli.test.mjs scripts/session.test.mjs scripts/verification.test.mjs scripts/recovery.test.mjs scripts/release.test.mjs && npm run test:agents",
     "release:check": "node scripts/release.mjs check",
     "release:verify": "node scripts/release.mjs verify",
     "test:package": "node scripts/package-smoke.mjs",
@@ -85,6 +88,7 @@
   "devDependencies": {
     "@electron/fuses": "2.1.3",
     "@electron/packager": "^20.3.1",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.1",
@@ -103,7 +107,8 @@
     "playwright-core": "^1.66.1",
     "prettier": "^3.10.3",
     "vite": "^7.3.8",
-    "vitest": "^4.0.18"
+    "vitest": "^4.0.18",
+    "zod": "4.6.7"
   },
   "productName": "Yggdrasil",
   "engines": {

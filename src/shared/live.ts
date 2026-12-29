@@ -1,11 +1,42 @@
 import type { LogEvent } from './activity.js';
+import type { Reference } from './assistant.js';
+
+export type SharedDecision = { id: string; summary: string; refs: Reference[] };
+export const decisionLimit = 8;
+export type PlanAccess = 'view' | 'submit';
+export type AgentPlan = {
+  actor: string;
+  id: string;
+  baseRevision: string;
+  intent: string;
+  paths: string[];
+  expires: number;
+};
+export type PlanSnapshot = {
+  baseRevision: string;
+  plans: AgentPlan[];
+  overlaps: { path: string; actors: string[] }[];
+  dependencies: { from: string; to: string }[];
+  partial: boolean;
+};
 export type FeedAction =
-  { kind: 'start' | 'stop' | 'clear' | 'status' | 'snapshot' } | { kind: 'issue' | 'revoke'; actor: string };
+  | { kind: 'start' | 'stop' | 'clear' | 'status' | 'snapshot' }
+  | { kind: 'issue'; actor: string; plans?: PlanAccess; decisions?: SharedDecision[] }
+  | { kind: 'unshare'; actor: string; id: string }
+  | { kind: 'revoke'; actor: string };
 export type FeedRequest = FeedAction & { workspace: string };
 export type FeedSnapshot = {
   endpoint?: string;
   expires?: number;
-  agents: { actor: string; enabled: boolean; count: number; last?: number }[];
+  agents: {
+    actor: string;
+    enabled: boolean;
+    count: number;
+    last?: number;
+    plans?: PlanAccess;
+    decisions?: Pick<SharedDecision, 'id' | 'summary'>[];
+  }[];
+  coordination?: PlanSnapshot;
   total: number;
   dropped: number;
   events: LogEvent[];

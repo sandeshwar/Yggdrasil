@@ -1,3 +1,4 @@
+import { EXCLUDED_DIRS, EXCLUDED_FILE } from './exclusions.js';
 import type { Comparison } from './platform.js';
 
 export interface ReviewQuery {
@@ -80,6 +81,12 @@ export function validReviewPath(path: unknown): path is string {
     !/[\x00-\x1f\x7f\\:\uFFFD\u202A-\u202E\u2066-\u2069]/.test(path) &&
     path.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
   );
+}
+
+export function includedReviewPath(path: string) {
+  if (!validReviewPath(path)) return false;
+  const parts = path.split('/');
+  return !EXCLUDED_FILE.test(parts.pop()!) && !parts.some((name) => EXCLUDED_DIRS.has(name));
 }
 
 export function isReviewQuery(input: unknown): input is ReviewQuery {

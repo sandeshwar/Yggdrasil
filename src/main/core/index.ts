@@ -67,6 +67,9 @@ export class WorkspaceIndex {
   contains(path: string) {
     return !!this.info.get(path);
   }
+  lineCount(path: string) {
+    return Number(this.info.get(path)?.lines ?? 0);
+  }
   popular() {
     return (this.top ??= this.hubs(20).concat(this.firstPaths(10)).slice(0, 20));
   }
@@ -124,8 +127,15 @@ export class WorkspaceIndex {
     return result;
   }
 
-  search(mode: SearchMode, query: string, limit: number, dir = '', onIncomplete?: () => void): Hit[] {
-    return search(this.db, this.root, mode, query, bounded(limit, 500), dir, onIncomplete);
+  search(
+    mode: SearchMode,
+    query: string,
+    limit: number,
+    dir = '',
+    onIncomplete?: () => void,
+    allowRead?: (bytes: number, path: string) => boolean,
+  ): Hit[] {
+    return search(this.db, this.root, mode, query, bounded(limit, 500), dir, onIncomplete, allowRead);
   }
 
   *sources(dir: string) {

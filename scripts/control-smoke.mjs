@@ -80,17 +80,66 @@ try {
   await page.getByText('Cyclic groups · 0', { exact: true }).waitFor();
   await tab('Review');
   await button('Live agents').click();
+  await page.evaluate(async () => {
+    const workspace = (await window.yggdrasil.recent()).find((project) => project.name === 'storefront').id;
+    await window.yggdrasil.query({
+      workspace,
+      type: 'recall',
+      action: 'save',
+      draft: {
+        title: 'Pricing policy',
+        note: 'Check totals. Private test detail.',
+        refs: [{ path: 'cart.ts', line: 2 }],
+      },
+    });
+  });
   await button('Start local feed').click();
   const url = await page.locator('.live-connect code').first().textContent();
   async function register(name) {
     await page.getByLabel('Agent name').fill(name);
-    await button('Issue token').click();
+    await page.getByRole('combobox', { name: 'Advisory plans' }).selectOption('submit');
+    if (name === 'Cart') {
+      await button('Review repository memory').click();
+      await page.getByLabel('Saved memory').selectOption({ label: 'Pricing policy' });
+      await page.getByLabel('Summary to share').fill('Check totals.');
+      await button('Add decision').click();
+      await button('Issue token and share with Cart').click();
+    } else await button('Issue token').click();
     const token = await page.getByLabel('Agent token').inputValue();
     await button('Dismiss token').click();
     return token;
   }
   const a = await register('Cart'),
     b = await register('Pricing');
+  const coordinate = (token, payload) =>
+    JSON.parse(
+      execFileSync(process.execPath, ['scripts/agent-coordinate.mjs'], {
+        input: JSON.stringify(payload),
+        stdio: 'pipe',
+        env: { ...process.env, YGGDRASIL_FEED: url, YGGDRASIL_TOKEN: token },
+      }),
+    );
+  const { decisions } = coordinate(a, { action: 'decisions' });
+  assert.equal(decisions.length, 1);
+  assert.deepEqual(decisions[0], {
+    id: decisions[0].id,
+    summary: 'Check totals.',
+    refs: [{ path: 'cart.ts', line: 2 }],
+  });
+  const stopSharing = button('Stop sharing Check totals. with Cart');
+  await stopSharing.click();
+  await stopSharing.waitFor({ state: 'detached' });
+  assert.throws(() => coordinate(a, { action: 'decisions' }), /403/);
+  const { baseRevision } = coordinate(a, { action: 'plans' });
+  const submit = (token, paths, intent) =>
+    coordinate(token, { action: 'submit', baseRevision, paths, intent });
+  submit(a, ['cart.ts'], 'Check order calculation');
+  const plans = submit(b, ['cart.ts', 'price.ts'], 'Check product prices');
+  assert.deepEqual(plans.overlaps, [{ path: 'cart.ts', actors: ['Cart', 'Pricing'] }]);
+  assert.deepEqual(plans.dependencies, [{ from: 'cart.ts', to: 'price.ts' }]);
+  const advisory = page.getByRole('region', { name: 'Advisory plans' });
+  await advisory.getByText('Write overlap').waitFor();
+  await advisory.getByText('Possible dependency conflict').waitFor();
   const send = (token, event) =>
     execFileSync(process.execPath, ['scripts/agent-event.mjs'], {
       input: JSON.stringify(event) + '\n',
@@ -111,6 +160,8 @@ try {
   await capture('live-agents');
   await button('Revoke Pricing').click();
   await page.getByText(/Revoked · 1/).waitFor();
+  await advisory.getByText('Write overlap').waitFor({ state: 'detached' });
+  assert.equal(coordinate(a, { action: 'plans' }).plans.length, 1);
   await button('Stop feed').click();
   await button('Start local feed').waitFor();
   await button('Replay snapshot').click();
@@ -120,7 +171,7 @@ try {
   assert.deepEqual(errors, []);
   assert.equal(await readFile(join(root, 'cart.ts'), 'utf8'), original);
   console.log(
-    'Verified system contracts, linked repositories, refactoring simulation, live agent streaming, revocation, overlaps and replay.',
+    'Verified system contracts, linked repositories, refactoring simulation, live agent streaming, approved decisions, advisory conflicts, revocation, overlaps and replay.',
   );
 } catch (error) {
   if (page) {

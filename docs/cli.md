@@ -20,6 +20,8 @@ Use a directory for the workspace and exact workspace-relative paths with forwar
 | Command | JSON result |
 | --- | --- |
 | `knowledge <file> [line]` | [Versioned symbol and relationship graph](knowledge.md), including a static flow. Use `--depth 1` through `--depth 4`, `--callers` for incoming links and `--semantic` for [JS and TS compiler evidence](knowledge.md#compiler-evidence). |
+| `tests <file>` | Rank reachable test candidates in import order. Use `--limit 1` through `--limit 10` (default 10). With `--source --focus TERM`, prefer literal matches. |
+| `context <task> [file]` | Gather cited task evidence. Use `--source` for excerpts, optionally `--focus TERM` for a literal and `--max-bytes N` for a 2,048 to 32,768 byte budget (default 12,288). |
 | `inspect <file>` | Local Auri checks, limited duplicate block matches, import cycles, reachability and test candidates. No model request. |
 | `review [base] [head] [file]` | Local Git merge-base comparison with changed paths and optional patch. Defaults to `HEAD~1` and `HEAD`. |
 | `review-architecture [base] [head] [directory]` | [Committed import changes and affected callers](review.md#compare-committed-architecture) from the merge base, optionally scoped to a folder. Check `partial` before interpreting counts. |
@@ -36,6 +38,8 @@ Use a directory for the workspace and exact workspace-relative paths with forwar
 | `report <file>` | Review findings from trusted report extensions with file and line evidence |
 | `impact <file>` | Transitive dependents with distance in edges and a cycle through the selected file if found |
 | `trace <from> <to>` | Shortest directed import route, including both endpoints, or an empty path |
+
+For `tests` and `context`, read `data.items`, `partial`, `truncated` and `reasons`. A literal focus needs 3 to 80 characters. A match may be a comment. Use the [MCP host](agents.md) for a monitored index and a snapshot across several reads.
 
 Use `--limit 40` to change the maximum entries, lines, search results or graph nodes from 80 to 40. Valid limits are 1 through 500. Use `--depth 3` for a three-hop file graph. Depth ranges from 1 through 4 and defaults to 2. The architecture command groups one level at a time.
 

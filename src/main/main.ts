@@ -60,7 +60,11 @@ const inspector = new NodeDebugger((state) => emit('debug:state', state));
 function liveChange(channel: 'feed:change' | 'telemetry:change', id: string) {
   if (!operation && active?.project.id === id) emit(channel, id);
 }
-const feed = new AgentFeed((id) => liveChange('feed:change', id));
+const feed = new AgentFeed(
+  (id) => liveChange('feed:change', id),
+  undefined,
+  () => (operation ? undefined : active),
+);
 const telemetry = new TraceReceiver((id) => liveChange('telemetry:change', id));
 let profileSecret: ProfileKey;
 const board = new ReviewBoard();
@@ -223,6 +227,8 @@ async function open(id: unknown) {
         return;
       }
       if (status.workspace) void repositories.updatePrimary(status.workspace).catch(() => {});
+      // Monitor health can change without a new committed workspace.
+      feed.indexChanged();
       emit('project:update', repositories.status(status));
     };
     const candidate: Session = new Session(
@@ -351,7 +357,10 @@ function registerProjects() {
   ipc.handle('project:query', (q) => {
     if (!active) throw new Error('Open a workspace first.');
     if (q?.type === 'systems' && q.linked !== undefined) return linkedSystems(q.linked, q.dir);
-    return active.query(q);
+    const result = active.query(q);
+    // Invalidate outstanding grants immediately, including in-flight reads.
+    if (q.type === 'recall' && !q.scope && q.action === 'delete') feed.forget(q.id);
+    return result;
   });
   ipc.workspace('project:diagnostics', (current) => {
     const { enabled, watching, limited, updating } = current.status();

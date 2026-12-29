@@ -5,7 +5,14 @@ import { codeWindows } from './inspection.js';
 export type InvestigationQuery = { type: 'investigate'; query: string };
 export interface ResearchIndex {
   summary?(): { warnings?: string[] };
-  search(mode: SearchMode, query: string, limit: number, dir?: string, onIncomplete?: () => void): Hit[];
+  search(
+    mode: SearchMode,
+    query: string,
+    limit: number,
+    dir?: string,
+    onIncomplete?: () => void,
+    allowRead?: (bytes: number, path: string) => boolean,
+  ): Hit[];
   detail(path: string): Detail;
   readSource(path: string): string;
 }

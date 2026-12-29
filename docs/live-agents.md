@@ -1,6 +1,8 @@
 # Live agent activity
 
-In desktop **Review → Live agents**, select **Start local feed**. Yggdrasil opens an HTTP listener on a random loopback port. Only tools that send events are visible. Yggdrasil never inspects external agent processes or reads their private logs.
+In desktop **Review → Live agents**, select **Start local feed**. Yggdrasil opens an HTTP listener on a random loopback port. The activity log includes only reported events. Yggdrasil never inspects external agent processes or reads their private logs.
+
+Ordinary tokens grant event submission only. You can also [share selected decisions and coordinate advisory plans](agent-coordination.md) with specific token holders. Plans and decisions stay outside the activity log and replay.
 
 ## Connect a local agent
 

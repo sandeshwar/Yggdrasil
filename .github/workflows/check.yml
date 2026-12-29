@@ -33,6 +33,8 @@ jobs:
         run: npm run build
       - name: Verify CLI and indexing
         run: node --test scripts/cli.test.mjs scripts/session.test.mjs
+      - name: Verify agent tools and IDE integration
+        run: npm run test:agents
       - name: Verify recovery and execution
         run: node --test scripts/recovery.test.mjs scripts/verification.test.mjs
       - name: Verify release policy

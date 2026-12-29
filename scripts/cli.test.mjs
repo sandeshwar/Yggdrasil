@@ -73,6 +73,22 @@ test('only explicit type links can be excluded from impact and paths', (t) => {
   assert.notEqual(exec(['summary', '--exclude-types']).status, 0);
 });
 
+test('agent options fail before indexing or creating the CLI cache', (t) => {
+  const { exec, cache } = fixture(t);
+  for (const args of [
+    ['context', 'Explain the API', '--max-bytes', '10'],
+    ['context', 'Explain the API', '--limit', '20'],
+    ['tests', 'api.ts', '--depth', '2'],
+    ['tests', 'api.ts', '--source', '--focus', 'ab'],
+    ['tests', '../api.ts'],
+  ]) {
+    const result = exec(args);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.equal(fs.existsSync(cache), false);
+  }
+});
+
 test('knowledge graph and diagnostics use indexed source and reject malformed CLI options', (t) => {
   const { run, root, exec } = fixture(t);
   fs.writeFileSync(

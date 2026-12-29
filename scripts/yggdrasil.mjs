@@ -13,6 +13,8 @@ const usage = `Usage: node scripts/yggdrasil.mjs <workspace> <command> [argument
   source <file> [line]                 Source lines starting at line 1 by default
   search <files|symbols|text> <query>  Literal search (text needs 3 characters)
   investigate <query>                  Ranked feature matches, linked tests and repeated blocks
+  context <task> [file]                Compact evidence with citations and optional excerpts
+  tests <file>                         Rank candidate tests (--limit 1–10, default 10)
   inspect <file>                       Local diagnostics and duplicate block candidates
   knowledge <file> [line]              Bounded symbol, import and static call graph
   timeline [head] [limit]              First-parent commit timeline (1–100)
@@ -31,6 +33,9 @@ Use workspace-relative paths with / separators.
 --semantic    Include TypeScript compiler relationships in a JS/TS knowledge graph
 --exclude-types   Skip explicit type-only links for impact and trace
 --no-cache    Index in memory for this command only
+--source      Allow literal focus and context excerpts for tests or context
+--focus TERM  Exact 3-80 character focus for tests or context with --source
+--max-bytes N Context size in bytes (2048–32768)
 --help        Show this help`;
 
 function number(input, name, min, max) {
@@ -40,16 +45,44 @@ function number(input, name, min, max) {
   return Number(input);
 }
 
+// Reject invalid options before opening a cache or scanning any source.
+async function prepareEvidence(command, [first, second], values, limit) {
+  if (command !== 'context' && command !== 'tests') return;
+  if (values.depth !== undefined) throw new Error('--depth is unsupported for tests and context.');
+  if (command === 'context' && values.limit !== undefined) throw new Error('Use --max-bytes for context.');
+  const { parseTool } = await import('../dist-electron/main/main/agents/tools.js');
+  const { agentRead } = await import('../dist-electron/main/main/agents/read.js');
+  const access = { source: !!values.source, git: false };
+  const args =
+    command === 'tests'
+      ? { path: first, focus: values.focus, limit }
+      : {
+          task: first,
+          path: second,
+          includeSource: access.source,
+          focus: values.focus,
+          maxBytes:
+            values['max-bytes'] === undefined
+              ? undefined
+              : number(values['max-bytes'], 'max-bytes', 2048, 32768),
+        };
+  const parsed = parseTool('ygg_' + command, args, access);
+  return (root, index) => agentRead(root, index, access, parsed.command);
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     options: {
       'no-cache': { type: 'boolean' },
+      source: { type: 'boolean' },
+      focus: { type: 'string' },
+      'max-bytes': { type: 'string' },
       callers: { type: 'boolean' },
       semantic: { type: 'boolean' },
       'exclude-types': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
-      limit: { type: 'string', default: '80' },
-      depth: { type: 'string', default: '2' },
+      limit: { type: 'string' },
+      depth: { type: 'string' },
     },
     allowPositionals: true,
   });
@@ -62,6 +95,8 @@ async function main() {
     ['timeline', [0, 2]],
     ['investigate', [1, 1]],
     ['inspect', [1, 1]],
+    ['context', [1, 2]],
+    ['tests', [1, 1]],
     ['knowledge', [1, 2]],
     ['review', [0, 3]],
     ['review-architecture', [0, 3]],
@@ -82,10 +117,18 @@ async function main() {
   const excludeTypes = values['exclude-types'];
   if (excludeTypes && !['impact', 'trace'].includes(command))
     throw new Error('--exclude-types is supported for impact and trace only.');
+  if ((values.source || values.focus !== undefined) && !['context', 'tests'].includes(command))
+    throw new Error('Source and focus options require context or tests.');
+  if (values['max-bytes'] !== undefined && command !== 'context')
+    throw new Error('--max-bytes requires context.');
   const range = arity.get(command);
   if (!workspace || !range || args.length < range[0] || args.length > range[1]) throw new Error(usage);
-  const limit = number(values.limit, 'limit', 1, 500);
-  const depth = number(values.depth, 'depth', 1, 4);
+  const limit =
+    command === 'tests'
+      ? number(values.limit ?? '10', 'limit', 1, 10)
+      : number(values.limit ?? '80', 'limit', 1, 500);
+  if (values.focus !== undefined && !values.source) throw new Error('--focus requires --source.');
+  const depth = number(values.depth ?? '2', 'depth', 1, 4);
   const [first, second] = args;
   if (command === 'search') {
     if (!['files', 'symbols', 'text'].includes(first)) throw new Error('Choose files, symbols or text.');
@@ -104,6 +147,7 @@ async function main() {
     console.log(JSON.stringify(reviewArchitecture(root, first, second, args[2])));
     return;
   }
+  const evidence = await prepareEvidence(command, args, values, limit);
   const { WorkspaceIndex } = await import(moduleURL.href);
   const { report } = await import('../dist-electron/main/shared/reports/index.js');
   const { impact, trace } = await import('../dist-electron/main/shared/traversal.js');
@@ -118,6 +162,13 @@ async function main() {
     const summary = index.refresh();
     if (command !== 'summary') {
       for (const warning of summary.warnings ?? []) console.error(warning);
+    }
+    if (evidence) {
+      if (index.summary().updated !== summary.updated) throw new Error('Refresh and retry.');
+      const result = evidence(root, index);
+      if (index.summary().updated !== summary.updated) throw new Error('Refresh and retry.');
+      console.log(JSON.stringify(result));
+      return;
     }
     if (['impact', 'trace'].includes(command)) {
       // Require membership even for identity paths and files without edges.

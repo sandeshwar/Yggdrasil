@@ -15,6 +15,7 @@ export function search(
   limit: number,
   dir = '',
   onIncomplete?: () => void,
+  allowRead?: (bytes: number, path: string) => boolean,
 ): Hit[] {
   if (query.length > 256 || /[\r\n\0]/.test(query)) throw new Error('Search one line up to 256 characters.');
   const trigram = [...query].length >= 3;
@@ -24,7 +25,7 @@ export function search(
     if (!trigram) return [];
     const hits: Hit[] = [];
     const matches = db.prepare(`
-      SELECT f.path, f.stamp FROM file_index AS hits
+      SELECT f.path, f.stamp, f.bytes FROM file_index AS hits
       JOIN files AS f ON f.id=hits.rowid
       WHERE hits.body MATCH ? ${dir ? 'AND f.path>=? AND f.path<?' : ''} ORDER BY hits.rowid
     `);
@@ -33,6 +34,8 @@ export function search(
     const needle = query.toLowerCase();
     for (const row of matches.iterate(phrase(query), ...range)) {
       const file = String(row.path);
+      // Check scope and charge even a failed verification before opening the source.
+      if (allowRead && !allowRead(Number(row.bytes), file)) continue;
       let source: string;
       try {
         source = readText(root, file, String(row.stamp));

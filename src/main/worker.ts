@@ -26,6 +26,7 @@ import { impact, tracedPath } from '../shared/traversal.js';
 import { compare } from './analysis/compare.js';
 import { history, revisionText } from './analysis/gitAnalysis.js';
 
+const readAgent = workerData.agentAccess ? (await import('./agents/read.js')).agentRead : undefined;
 const port = parentPort!;
 const { root, dbPath, signal } = workerData;
 const index = new WorkspaceIndex(root, dbPath, workerData.profileKey);
@@ -147,7 +148,10 @@ port.on(
         if (changed()) return rejectStale();
         let result;
         try {
-          if (query.type !== 'checkGeneration') result = execute(query);
+          if (query.type === 'agentRead') {
+            if (!readAgent) throw Error('OUT_OF_SCOPE');
+            result = readAgent(root, index, workerData.agentAccess, query.request);
+          } else if (query.type !== 'checkGeneration') result = execute(query);
         } catch (error) {
           if (changed()) return rejectStale();
           throw error;

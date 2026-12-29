@@ -1,6 +1,7 @@
 import { useLiveStatus } from '../useLiveStatus';
 import { useEffect, useState, useRef } from 'react';
-import { KeyRound, Radio, ShieldOff, ArrowUpRight } from 'lucide-react';
+import { AdvisoryPlans, IssueToken } from './Coordination';
+import { Radio, ShieldOff, ArrowUpRight } from 'lucide-react';
 import { api, number, message, type Go } from '../ui';
 import { summarize, type ActivityLog, type LogEvent } from '../../shared/activity';
 import type { FeedAction, FeedSnapshot } from '../../shared/live';
@@ -30,7 +31,6 @@ export function Live({
 }) {
   const bridge = api().feed!;
   const [state, set] = useState<FeedSnapshot>();
-  const [actor, name] = useState('');
   const [credential, issue] = useState<FeedSnapshot['credential']>();
   const [busy, wait] = useState(false);
   const [error, fail] = useState('');
@@ -43,9 +43,14 @@ export function Live({
   const [show, reveal] = useState(false);
   const seq = useRef(0);
   const working = useRef(false);
+  const refreshPending = useRef(false);
   const [selected, choose] = useState('');
   async function run(action: FeedAction) {
-    if (working.current) return;
+    if (working.current) {
+      // Expiry and revocation can arrive while the desktop checks a grant.
+      if (action.kind === 'snapshot') refreshPending.current = true;
+      return;
+    }
     const modifying = action.kind !== 'snapshot';
     if (modifying) {
       wait(true);
@@ -62,7 +67,6 @@ export function Live({
       if (access) {
         issue(access);
         reveal(false);
-        name('');
       } else if (!data.endpoint || action.kind === 'revoke') issue(undefined);
       if (action.kind === 'clear') {
         pause(undefined);
@@ -76,6 +80,10 @@ export function Live({
       if (modifying) {
         working.current = false;
         wait(false);
+        if (refreshPending.current && seq.current === token) {
+          refreshPending.current = false;
+          void run({ kind: 'snapshot' });
+        }
       }
     }
   }
@@ -150,26 +158,15 @@ export function Live({
             <code>{state?.endpoint}</code>
             <span>Until {new Date(state!.expires!).toLocaleTimeString()}</span>
           </div>
-          <form
-            className="activity-filters"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (actor.trim() && !credential) run({ kind: 'issue', actor: actor.trim() });
-            }}
-          >
-            <label>
-              Agent name
-              <input
-                maxLength={48}
-                value={actor}
-                onChange={(e) => name(e.target.value)}
-                placeholder="e.g. Checkout tests"
-              />
-            </label>
-            <button className="small" disabled={busy || !actor.trim() || !!credential}>
-              <KeyRound size={14} /> Issue token
-            </button>
-          </form>
+          {!credential && (
+            <IssueToken
+              key={id + state?.endpoint}
+              workspace={id}
+              enabled={!!state?.coordination}
+              busy={busy}
+              run={run}
+            />
+          )}
           {credential && (
             <div className="live-key">
               <p>
@@ -213,6 +210,12 @@ export function Live({
               For line-delimited JSON, set YGGDRASIL_FEED and YGGDRASIL_TOKEN for the process running node
               scripts/agent-event.mjs.
             </p>
+            {state?.coordination && (
+              <p>
+                For plans or approved decisions, use the same environment with node
+                scripts/agent-coordinate.mjs. Send a JSON request with action plans or decisions.
+              </p>
+            )}
           </details>
         </section>
       )}
@@ -224,30 +227,47 @@ export function Live({
       {state?.agents.length ? (
         <div className="live-agents">
           {state.agents.map((a) => (
-            <div className="activity-head" key={a.actor}>
-              <b>{a.actor}</b>
-              <span>
-                {a.enabled
-                  ? a.last
-                    ? 'Last event ' + new Date(a.last).toLocaleTimeString()
-                    : 'Waiting for events'
-                  : 'Revoked'}{' '}
-                · {number(a.count)}
-              </span>
-              {a.enabled && (
-                <button
-                  className="small"
-                  disabled={busy}
-                  onClick={() => run({ kind: 'revoke', actor: a.actor })}
-                  aria-label={'Revoke ' + a.actor}
-                >
-                  <ShieldOff size={13} /> Revoke
-                </button>
-              )}
+            <div key={a.actor}>
+              <div className="activity-head">
+                <b>{a.actor}</b>
+                <span>
+                  {a.enabled
+                    ? a.last
+                      ? 'Last event ' + new Date(a.last).toLocaleTimeString()
+                      : 'Waiting for events'
+                    : 'Revoked'}{' '}
+                  · {number(a.count)}
+                  {a.plans && (a.plans === 'submit' ? ' · View and submit plans' : ' · View plans')}
+                </span>
+                {a.enabled && (
+                  <button
+                    className="small"
+                    disabled={busy}
+                    onClick={() => run({ kind: 'revoke', actor: a.actor })}
+                    aria-label={'Revoke ' + a.actor}
+                  >
+                    <ShieldOff size={13} /> Revoke
+                  </button>
+                )}
+              </div>
+              {a.decisions?.map((d) => (
+                <div className="live-grant" key={d.id}>
+                  <span>Approved · {d.summary}</span>
+                  <button
+                    className="small"
+                    disabled={busy}
+                    onClick={() => run({ kind: 'unshare', actor: a.actor, id: d.id })}
+                    aria-label={'Stop sharing ' + d.summary + ' with ' + a.actor}
+                  >
+                    Stop sharing
+                  </button>
+                </div>
+              ))}
             </div>
           ))}
         </div>
       ) : null}
+      {state?.coordination && <AdvisoryPlans state={state.coordination} />}
       <div className="activity-stats">
         <span>
           <b>{number(events.length)}</b> {events.length === 1 ? 'event' : 'events'}

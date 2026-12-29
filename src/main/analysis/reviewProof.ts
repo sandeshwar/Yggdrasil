@@ -9,7 +9,7 @@ import {
   type RevisionLink,
   type RevisionStats,
 } from '../../shared/reviewProof.js';
-import { validRef, validReviewPath } from '../../shared/review.js';
+import { validRef, validReviewPath, type ReviewFile } from '../../shared/review.js';
 import { looksLikeTest } from '../../shared/reports/index.js';
 import { sourceLines } from '../../shared/sourceLines.js';
 import type { WorkspaceIndex } from '../core/index.js';
@@ -17,6 +17,7 @@ import { analyze, builtins, createResolver, languageFor, type Dependency } from 
 import { HASH, included, reader, resolve } from './gitReader.js';
 
 type Git = ReturnType<typeof reader>;
+type Focus = Pick<ReviewFile, 'path' | 'oldPath'>;
 type Tree = Map<string, { id: string; bytes: number }>;
 type Facts = Map<string, Dependency[]>;
 const malformed = 'Unexpected Git objects. Reload the comparison.';
@@ -174,7 +175,7 @@ function snapshots(git: Git, before: Tree, after: Tree) {
   return { prior, current, content, changed, partial };
 }
 
-function graph(tree: Tree, facts: Facts, sample: ReturnType<typeof snapshots>) {
+function graph(tree: Tree, facts: Facts, sample: ReturnType<typeof snapshots>, focus?: string) {
   const resolveLink = createResolver([...tree.keys()], (path) => sample.content(tree, path));
   const links = new Map<string, RevisionLink>();
   const incoming = new Map<string, RevisionLink[]>();
@@ -198,13 +199,16 @@ function graph(tree: Tree, facts: Facts, sample: ReturnType<typeof snapshots>) {
     }
   }
   const sites = new Map<string, NonNullable<ImpactSite['before']>>();
-  const queue = [...sample.changed].filter((path) => tree.has(path));
+  // A multi-source traversal keeps only the nearest changed origin. For a
+  // single file, start there so shared and transitive callers survive.
+  const roots = focus ? new Set([focus]) : sample.changed;
+  const queue = [...roots].filter((path) => tree.has(path));
   let tests = 0;
   for (let cursor = 0; cursor < queue.length; cursor++) {
     const via = queue[cursor],
       parent = sites.get(via);
     for (const { source, line } of incoming.get(via) ?? []) {
-      if (sample.changed.has(source) || sites.has(source)) continue;
+      if (roots.has(source) || sites.has(source)) continue;
       sites.set(source, { via, line, depth: (parent?.depth ?? 0) + 1, origin: parent?.origin ?? via });
       if (looksLikeTest(source)) tests++;
       queue.push(source);
@@ -221,14 +225,20 @@ function graph(tree: Tree, facts: Facts, sample: ReturnType<typeof snapshots>) {
   return { links, sites, stats };
 }
 
-function architecture(git: Git, mergeBase: string, head: string, dir?: string): ArchitectureProof {
+function architecture(
+  git: Git,
+  mergeBase: string,
+  head: string,
+  dir?: string,
+  focus?: Focus,
+): ArchitectureProof {
   const { tree: baseTree, partial: basePartial } = inventory(git, mergeBase, dir),
     { tree: headTree, partial: headPartial } = inventory(git, head, dir);
   if (dir && !baseTree.size && !headTree.size)
     throw new Error('No eligible files in this folder at either revision. Check the relative path.');
   const sample = snapshots(git, baseTree, headTree);
-  const before = graph(baseTree, sample.prior, sample);
-  const after = graph(headTree, sample.current, sample);
+  const before = graph(baseTree, sample.prior, sample, focus?.oldPath ?? focus?.path);
+  const after = graph(headTree, sample.current, sample, focus?.path);
   const added = [...after.links].filter(([key]) => !before.links.has(key));
   const removed = [...before.links].filter(([key]) => !after.links.has(key));
   const changes: ArchitectureProof['changes'] = [
@@ -272,6 +282,7 @@ export function reviewArchitecture(
   head = 'HEAD',
   dir?: string,
   pinned = false,
+  focus?: Focus,
 ): ArchitectureProof {
   if (!validRef(base) || !validRef(head) || (dir !== undefined && !validReviewPath(dir)))
     throw new Error('Use a local base and head with an optional workspace-relative folder.');
@@ -282,7 +293,7 @@ export function reviewArchitecture(
   const ancestor = git(['merge-base', '--all', from, to], error).trim();
   if (!HASH.test(ancestor) || (pinned && (ancestor !== base || from !== base || to !== head)))
     throw new Error(error);
-  return architecture(git, ancestor, to, dir);
+  return architecture(git, ancestor, to, dir, focus);
 }
 
 export function reviewProof(root: string, index: WorkspaceIndex, q: ReviewProofQuery): ReviewProofResult {

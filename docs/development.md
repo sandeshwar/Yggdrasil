@@ -14,17 +14,19 @@ Switching themes preserves the current view, including graph zoom and source nav
 
 | Command | Purpose |
 | --- | --- |
-| `npm run check` | Type-check the renderer, main process and preload, run Vitest, rebuild all targets and exercise real CLI and worker processes |
+| `npm run check` | Type-check the renderer, main process and preload, run Vitest, rebuild all targets and exercise real CLI, MCP and worker processes |
 | `npm start` | Run the built application without Vite |
 | `npm run test:desktop` | Build and run Playwright against Electron with an isolated user profile and the checkout as a Git fixture |
 | `npm run test:connected` | Exercise shared reviews, cross-package impact, working tree review, live OTLP and Auri failure investigation |
+| `npm run test:agents` | After `npm run build:main`, check the [agent tools](agents.md), CLI parity and [VS Code client](agent-ide.md) against the compiled host |
+| `npm run benchmark:agents -- demo-project src/format.ts 100 1` | After `npm run build:main`, measure [MCP startup and warm reads](agent-benchmarks.md) with one local client |
 | `npm run benchmark:incidents` | Check retrieval and citations on fixtures, with optional historical Vue cases described in the [benchmark guide](incident.md) |
 | `npm run test:continuous` | Exercise the desktop monitor, overview, change review, saved checkouts and recorded requests |
 | `npm run benchmark:hub -- /path/to/one /path/to/two` | Index independent Git checkouts and measure shared service search and publication reuse |
 | `node scripts/endurance.mjs 60` | Rehearse a sustained index session after a build |
 | `npm run benchmark:catalog -- 30` | Validate a 500-project catalog and test burst saves in a separate 5,000-file checkout |
 | `npm run benchmark:continuous -- 1000000` | Generate one million TypeScript files on disk, build a worker index and verify an automatic edit. [Resource requirements and measurements](continuous.md) |
-| `npm run test:control` | Build and exercise the Node debugger, repair loop, systems, simulator and live feed. The Docker step is opt-in |
+| `npm run test:control` | Build and exercise the Node debugger, repair loop, systems, simulator, live feed and [decision sharing and plans](agent-coordination.md). The Docker step is opt-in |
 | `npm run test:package` | Verify security settings and startup of an already packaged build in an isolated desktop profile |
 | `npm run benchmark:simulation` | Measure in-memory analysis of a 100,000-file dependency graph |
 | `npm run test:intelligence` | Verify semantic search, memory, Auri investigation, data flow, history and GitHub review using local fixtures |
