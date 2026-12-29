@@ -140,7 +140,8 @@ it.each(['Refresh index', 'Open folder'])(
     });
     fireEvent.click(screen.getByText('Architecture', { selector: 'button' }));
     fireEvent.click(await screen.findByText('Boundaries', {}, { timeout: 10000 }));
-    await screen.findByText('Add rule');
+    // Boundaries loads in its own lazy chunk after the Architecture tab.
+    await screen.findByText('Add rule', {}, { timeout: 10000 });
     for (const [name, value] of [
       ['Rule ID', 'cart'],
       ['From', 'other.js'],
@@ -150,7 +151,9 @@ it.each(['Refresh index', 'Open folder'])(
     fireEvent.click(screen.getByText('Add rule'));
     await screen.findByText('No violations found');
     fireEvent.click(screen.getByText('Refactoring simulator'));
-    fireEvent.change(await screen.findByLabelText('New path'), { target: { value: 'checkout.js' } });
+    fireEvent.change(await screen.findByLabelText('New path', {}, { timeout: 10000 }), {
+      target: { value: 'checkout.js' },
+    });
     fireEvent.click(screen.getByLabelText('Exclude type-only imports'));
     fireEvent.click(screen.getByText('Add to plan'));
     const jump = await screen.findByTitle('Open cart.js', {}, { timeout: 5000 });

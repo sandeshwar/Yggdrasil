@@ -195,7 +195,9 @@ export async function completion(
       const result = JSON.parse(text);
       if (api === 'responses') content = responseText(result);
       else if (api === 'messages') {
-        if (result.stop_reason === 'max_tokens' || result.type === 'error') throw new Error();
+        // A paused, refused or truncated turn can still contain valid edit JSON.
+        if (result.type === 'error' || !['end_turn', 'stop_sequence'].includes(result.stop_reason))
+          throw new Error();
         content = textBlocks(result.content, 'text');
       } else {
         const choice = result.choices[0];

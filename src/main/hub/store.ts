@@ -1,5 +1,5 @@
 import { Directory } from './directory.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { boardLimit, validNote, type BoardEvent } from '../../shared/board.js';
 import { catalogId, validDefinition, type CatalogSymbol } from '../../shared/catalog.js';
@@ -36,10 +36,20 @@ export class HubStore {
     generation TEXT NOT NULL, name TEXT NOT NULL, folded TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL, test INTEGER NOT NULL
    );
    CREATE INDEX IF NOT EXISTS lookup ON definitions(generation,folded,test,path,line);
-   CREATE TABLE IF NOT EXISTS reviews(sequence INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, at INTEGER NOT NULL, path TEXT NOT NULL, body TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS reviews(sequence INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, at INTEGER NOT NULL, path TEXT NOT NULL, body TEXT NOT NULL, event_id TEXT);
    CREATE INDEX IF NOT EXISTS activity ON reviews(project,sequence);
    CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, project TEXT NOT NULL);
   `);
+    // Older databases only recorded the sequence, which can be reused after
+    // restoring a backup. Assign immutable identities to their existing rows too.
+    if (
+      !this.db
+        .prepare('PRAGMA table_info(reviews)')
+        .all()
+        .some((row) => row.name === 'event_id')
+    )
+      this.db.exec('ALTER TABLE reviews ADD COLUMN event_id TEXT');
+    this.db.exec('UPDATE reviews SET event_id=lower(hex(randomblob(16))) WHERE event_id IS NULL');
   }
   close() {
     this.db.close();
@@ -143,10 +153,11 @@ export class HubStore {
       offset,
       definitions,
       previous,
+      previousId,
       change,
       partial,
       cursor,
-      first,
+      boardRevision,
       digest,
     } = request as Record<string, unknown>;
     if (kind === 'search') return this.search(actor, term, project);
@@ -182,10 +193,10 @@ export class HubStore {
         );
         const row = this.db
           .prepare(
-            'SELECT sequence,body FROM (SELECT sequence,body,path FROM reviews WHERE project=? ORDER BY sequence DESC LIMIT ?) WHERE path=? ORDER BY sequence DESC LIMIT 1',
+            'SELECT sequence,body,event_id FROM (SELECT sequence,body,path,event_id FROM reviews WHERE project=? ORDER BY sequence DESC LIMIT ?) WHERE path=? ORDER BY sequence DESC LIMIT 1',
           )
           .get(project, boardLimit, change.path);
-        requireInput(previous === (row?.sequence ?? 0), 409);
+        requireInput(previous === (row?.sequence ?? 0) && previousId === row?.event_id, 409);
         requireInput(
           change.state === 'Requested' || (row && JSON.parse(String(row.body)).version === change.version),
           409,
@@ -193,28 +204,51 @@ export class HubStore {
         const { author, path, line, version, state, note, assignee } = change;
         const body = JSON.stringify({ author, path, line, version, state, note, assignee });
         this.db
-          .prepare('INSERT INTO reviews(project,at,path,body) VALUES(?,?,?,?)')
+          .prepare(
+            'INSERT INTO reviews(project,at,path,body,event_id) VALUES(?,?,?,?,lower(hex(randomblob(16))))',
+          )
           .run(project, now, path, body);
         this.record(actor.name, state, project);
       }
-      if (kind === 'board' && cursor && count(first, Number.MAX_SAFE_INTEGER)) {
-        const window = this.db
-          .prepare(
-            'SELECT min(sequence) AS first,max(sequence) AS last FROM (SELECT sequence FROM reviews WHERE project=? ORDER BY sequence DESC LIMIT ?)',
-          )
-          .get(project, boardLimit);
-        if (window?.first === first && window.last === cursor)
-          return { team, events: [], cursor, unchanged: true };
-      }
+      // Hash the whole ordered window, including interior records that can
+      // expire independently if the server clock was adjusted.
+      const window = this.db
+        .prepare(
+          `SELECT max(sequence) AS last, group_concat(event_id, '' ORDER BY sequence) AS ids
+          FROM (SELECT sequence,event_id FROM reviews WHERE project=? ORDER BY sequence DESC LIMIT ?)`,
+        )
+        .get(project, boardLimit)!;
+      const currentRevision = createHash('sha256')
+        .update(String(window.ids ?? ''))
+        .digest('hex');
+      if (kind === 'board' && cursor && window.last === cursor && boardRevision === currentRevision)
+        return {
+          team,
+          events: [],
+          cursor,
+          boardRevision: currentRevision,
+          unchanged: true,
+        } satisfies ServerBoard;
       const events: BoardEvent[] = [];
       for (const row of this.db
-        .prepare('SELECT sequence,at,body FROM reviews WHERE project=? ORDER BY sequence DESC LIMIT ?')
+        .prepare(
+          'SELECT sequence,at,body,event_id FROM reviews WHERE project=? ORDER BY sequence DESC LIMIT ?',
+        )
         .iterate(project, boardLimit)) {
-        events.push({ ...JSON.parse(String(row.body)), sequence: Number(row.sequence), at: Number(row.at) });
+        events.push({
+          ...JSON.parse(String(row.body)),
+          sequence: Number(row.sequence),
+          eventId: String(row.event_id),
+          at: Number(row.at),
+        });
       }
       const latest = events[0]?.sequence ?? 0;
-      // The bounds change on every append and when old records expire.
-      return { team, events: events.reverse(), cursor: latest } satisfies ServerBoard;
+      return {
+        team,
+        events: events.reverse(),
+        cursor: latest,
+        boardRevision: currentRevision,
+      } satisfies ServerBoard;
     }
     requireInput(role === 'publisher', 403);
     const current = () =>

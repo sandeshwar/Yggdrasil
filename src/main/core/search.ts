@@ -59,15 +59,17 @@ export function search(
   const projection = files
     ? 'path, 1 AS line, path AS label, language AS kind'
     : 'path, line, name AS label, kind';
-  // Only call into JS for exact-name matches. Apply ranking before LIMIT.
+  // SQLite lower() is ASCII-only. Keep its fast path for ASCII rows and
+  // use the browser's case folding for other short substring searches.
+  const folded = `CASE WHEN ${field} GLOB '*[^ -~]*' THEN unicode_lower(${field}) ELSE lower(${field}) END`;
   const tieBreak = files ? '' : ', CASE WHEN name = ? THEN symbol_path_rank(path) ELSE 0 END, path, line';
   const sql = query
     ? `SELECT ${projection} FROM ${table}
-      WHERE ${trigram ? `id IN (SELECT rowid FROM ${fts} WHERE ${field} MATCH ?)` : `instr(lower(${field}),lower(?)) > 0`}
+      WHERE ${trigram ? `id IN (SELECT rowid FROM ${fts} WHERE ${field} MATCH ?)` : `instr(${folded},?) > 0`}
       ${dir ? 'AND path>=? AND path<?' : ''}
       ORDER BY ${field} = ? DESC, length(${field}), ${field}${tieBreak} LIMIT ?`
     : `SELECT ${projection} FROM ${table} ${dir ? 'WHERE path>=? AND path<?' : ''} LIMIT ?`;
-  const params = query ? [trigram ? phrase(query) : query, ...range, query] : range;
+  const params = query ? [trigram ? phrase(query) : query.toLowerCase(), ...range, query] : range;
   if (query && !files) params.push(query);
   const rows = db.prepare(sql).all(...params, limit);
   return rows.map((row) => ({

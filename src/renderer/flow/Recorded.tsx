@@ -21,10 +21,6 @@ type Result = { traces: RecordedTrace[] } | { error: string };
 export function recordedActive(key: object) {
   return !!captures.get(key)?.active;
 }
-export function suspendTrace(key: object) {
-  const current = captures.get(key);
-  if (current) captures.set(key, { ...current, active: false });
-}
 
 export function Recorded({
   session,

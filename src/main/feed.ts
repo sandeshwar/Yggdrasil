@@ -9,6 +9,32 @@ const maxEvents = 1000;
 const maxMemory = 1024 * 1024;
 const route = '/v1/events';
 
+export class FeedBuffer {
+  private events: { event: LogEvent; size: number }[] = [];
+  private bytes = 0;
+  private total = 0;
+
+  get lastTime() {
+    return this.events[this.events.length - 1]?.event.time ?? 0;
+  }
+
+  append(event: LogEvent) {
+    const size = Buffer.byteLength(JSON.stringify(event)) + 16;
+    this.events.push({ event, size });
+    this.bytes += size;
+    this.total++;
+    while (this.events.length > maxEvents || this.bytes > maxMemory) this.bytes -= this.events.shift()!.size;
+  }
+
+  snapshot(statusOnly = false) {
+    return {
+      events: statusOnly ? [] : this.events.map((e) => e.event),
+      total: this.total,
+      dropped: this.total - this.events.length,
+    };
+  }
+}
+
 export class AgentFeed {
   private workspace = '';
   private server?: Server;
@@ -17,9 +43,7 @@ export class AgentFeed {
   private agents = new Map<string, Agent>();
   private timer?: NodeJS.Timeout;
   private notify?: NodeJS.Timeout;
-  private events: { event: LogEvent; size: number }[] = [];
-  private bytes = 0;
-  private total = 0;
+  private buffer = new FeedBuffer();
   constructor(private changed: (workspace: string) => void) {}
   private emit() {
     if (!this.notify)
@@ -44,9 +68,7 @@ export class AgentFeed {
     this.notify = undefined;
     this.workspace = '';
     this.agents.clear();
-    this.events = [];
-    this.bytes = 0;
-    this.total = 0;
+    this.buffer = new FeedBuffer();
   }
   private async start() {
     if (this.server) throw new Error('The feed is already running.');
@@ -141,7 +163,7 @@ export class AgentFeed {
         )
           return finish(400);
         // Agent identity and timestamps always come from the listener.
-        const time = Math.max(Date.now(), this.events[this.events.length - 1]?.event.time ?? 0);
+        const time = Math.max(Date.now(), this.buffer.lastTime);
         const {
           events: [event],
         } = parseActivity(
@@ -151,14 +173,9 @@ export class AgentFeed {
             events: [{ ...payload, actor: agent.actor, at: new Date(time).toISOString() }],
           }),
         );
-        const size = Buffer.byteLength(JSON.stringify(event)) + 16;
-        this.events.push({ event, size });
-        this.bytes += size;
-        this.total++;
+        this.buffer.append(event);
         agent.count++;
         agent.last = time;
-        while (this.events.length > maxEvents || this.bytes > maxMemory)
-          this.bytes -= this.events.shift()!.size;
         this.emit();
         finish(204);
       } catch {
@@ -175,6 +192,11 @@ export class AgentFeed {
     )
       throw new Error('Workspace changed.');
     this.workspace = req.workspace;
+    // Wall time can advance past the deadline before the timer runs (e.g. sleep).
+    if (this.expires !== undefined && Date.now() >= this.expires) {
+      this.stop();
+      this.emit();
+    }
     let credential: FeedSnapshot['credential'];
     switch (req.kind) {
       case 'start':
@@ -230,9 +252,7 @@ export class AgentFeed {
         last,
         enabled: !!token,
       })),
-      events: req.kind === 'status' ? [] : this.events.map((e) => e.event),
-      total: this.total,
-      dropped: this.total - this.events.length,
+      ...this.buffer.snapshot(req.kind === 'status'),
       ...(credential && { credential }),
     };
   }

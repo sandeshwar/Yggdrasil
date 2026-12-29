@@ -41,6 +41,7 @@ export function SavedLinks({ bridge, repos, id, busy, setBusy, update }: Saved) 
         (out) => {
           if (active && out.kind === 'links') {
             setCount(out.saved);
+            warn(out.warning ?? '');
             setBytes(out.cachedBytes ?? 0);
           }
         },
@@ -62,7 +63,7 @@ export function SavedLinks({ bridge, repos, id, busy, setBusy, update }: Saved) 
       const out = await bridge.request({ kind, workspace: id });
       if (out.kind === 'links' && !out.cancelled) {
         setCount(out.saved);
-        warn('');
+        warn(out.warning ?? '');
         setBytes(out.cachedBytes ?? 0);
         if (kind === 'restore' || kind === 'restoreCached') update(out.repos);
         tell(

@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { IndexRevision } from '../renderer/ui';
+import { LiveDebugger } from '../renderer/debugger/LiveDebugger';
 import { Flow } from '../renderer/flow/Flow';
 import type { DebugBridge, DebugState, DebugRequest } from '../shared/debugger';
 import type { Detail, Query, Workspace } from '../shared/platform';
@@ -137,3 +139,96 @@ it(
     }
   },
 );
+
+it('rechecks paused Node frames on revision, ignoring old reads and preserving unrelated stops', async () => {
+  const hash = '1'.repeat(64);
+  const frame = { path: 'cart.js', line: 2, column: 1, name: 'price', depth: 0, hash };
+  let changed = false;
+  let pending: Promise<string> | undefined;
+  const query = vi.fn(async (q: Query) => {
+    if (q.type === 'fileVersion') return pending ?? (changed ? '2'.repeat(64) : hash);
+    if (q.type === 'source')
+      return changed ? ['const cents = 999;', 'return 999;'] : ['const cents = 42;', 'debugger;'];
+    throw Error('Unexpected query');
+  });
+  vi.stubGlobal('yggdrasil', { query });
+  let notify!: (state: DebugState) => void;
+  const request = vi.fn(async (req: DebugRequest) => {
+    if (req.kind !== 'attach') return;
+    notify({
+      workspace: req.workspace,
+      connection: req.connection,
+      status: 'paused',
+      started: true,
+      breakpoints: [],
+      stops: [{ id: 1, top: frame, reason: 'Pause' }],
+      pause: {
+        id: 1,
+        reason: 'Pause',
+        frames: [frame],
+        hidden: 0,
+        locals: { index: 0, entries: [{ name: 'cents', scope: 'local', value: '42' }], limited: false },
+      },
+    });
+  });
+  const bridge: DebugBridge = {
+    request,
+    onChange: (fn) => {
+      notify = fn;
+      return () => {};
+    },
+  };
+  const go = vi.fn();
+  const page = (revision: number) => (
+    <IndexRevision.Provider value={revision}>
+      <LiveDebugger
+        workspace="checkout"
+        initial={{ path: frame.path, line: 1 }}
+        bridge={bridge}
+        go={go}
+        ask={vi.fn()}
+      />
+    </IndexRevision.Provider>
+  );
+  try {
+    const view = render(page(1));
+    fireEvent.change(screen.getByLabelText('Node inspector URL'), {
+      target: { value: 'ws://127.0.0.1:9229/1b0b282f-9683-48a7-8d24-3182d91227f4' },
+    });
+    fireEvent.click(screen.getByText('Attach debugger'));
+    await screen.findByText('42');
+    expect((await screen.findByText('debugger;')).closest('.executing')).not.toBeNull();
+    // A pending check must immediately retire the previous revision's proof.
+    let resolve!: (hash: string) => void;
+    pending = new Promise((done) => {
+      resolve = done;
+    });
+    view.rerender(page(2));
+    expect(screen.queryByText('42')).toBeNull();
+    expect(screen.getByText('#0 · price').closest('button')).toBeDisabled();
+    expect(screen.getByText('#1 · price').closest('button')).toBeDisabled();
+    pending = undefined;
+    changed = true;
+    view.rerender(page(3));
+    await screen.findByText(/Indexed source changed/);
+    await act(async () => resolve(hash));
+    expect((await screen.findByText('return 999;')).closest('.executing')).toBeNull();
+    expect(screen.queryByText('42')).toBeNull();
+    expect(screen.queryByText('Inspect locals')).toBeNull();
+    expect(screen.queryByText('Import source map')).toBeNull();
+    expect(screen.queryByText(/Disconnect and investigate/)).toBeNull();
+    expect(screen.getByText('Disconnect and open source')).toBeDisabled();
+    expect(screen.getByText('Resume')).toBeEnabled();
+    changed = false;
+    view.rerender(page(4));
+    await screen.findByText('42');
+    view.rerender(page(5));
+    await screen.findByText('42');
+    expect((await screen.findByText('debugger;')).closest('.executing')).not.toBeNull();
+    expect(screen.getByText('Disconnect and open source')).toBeEnabled();
+    expect(request).toHaveBeenCalledOnce();
+    expect(go).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { once } from 'node:events';
 import { randomBytes, generateKeyPairSync } from 'node:crypto';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -100,14 +100,15 @@ it('isolates project reviews, records actions, rejects stale updates and immedia
   expect(state.events[0].note).toBe(change.note);
   expect(state.team?.members).toHaveLength(3);
   expect((await guest.board()).events).toEqual(state.events);
-  const previous = state.events[0].sequence;
-  await expect(guest.board({ ...post, room: guest.room, previous })).rejects.toThrow();
+  const { sequence: previous, eventId: previousId } = state.events[0];
+  await expect(guest.board({ ...post, room: guest.room, previous, previousId })).rejects.toThrow();
   await expect(
-    writer.board({ ...post, previous, change: { ...change, state: 'Reviewed' } }),
+    writer.board({ ...post, previous, previousId, change: { ...change, state: 'Reviewed' } }),
   ).rejects.toThrow();
   await lead.board({
     ...post,
     previous,
+    previousId,
     room: lead.room,
     change: { ...change, author: 'lead', state: 'Reviewed' },
   });
@@ -351,4 +352,104 @@ it('provisions a restricted user and disables a still-valid identity token throu
   expect((await call('DELETE', '/' + id)).status).toBe(204);
   await expect(user.board()).rejects.toThrow(/denied/);
   expect((await call('POST', '', who)).status).toBe(409);
+});
+
+const reviewer: Principal = {
+  name: 'lead',
+  role: () => 'reviewer',
+  projects: [project],
+  members: () => [{ name: 'lead', role: 'reviewer' }],
+};
+
+function localBoard(current: () => HubStore) {
+  const client = new Client({ endpoint: '', token: '', project });
+  vi.spyOn(client, 'send').mockImplementation(async (request) => current().run(reviewer, request));
+  return client;
+}
+it('migrates an old board, detects a replaced sequence after restore and rejects outstanding drafts', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hub-restore-'));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, 'board.db'),
+    backup = join(root, 'backup.db');
+  const old = new DatabaseSync(file);
+  old.exec(
+    'CREATE TABLE reviews(sequence INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, at INTEGER NOT NULL, path TEXT NOT NULL, body TEXT NOT NULL)',
+  );
+  old
+    .prepare('INSERT INTO reviews(project,at,path,body) VALUES(?,?,?,?)')
+    .run(project, Date.now(), change.path, JSON.stringify(change));
+  old.close();
+  let store = new HubStore(file);
+  const client = localBoard(() => store);
+  const first = (await client.board()).events[0];
+  expect(first.eventId).toMatch(/^[0-9a-f]{32}$/);
+  store.close();
+  copyFileSync(file, backup);
+  store = new HubStore(file);
+  const post = {
+    kind: 'publish' as const,
+    workspace: 'local',
+    room: client.room,
+    previous: first.sequence,
+    previousId: first.eventId,
+    change: { ...change, author: 'lead', note: 'queued' },
+  };
+  const queued = (await client.board(post)).events[1];
+  store.close();
+  copyFileSync(backup, file);
+  store = new HubStore(file);
+  try {
+    const another = localBoard(() => store);
+    const blocked = (
+      await another.board({
+        ...post,
+        room: another.room,
+        change: { ...post.change, note: 'blocked', state: 'Blocked' },
+      })
+    ).events[1];
+    expect(blocked.sequence).toBe(queued.sequence);
+    expect(blocked.eventId).not.toBe(queued.eventId);
+    const stale = {
+      ...post,
+      previous: queued.sequence,
+      previousId: queued.eventId,
+      change: { ...post.change, note: 'finished', state: 'Reviewed' as const },
+    };
+    await expect(client.board(stale)).rejects.toMatchObject({ status: 409 });
+    const fresh = await client.board();
+    expect(fresh.events).toEqual([first, blocked]);
+    expect((await client.board()).events).toBe(fresh.events);
+    await expect(client.board(stale)).rejects.toMatchObject({ status: 409 });
+    await expect(client.board({ ...stale, previousId: undefined })).rejects.toMatchObject({ status: 409 });
+    expect((await client.board({ ...stale, previousId: blocked.eventId })).events[2].note).toBe('finished');
+  } finally {
+    store.close();
+  }
+});
+
+it('invalidates cached boards when retention removes only an interior event', async () => {
+  const store = new HubStore(':memory:');
+  const client = localBoard(() => store);
+  const time = Date.now();
+  const clock = vi.spyOn(Date, 'now');
+  try {
+    for (const [index, delta] of [0, -60000, 1000].entries()) {
+      clock.mockReturnValue(time + delta);
+      await client.board({
+        workspace: 'local',
+        room: client.room,
+        kind: 'publish',
+        previous: 0,
+        change: { ...change, author: 'lead', path: index + '.ts' },
+      });
+    }
+    const sequences = async () => (await client.board()).events.map((e) => e.sequence);
+    expect(await sequences()).toEqual([1, 2, 3]);
+    clock.mockReturnValue(time + 86400000 - 30000);
+    store.cleanup(1);
+    expect(await sequences()).toEqual([1, 3]);
+  } finally {
+    clock.mockRestore();
+    store.close();
+  }
 });

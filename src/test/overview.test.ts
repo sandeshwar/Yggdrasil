@@ -137,6 +137,19 @@ describe('overview and continuous changes', () => {
     expect(index.latestChanges?.added).toHaveLength(256);
     expect(index.latestChanges?.affected).toEqual(['cart.test.ts']);
   });
+  it('samples surviving former importers after earlier callers disappear', () => {
+    write('0target.ts', '');
+    for (let i = 0; i < 64; i++) write('a' + i + '.ts', "import './0target'");
+    write('z.ts', "import './0target'");
+    index.refresh();
+    unlinkSync(join(root, '0target.ts'));
+    for (let i = 0; i < 64; i++) unlinkSync(join(root, 'a' + i + '.ts'));
+    index.refresh();
+    expect(index.latestChanges?.affected).toEqual(['z.ts']);
+    expect(overview(index, root, 30).files).toContainEqual(
+      expect.objectContaining({ path: 'z.ts', reason: 'importer' }),
+    );
+  });
   it('bounds change payloads and surfaces exhausted monitor capacity', () => {
     index.refresh();
     for (let i = 0; i < 310; i++) write('p' + i + '.ts', 'export const x=0;');

@@ -350,7 +350,13 @@ function Locate({
   const [loading, busy] = useState(false);
   const [messageText, inform] = useState('');
   const [locations, show] = useState<FleetLocation[]>([]);
-  const [point, open] = useState<FleetLocation>();
+  // An inferred handler can move or disappear even without a recorded file
+  // lookup. Require a new selection from the refreshed candidates.
+  const [selection, select] = useState<{ point: FleetLocation; revision: typeof revision }>();
+  const point = selection?.revision === revision ? selection.point : undefined;
+  function open(point?: FleetLocation) {
+    select(point && { point, revision });
+  }
   const [routes, scan] = useState(false);
   const graph = useQuery(
     routes ? { type: 'systems', dir: '', ...(repos.length > 1 ? { linked: workspace.id } : {}) } : null,

@@ -15,26 +15,42 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceIndex } from '../main/core/index.js';
 import { validate } from '../main/validation.js';
 import { investigate } from '../shared/investigate.js';
-import type { Project } from '../shared/platform.js';
+import type { IndexStatus, Project } from '../shared/platform.js';
 import { Session } from '../main/session.js';
 import { OpenRequest } from '../main/openRequest.js';
 import { Repositories } from '../main/assistant/repositories.js';
+import { AssistantController } from '../main/assistant/controller.js';
+import { linkedCache } from '../main/assistant/linkedCache.js';
+import * as verification from '../main/assistant/verify.js';
+import { compareVersions } from '../main/assistant/verifyEngine.js';
+
+const updates = new Map<string, (update: IndexStatus) => void>();
 
 // Skip the worker transport so source-tree tests use real SQLite, extraction,
 // query validation and stamp-checked source without requiring a desktop build.
 vi.mock('../main/session.js', () => ({
   Session: class {
     db: WorkspaceIndex;
+    indexRevision = 0;
+    enabled = true;
     constructor(
       readonly project: Project,
       readonly root: string,
       dbPath: string,
+      _progress: unknown,
+      onUpdate?: (state: IndexStatus) => void,
     ) {
-      if (dbPath !== ':memory:') throw new Error('Disk index');
+      if (onUpdate) updates.set(project.id, onUpdate);
       this.db = new WorkspaceIndex(root, dbPath);
     }
+    status(enabled = this.enabled) {
+      this.enabled = enabled;
+      return { id: this.project.id, enabled, watching: 0, limited: false };
+    }
     async load() {
-      return { ...this.project, summary: this.db.refresh(), entry: null };
+      const summary = this.db.refresh();
+      this.indexRevision++;
+      return { ...this.project, summary, entry: null };
     }
     async query(q: unknown) {
       validate(q);
@@ -102,6 +118,8 @@ beforeEach(async () => {
   await repos.bind(await active.load());
 });
 afterEach(() => {
+  vi.restoreAllMocks();
+  updates.clear();
   repos.reset();
   active.close();
   rmSync(home, { recursive: true, force: true });
@@ -326,7 +344,7 @@ describe('multi-repository workspace', () => {
   }
   const approved = async () => true;
   const saved = (
-    kind: 'save' | 'saved' | 'restore' | 'forget' | 'clearCache',
+    kind: 'save' | 'saved' | 'restore' | 'restoreCached' | 'forget' | 'clearCache',
     confirm: (title: string, detail: string) => Promise<boolean> = approved,
   ) => repos.fleet({ kind, workspace: 'local' }, profile(), confirm);
   it('searches every live checkout and scopes tree navigation to valid alias and directory', async () => {
@@ -412,6 +430,36 @@ describe('multi-repository workspace', () => {
     expect(repos.list()).toHaveLength(2);
   });
 
+  it('returns the published links with a warning when optional accounting fails', async () => {
+    await repos.link(library);
+    await saved('save');
+    repos.unlink('r1');
+    expect(await saved('saved')).toMatchObject({ saved: 1, cachedBytes: 0 });
+    const cache = linkedCache(profile(), active.root);
+    const unexpected = join(dirname(await cache.file(library)), '.DS_Store');
+    writeFileSync(unexpected, 'unrelated');
+    const result = await saved('restore');
+    expect(repos.list()[1]).toMatchObject({ alias: 'r2', packageName: '@org/ledger' });
+    expect(result).toMatchObject({
+      kind: 'links',
+      saved: 1,
+      repos: repos.list(),
+      warning: expect.stringMatching(/cache/),
+    });
+    expect(result).not.toHaveProperty('cachedBytes');
+    expect(JSON.stringify(result)).not.toContain(home);
+    expect(await saved('saved')).toMatchObject({ saved: 1, warning: expect.any(String) });
+    expect(await saved('save')).toMatchObject({ saved: 1, warning: expect.any(String) });
+    repos.unlink('r2');
+    // Opening or deleting cache files must still enforce strict validation.
+    await expect(saved('restoreCached')).rejects.toThrow(/unexpected/);
+    await expect(saved('clearCache')).rejects.toThrow(/unexpected/);
+    expect(repos.list()).toHaveLength(1);
+    expect(readFileSync(unexpected, 'utf8')).toBe('unrelated');
+    expect(await saved('forget')).toMatchObject({ saved: 0, warning: expect.any(String) });
+    expect(await saved('saved')).toMatchObject({ saved: 0 });
+  });
+
   it('never publishes an incomplete list when the last folder has moved', async () => {
     const unavailable = folder('unavailable');
     await repos.link(library);
@@ -454,6 +502,32 @@ describe('multi-repository workspace', () => {
 });
 
 describe('linked package impact', () => {
+  it.each(['path', 'events', 'order-utils'])(
+    'agrees on built-in and ordinary imports in search and impact (%s)',
+    async (name) => {
+      const builtin = name !== 'order-utils';
+      folder('ui/shop', { 'consumer.js': "import '" + name + "';\nimport 'node:" + name + "';" });
+      await repos.bind(await active.load());
+      await repos.link(
+        folder('utils', {
+          'package.json': JSON.stringify({ name, main: 'lib.js' }),
+          'lib.js': 'export function calculateTotal(){}',
+        }),
+      );
+      const search = await repos.search('calculateTotal');
+      expect(search.links.map((link) => link.specifier)).toEqual(builtin ? [] : [name]);
+      const impact = await repos.fleet(
+        { workspace: 'local', kind: 'impact', alias: 'r1', path: 'lib.js' },
+        folder('profile'),
+        async () => false,
+      );
+      expect(impact).toMatchObject({
+        kind: 'impact',
+        groups: builtin ? [] : [{ repo: 'r0', sites: [{ path: 'consumer.js', line: 1, via: name }] }],
+      });
+    },
+  );
+
   it('connects a package entry to direct and downstream consumers with an exact site', async () => {
     await repos.link(library);
     await repos.link(
@@ -497,5 +571,173 @@ describe('linked package impact', () => {
       await expect(repos.fleet({ ...req, ...extra }, folder('profile'), async () => false)).rejects.toThrow();
     for (const seed of [{ name: '../path' }, { name: '*' }, { name: 'a/b' }, { path: '/tmp' }])
       expect(() => validate({ type: 'reach', seed })).toThrow();
+  });
+});
+
+describe('package metadata during repair', () => {
+  const original = 'export function price(q){return q*2}';
+  const replacement = 'export function price(q){return q*6}';
+  const caller = "import {price} from 'my-lib'; export const total = price(4)";
+  const probe = "import {total} from 'r0/cart'; assert(total === 16)";
+  const notify = vi.fn<(state: IndexStatus) => void>();
+  const confirm = vi.fn(async () => true);
+  let assistant: AssistantController;
+
+  beforeEach(async () => {
+    folder('ui/shop', { 'cart.js': caller });
+    folder('api/shop', {
+      'package.json': '{"name":"my-lib","main":"price.js"}',
+      'price.js': original,
+      'new.js': replacement,
+    });
+    repos.reset();
+    notify.mockClear();
+    confirm.mockClear();
+    repos = new Repositories(() => active, [folder('profile')], notify);
+    await repos.bind(await active.load());
+    await repos.link(library);
+    assistant = new AssistantController(() => active, confirm, repos);
+    // Exercise real isolated verification without the packaged worker entry.
+    vi.spyOn(verification, 'verify').mockImplementation((files, probe, _signal, packages = {}) =>
+      compareVersions({ files, probe, packages }),
+    );
+  });
+
+  function proposal(repo: string, path = 'price.js') {
+    return {
+      workspace: 'local',
+      report: 'Wrong price',
+      files: [
+        { path: 'cart.js', repo: 'r0', text: caller, start: 1, editable: false },
+        { path, repo, text: path === 'price.js' ? original : replacement, start: 1, editable: true },
+      ],
+      replacements: [{ index: 1, text: original.replace('2', '4') }],
+    };
+  }
+
+  async function verified(alias: string, path?: string) {
+    const { plan } = await assistant.diagnose(proposal(alias, path));
+    const id = plan!.id;
+    expect(await assistant.verify(id, probe)).toMatchObject({
+      before: { status: 'failed' },
+      after: { status: 'passed' },
+    });
+    return id;
+  }
+
+  function redirect() {
+    writeFileSync(join(library, 'package.json'), '{"name":"my-lib","main":"new.js"}');
+  }
+
+  function unchanged() {
+    expect(readFileSync(join(library, 'price.js'), 'utf8')).toBe(original);
+    expect(readFileSync(join(library, 'new.js'), 'utf8')).toBe(replacement);
+  }
+
+  it.each(['verification', 'approval'])(
+    'refuses stale metadata during %s until the description is published',
+    async (phase) => {
+      const linked = repos.resolve('r1');
+      const id =
+        phase === 'approval' ? await verified('r1') : (await assistant.diagnose(proposal('r1'))).plan!.id;
+      let release!: () => void;
+      const barrier = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      async function reindex() {
+        redirect();
+        const workspace = await linked.load();
+        const query = linked.query.bind(linked);
+        vi.spyOn(linked, 'query').mockImplementationOnce(async (q) => {
+          await barrier;
+          return query(q);
+        });
+        updates.get('r1')!({ ...linked.status(), workspace });
+        expect(repos.list()[1].entry).toBe('price.js');
+        expect(await repos.source('r1', 'package.json', 1, 1)).toEqual(['{"name":"my-lib","main":"new.js"}']);
+        return true;
+      }
+      try {
+        if (phase === 'approval') {
+          confirm.mockImplementationOnce(reindex);
+          await expect(assistant.write(id, false)).rejects.toThrow(/Package resolution/);
+          expect(confirm).toHaveBeenCalledOnce();
+        } else {
+          await reindex();
+          await expect(assistant.verify(id, probe)).rejects.toThrow(/Package resolution/);
+          expect(verification.verify).not.toHaveBeenCalled();
+        }
+        await expect(assistant.diagnose(proposal('r1'))).rejects.toThrow(/Package resolution/);
+        unchanged();
+      } finally {
+        release();
+      }
+      await vi.waitFor(() => expect(repos.list()[1].entry).toBe('new.js'));
+      await verified('r1', 'new.js');
+    },
+  );
+
+  async function cachedLink() {
+    const fleet = (kind: 'save' | 'restoreCached') =>
+      repos.fleet({ workspace: 'local', kind }, join(home, 'profile'), async () => true);
+    await fleet('save');
+    repos.unlink('r1');
+    await fleet('restoreCached');
+    return { retained: repos.resolve('r2'), update: updates.get('r2')! };
+  }
+
+  it('resumes verification after cancellation before commit and a confirmed no-op scan', async () => {
+    const { retained, update } = await cachedLink();
+    const db = (retained as unknown as { db: WorkspaceIndex }).db;
+    const generation = db.summary().updated;
+    const id = await verified('r2');
+    vi.spyOn(Session.prototype, 'load').mockImplementationOnce(async () => {
+      repos.cancel();
+      throw new Error('Replacement cancelled');
+    });
+    await expect(repos.refresh('r2')).rejects.toThrow(/cancelled/);
+    expect(repos.resolve('r2')).toBe(retained);
+    expect(retained.status().enabled).toBe(true);
+    // A mere health notification or the start of a scan cannot lift the guard.
+    update(retained.status());
+    await expect(assistant.write(id, false)).rejects.toThrow(/Package resolution/);
+    update({ ...retained.status(), updating: true });
+    await expect(assistant.write(id, false)).rejects.toThrow(/Package resolution/);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(db.refresh(undefined, undefined, []).updated).toBe(generation);
+    update({ ...retained.status(), updating: false });
+    expect(await assistant.verify(id, probe)).toMatchObject({ after: { status: 'passed' } });
+    expect(await assistant.write(id, false)).toBe(true);
+    expect(readFileSync(join(library, 'price.js'), 'utf8')).toBe(original.replace('2', '4'));
+    expect(readFileSync(join(library, 'new.js'), 'utf8')).toBe(replacement);
+  });
+
+  it('invalidates a retained cached worker when a cancelled replacement already committed', async () => {
+    const { retained, update } = await cachedLink();
+    const id = await verified('r2');
+    redirect();
+    const load = Session.prototype.load;
+    vi.spyOn(Session.prototype, 'load').mockImplementationOnce(async function (this: Session) {
+      const result = await load.call(this);
+      repos.cancel();
+      return result;
+    });
+    await expect(repos.refresh('r2')).rejects.toThrow(/cancelled/);
+    expect(repos.resolve('r2')).toBe(retained);
+    // The old worker sees the candidate's commit before it reconciles.
+    expect(await repos.source('r2', 'package.json', 1, 1)).toEqual(['{"name":"my-lib","main":"new.js"}']);
+    await expect(assistant.write(id, false)).rejects.toThrow(/Package resolution/);
+    await expect(assistant.verify(id, probe)).rejects.toThrow(/Package resolution/);
+    await expect(assistant.diagnose(proposal('r2'))).rejects.toThrow(/Package resolution/);
+    expect(confirm).not.toHaveBeenCalled();
+    unchanged();
+
+    update({ ...retained.status(), updating: true });
+    update({ ...retained.status(), updating: false, workspace: await retained.load() });
+    await vi.waitFor(() => expect(repos.list()[1].entry).toBe('new.js'));
+    const fresh = await verified('r2', 'new.js');
+    expect(await assistant.write(fresh, false)).toBe(true);
+    expect(readFileSync(join(library, 'price.js'), 'utf8')).toBe(original);
+    expect(readFileSync(join(library, 'new.js'), 'utf8')).toBe(original.replace('2', '4'));
   });
 });

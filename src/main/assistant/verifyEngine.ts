@@ -1,3 +1,4 @@
+import { isBuiltin } from 'node:module';
 import { posix } from 'node:path';
 import ts from 'typescript';
 import variant from '@jitl/quickjs-wasmfile-release-sync';
@@ -124,7 +125,7 @@ async function execute(
     rt.setMaxStackSize(256 * 1024);
     const deadline = performance.now() + 350;
     let timedOut = false;
-    let missing = false;
+    let importError: string | undefined;
     let loadedEditable = false;
     const unseen = new Set(input.files.filter((file) => file.before !== file.after).map((file) => file.path));
     rt.setInterruptHandler(() => (timedOut ||= performance.now() >= deadline));
@@ -137,9 +138,13 @@ async function execute(
         return code || 'export {}';
       },
       (from, spec) => {
+        if (spec.startsWith('node:') || isBuiltin(spec)) {
+          importError = 'Node built-in modules are unavailable in isolated verification.';
+          return { error: new Error('Unsupported built-in') };
+        }
         const path = lookup(modules, packages, from, spec);
         if (!path) {
-          missing = true;
+          importError = 'An import was unavailable. Include each dependency in the selected files.';
           return { error: new Error('Missing import') };
         }
         return path;
@@ -149,7 +154,7 @@ async function execute(
     const result = vm.evalCode(harness + probe + coverage, ':probe:', { type: 'module' });
     try {
       if (timedOut || performance.now() >= deadline) return error('The isolated run exceeded 350 ms.');
-      if (missing) return error('An import was unavailable. Include each dependency in the selected files.');
+      if (importError) return error(importError);
       if (result.error)
         return error(
           'The module or probe threw an exception, used unsupported syntax or exceeded a runtime limit.',

@@ -214,27 +214,32 @@ export function scan(
         changed++;
         if (!topologyChanged && !configChanged) relink.push(file.path);
       }
-    const affected = new Set<string>();
-    // Reserve a separate budget so a large set of additions cannot hide every deleted target.
-    let remainingLookups = 256;
-    const before = db.prepare('SELECT DISTINCT src FROM dependencies WHERE target=? ORDER BY src LIMIT 64');
     for (const [file, { id }] of previous) {
+      check();
       record('removed', file);
-      if (prior && affected.size < 64 && remainingLookups-- > 0) {
+      topologyChanged = true;
+      writes.remove(file, id);
+    }
+    // Remove outgoing edges of deleted sources before sampling. Incoming edges
+    // from surviving callers still point at the old targets until relinking.
+    if (prior && previous.size) {
+      const affected = new Set<string>();
+      const before = db.prepare('SELECT DISTINCT src FROM dependencies WHERE target=? ORDER BY src LIMIT 64');
+      let remainingLookups = 256;
+      for (const file of previous.keys()) {
+        if (affected.size >= 64 || remainingLookups-- <= 0) break;
+        check();
         for (const row of before.iterate(file)) {
-          if (!previous.has(String(row.src))) affected.add(String(row.src));
+          affected.add(String(row.src));
           if (affected.size >= 64) break;
         }
       }
-      check();
-      topologyChanged = true;
-      writes.remove(file, id);
+      if (affected.size) changes.affected = [...affected];
     }
 
     // A new or deleted file may satisfy imports from otherwise unchanged sources.
     // If paths and manifests are stable, resolve only freshly parsed files.
     const paths: string[] = [];
-    if (affected.size) changes.affected = [...affected];
     let resolver = same && !topologyChanged && !configChanged && frameworks ? state.resolver : undefined;
     if (!resolver && (topologyChanged || changed || !frameworks)) {
       emit('Resolving dependencies', 0, 0, true);
@@ -300,12 +305,19 @@ export function scan(
 
     const n = changed + reused;
     emit('Updating index', n, n, true);
+    // Consumers pin memory and casebook operations to this generation. A
+    // sweep that only reuses files must not silently invalidate those pins.
+    const unchanged =
+      prior &&
+      !changes.total &&
+      prior.skipped === stats.skipped &&
+      JSON.stringify(prior.warnings ?? []) === JSON.stringify(stats.warnings);
     const summary: Summary = {
       files: n,
       frameworks,
       reused,
       ...stats,
-      updated: Math.max(Date.now(), (prior?.updated ?? 0) + 1),
+      updated: prior && unchanged ? prior.updated : Math.max(Date.now(), (prior?.updated ?? 0) + 1),
       symbols: Number(db.prepare('SELECT count(*) AS n FROM symbols').get()?.n),
       edges: Number(db.prepare('SELECT count(*) AS n FROM dependencies WHERE target IS NOT NULL').get()?.n),
       languages:

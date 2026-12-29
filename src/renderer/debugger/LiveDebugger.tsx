@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -17,9 +17,10 @@ import {
   type DebugAction,
   type DebugState,
   type DebugPause,
+  type DebugFrame,
   type SourcePoint,
 } from '../../shared/debugger';
-import { base, message, Pending, type Go, useQuery } from '../ui';
+import { api, base, IndexRevision, message, Pending, type Go, useQuery } from '../ui';
 import { Attach, runtimeNames } from './Attach';
 import { SourceMapPanel } from './SourceMapPanel';
 import './debugger.css';
@@ -39,12 +40,53 @@ const actions = [
   ['stepOut', ArrowUp, 'Step out'],
 ] as const;
 
+type Focus = SourcePoint & { hash?: string };
+
+// An index revision can replace text under a stationary instruction pointer.
+// Recheck each distinct script once, including frames in the stop history.
+// Only expose results for the current revision, even while the reads are pending.
+function useFrameCheck(state: DebugState | undefined, focus: Focus) {
+  const revision = useContext(IndexRevision);
+  const paths = new Set<string>();
+  if (focus.hash) paths.add(focus.path);
+  for (const frame of state?.pause?.frames ?? []) if (frame.hash) paths.add(frame.path);
+  for (const { top } of state?.stops ?? []) if (top?.hash) paths.add(top.path);
+  const key = JSON.stringify([state?.connection, revision, [...paths].sort()]);
+  const [checked, setChecked] = useState<{ key: string; versions: Map<string, string> }>();
+  useEffect(() => {
+    if (!paths.size) return;
+    let live = true;
+    async function check() {
+      const versions = new Map<string, string>();
+      for (const path of paths) {
+        try {
+          versions.set(path, await api().query({ type: 'fileVersion', path }));
+        } catch {
+          // Missing or unreadable source cannot verify a frame.
+        }
+        if (!live) return;
+      }
+      setChecked({ key, versions });
+    }
+    void check();
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  const versions = checked?.key === key ? checked.versions : undefined;
+  return {
+    pending: paths.size > 0 && !versions,
+    matches: (point: Focus) => !point.hash || versions?.get(point.path) === point.hash,
+  };
+}
+
 export function LiveDebugger({ workspace, bridge, initial, go, ask }: Props) {
   const [state, setState] = useState<DebugState>();
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
   const [selected, select] = useState(0);
-  const [focus, show] = useState<SourcePoint>(initial);
+  const [focus, show] = useState<Focus>(initial);
+  const { matches, pending } = useFrameCheck(state, focus);
   const connection = useRef('');
   const stop = useRef<string>();
   const sequence = useRef(0);
@@ -100,14 +142,16 @@ export function LiveDebugger({ workspace, bridge, initial, go, ask }: Props) {
   const pause = state?.pause;
   const attached = state && state.status !== 'disconnected';
   const thread = pause?.threads;
+  const frame = pause?.frames[selected];
+  const verified = frame && matches(frame) ? frame : undefined;
   async function investigate() {
-    const frame = pause?.frames[selected];
-    if (!ask || !pause || !frame) return;
+    if (!ask || !pause || !verified) return;
     const stackText = pause.frames
+      .filter(matches)
       .slice(0, 8)
       .map(({ path, line }) => 'at (' + path + ':' + line + ')')
       .join('\n');
-    if (await run({ kind: 'detach' })) ask(frame.path, frame.line, { stackText });
+    if (await run({ kind: 'detach' })) ask(verified.path, verified.line, { stackText });
   }
   return (
     <section className="live-debug" aria-label="Live debugger">
@@ -197,7 +241,7 @@ export function LiveDebugger({ workspace, bridge, initial, go, ask }: Props) {
                         {!!i && <ArrowRight size={13} aria-hidden className="debug-arrow" />}
                         <button
                           aria-current={id === pause?.id ? 'step' : undefined}
-                          disabled={!top}
+                          disabled={!top || !matches(top)}
                           onClick={() => top && show(top)}
                           title={top ? top.path + ' · ' + reason : reason}
                         >
@@ -211,10 +255,20 @@ export function LiveDebugger({ workspace, bridge, initial, go, ask }: Props) {
                   </ol>
                 </section>
               )}
-              {!state.adapter && (
-                <SourceMapPanel key={state.connection} frame={pause?.frames[selected]} go={go} />
+              {pending ? (
+                <p className="flow-note" role="status">
+                  Checking debugger source…
+                </p>
+              ) : (
+                (!matches(focus) || pause?.frames.some((item) => !matches(item))) && (
+                  <p className="flow-note warning" role="status">
+                    Indexed source changed or is unavailable. Navigation and locals are disabled for unmatched
+                    frames.
+                  </p>
+                )
               )}
-              {pause && (thread || (ask && pause.frames[selected])) && (
+              {!state.adapter && <SourceMapPanel key={state.connection} frame={verified} go={go} />}
+              {pause && (thread || (ask && verified)) && (
                 <div className="flow-controls">
                   {thread && (
                     <label className="flow-entry">
@@ -234,7 +288,7 @@ export function LiveDebugger({ workspace, bridge, initial, go, ask }: Props) {
                       </select>
                     </label>
                   )}
-                  {ask && pause.frames[selected] && (
+                  {ask && verified && (
                     <button className="small" disabled={busy} onClick={investigate}>
                       <MessageSquareText size={14} /> Disconnect and investigate with Auri
                     </button>
@@ -244,7 +298,7 @@ export function LiveDebugger({ workspace, bridge, initial, go, ask }: Props) {
               {thread && !thread.allStopped && thread.names.length > 1 && (
                 <p className="flow-note">Only the stopped thread can be inspected.</p>
               )}
-              {ask && pause?.frames[selected] && (
+              {ask && verified && (
                 <p className="flow-note">
                   Auri receives up to eight indexed paths and line numbers locally. You choose what to send to
                   a model.
@@ -252,12 +306,21 @@ export function LiveDebugger({ workspace, bridge, initial, go, ask }: Props) {
               )}
               <div className="debug-panes">
                 <div>
-                  <DebugSource state={state} focus={focus} show={show} busy={busy} run={run} go={go} />
+                  <DebugSource
+                    state={state}
+                    matches={matches}
+                    focus={focus}
+                    show={show}
+                    busy={busy}
+                    run={run}
+                    go={go}
+                  />
                 </div>
                 <div>
                   {pause && (
                     <Stack
                       pause={pause}
+                      matches={matches}
                       selected={selected}
                       choose={(index) => {
                         select(index);
@@ -309,12 +372,14 @@ export function LiveDebugger({ workspace, bridge, initial, go, ask }: Props) {
 
 function Stack({
   pause,
+  matches,
   selected,
   choose,
   busy,
   run,
 }: {
   pause: DebugPause;
+  matches: (frame: DebugFrame) => boolean;
   selected: number;
   choose: (index: number) => void;
   busy: boolean;
@@ -339,6 +404,7 @@ function Stack({
               <button
                 className="debug-pick"
                 aria-pressed={i === selected}
+                disabled={!matches(frame)}
                 title={frame.path}
                 onClick={() => choose(i)}
               >
@@ -353,7 +419,7 @@ function Stack({
           ))}
         </ol>
       </div>
-      {!pause.threads && pause.frames[selected] && (
+      {!pause.threads && pause.frames[selected] && matches(pause.frames[selected]) && (
         <div className="debug-panel">
           <h3>Local variables</h3>
           {!locals ? (
@@ -394,6 +460,7 @@ function Stack({
 
 function DebugSource({
   state,
+  matches: verified,
   focus,
   show,
   busy,
@@ -401,7 +468,8 @@ function DebugSource({
   go,
 }: {
   state: DebugState;
-  focus: SourcePoint;
+  matches: (point: Focus) => boolean;
+  focus: Focus;
   show: (point: SourcePoint) => void;
   busy: boolean;
   run: Run;
@@ -473,10 +541,13 @@ function DebugSource({
           <div className="debug-source" tabIndex={0} role="region" aria-label="Source and breakpoints">
             {data.map((text, i) => {
               const number = start + i;
-              const active = top?.depth === 0 && top.path === path && top.line === number;
+              const active = top?.depth === 0 && top.path === path && top.line === number && verified(top);
               const point = state.breakpoints.find((bp) => bp.path === path && bp.line === number);
               return (
-                <div key={number} className={active ? 'executing' : number === line ? 'selected' : ''}>
+                <div
+                  key={number}
+                  className={active ? 'executing' : number === line && verified(focus) ? 'selected' : ''}
+                >
                   <button
                     disabled={busy || !adapterFile(state.adapter, path)}
                     aria-pressed={!!point}
@@ -523,7 +594,7 @@ function DebugSource({
         </button>
         <button
           className="small"
-          disabled={!data || line >= start + data.length}
+          disabled={!data || line >= start + data.length || !verified(focus)}
           onClick={() => go(path, 'Source', line)}
         >
           Disconnect and open source

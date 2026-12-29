@@ -96,11 +96,25 @@ export function timeline(root: string, q: TimelineQuery): TimelineResult {
       const previous = stat[3] ? undefined : tokens[i++];
       const path = stat[3] || tokens[i++];
       if (!path) throw new Error(malformed);
-      if (!included(path) || (previous !== undefined && !included(previous))) {
+      const visible = included(path);
+      const wasVisible = previous !== undefined && included(previous);
+      if (!visible && !wasVisible) {
         skipped++;
         continue;
       }
       const binary = stat[1] === '-' || stat[2] === '-';
+      // Rename numstats depend on both endpoints. Suppress those counts
+      // when only one endpoint can be shown, as in Time Machine.
+      if (previous !== undefined && visible !== wasVisible) {
+        commit.files.push({
+          path: visible ? path : previous,
+          additions: 0,
+          deletions: 0,
+          binary,
+          boundary: visible ? 'A' : 'D',
+        });
+        continue;
+      }
       const additions = binary ? 0 : Number(stat[1]);
       const deletions = binary ? 0 : Number(stat[2]);
       commit.additions += additions;

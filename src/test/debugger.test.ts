@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
@@ -198,7 +199,18 @@ it(
       expect(JSON.stringify(state!)).not.toContain(root);
       await command({ kind: 'hide', stop });
       expect(state!.pause!.locals).toBeUndefined();
+      expect(state!.pause!.frames[0].hash).toBe(createHash('sha256').update(src).digest('hex'));
+      writeFileSync(join(root, file), src.replace('const output = total + 1;', 'return 999;'));
+      index.refresh();
+      await expect(command({ kind: 'locals', stop, index: 0 })).rejects.toThrow(/no longer matches/);
+      expect(state!.pause!.locals).toBeUndefined();
+      expect(state!.pause!.id).toBe(stop);
+      writeFileSync(join(root, file), src);
+      index.refresh();
       await command({ kind: 'locals', stop, index: 0 });
+      expect(state!.pause!.locals!.entries).toContainEqual(
+        expect.objectContaining({ name: 'total', value: '12' }),
+      );
       await command({ kind: 'stepOver', stop });
       const after = await pausedAt(4);
       expect(state!.pause?.locals).toBeUndefined();

@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { join, dirname, isAbsolute, basename } from 'node:path';
+import { join, dirname, isAbsolute, basename, relative } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { checkedPath } from '../core/files.js';
 import { MAX_BYTES } from '../../shared/exclusions.js';
@@ -69,9 +69,11 @@ function matches(value: ReturnType<typeof fingerprint>, record: Identity) {
   return value.stat.ino === record.ino && value.stat.dev === record.dev && value.digest === record.digest;
 }
 
-function destination(row: Entry) {
+function validateEntry(row: Entry) {
   if (
     !isAbsolute(row.root) ||
+    typeof row.file !== 'string' ||
+    row.file.split('/').some((part) => !part || part === '.' || part === '..') ||
     !Number.isInteger(row.mode) ||
     row.mode < 0 ||
     row.mode > 0o777 ||
@@ -80,7 +82,7 @@ function destination(row: Entry) {
     /[\x00-\x1f\\:]/.test(row.file)
   )
     throw new Error(unsafe);
-  const path = checkedPath(row.root, row.file);
+  const path = join(row.root, row.file);
   for (const ref of [row.original, row.replacement]) {
     if (
       !/^[a-f0-9]{64}$/.test(ref.digest) ||
@@ -89,7 +91,10 @@ function destination(row: Entry) {
     )
       throw new Error(unsafe);
   }
-  return path;
+}
+
+function destination(row: Entry) {
+  return checkedPath(row.root, row.file);
 }
 
 function state(row: Entry) {
@@ -146,7 +151,7 @@ export class EditJournal {
       // cannot safely start a second transaction.
     }
   }
-  read(): Entry[] | undefined {
+  private entries(): Entry[] | undefined {
     const stat = fs.lstatSync(this.file, { throwIfNoEntry: false });
     if (!stat) return;
     if (
@@ -157,8 +162,18 @@ export class EditJournal {
       throw new Error(unsafe);
     const data: unknown = JSON.parse(fs.readFileSync(this.file, 'utf8'));
     if (!Array.isArray(data) || !data.length || data.length > 5) throw new Error(unsafe);
-    data.forEach(destination);
+    data.forEach(validateEntry);
     return data;
+  }
+  // Compare the recorded destinations without opening other checkouts. An
+  // unavailable volume must not block unrelated single-file Apply or Undo.
+  blocks(absolute: string) {
+    return this.entries()?.some(({ root, file }) => relative(join(root, file), absolute) === '');
+  }
+  read() {
+    const rows = this.entries();
+    rows?.forEach(destination);
+    return rows;
   }
   recover(restore: boolean) {
     const rows = this.read();

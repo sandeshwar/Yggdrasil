@@ -53,10 +53,11 @@ export function parseDiff(raw: string) {
       },
       previous,
       current,
-      allowed: regular && included(path) && (!oldPath || included(oldPath)),
+      allowed: regular,
     });
   }
-  for (const { file } of changes) {
+  for (const entry of changes) {
+    const { file } = entry;
     const stat = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(records[i++]);
     if (!stat) throw new Error(MALFORMED);
     if (file.oldPath !== undefined) {
@@ -64,7 +65,18 @@ export function parseDiff(raw: string) {
         throw new Error(MALFORMED);
     } else if (stat[3] !== file.path) throw new Error(MALFORMED);
     file.binary = stat[1] === '-' || stat[2] === '-';
-    if (!file.binary) {
+    const visible = included(file.path);
+    const wasVisible = file.oldPath !== undefined && included(file.oldPath);
+    entry.allowed &&= visible || wasVisible;
+    if (file.oldPath !== undefined && visible !== wasVisible) {
+      // Git's rename counts compare both versions. Expose only the eligible
+      // blob and compute its one-sided counts when the patch is requested.
+      file.status = visible ? 'A' : 'D';
+      if (!visible) file.path = file.oldPath;
+      delete file.oldPath;
+      file.modeChanged = false;
+      if (!file.binary) file.countPending = true;
+    } else if (!file.binary) {
       file.additions = Number(stat[1]);
       file.deletions = Number(stat[2]);
     }

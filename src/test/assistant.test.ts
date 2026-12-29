@@ -143,7 +143,7 @@ describe('reviewed writes', () => {
     expect(() => commitEdit(change)).toThrow(/changed/);
     expect(fs.readFileSync(file, 'utf8')).toEqual(req.excerpt);
   });
-  it('requires native confirmation and one-use IDs and never applies a metadata-only response', async () => {
+  function reviewedEdit() {
     const root = temp(),
       file = path.join(root, req.path);
     fs.writeFileSync(file, req.excerpt);
@@ -157,6 +157,44 @@ describe('reviewed writes', () => {
     } as unknown as Session;
     const consent = vi.fn(async () => false);
     const assistant = new AssistantController(() => session, consent);
+    return { assistant, file, consent };
+  }
+  it.each([
+    'max_tokens',
+    'model_context_window_exceeded',
+    'refusal',
+    'pause_turn',
+    'tool_use',
+    'unknown',
+    null,
+    undefined,
+  ])('discards incomplete Messages responses and prior edits (stop_reason = %s)', async (stop_reason) => {
+    const { assistant, file, consent } = reviewedEdit();
+    consent.mockResolvedValue(true);
+    mockModel();
+    const prior = await assistant.ask(req);
+    const text = JSON.stringify({ answer: 'One change.', edit });
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ type: 'message', stop_reason, content: [{ type: 'text', text }] }),
+    );
+    await expect(assistant.ask({ ...req, provider: 'anthropic' })).rejects.toThrow(/complete text response/);
+    await expect(assistant.write(prior.suggestion!.id, false)).rejects.toThrow(/No matching edit/);
+    expect(consent).not.toHaveBeenCalled();
+    expect(fs.readFileSync(file, 'utf8')).toBe(req.excerpt);
+  });
+  it.each(['end_turn', 'stop_sequence'])('stages a completed Messages edit (%s)', async (stop_reason) => {
+    const { assistant, file, consent } = reviewedEdit();
+    consent.mockResolvedValue(true);
+    const text = JSON.stringify({ answer: 'One change.', edit });
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ type: 'message', stop_reason, content: [{ type: 'text', text }] }),
+    );
+    const { suggestion } = await assistant.ask({ ...req, provider: 'anthropic' });
+    expect(await assistant.write(suggestion!.id, false)).toBe(true);
+    expect(fs.readFileSync(file, 'utf8')).toBe(edit.after);
+  });
+  it('requires native confirmation and one-use IDs and never applies a metadata-only response', async () => {
+    const { assistant, file, consent } = reviewedEdit();
     mockModel();
     expect((await assistant.ask({ ...req, excerpt: '' })).suggestion).toBeUndefined();
     const result = await assistant.ask(req);

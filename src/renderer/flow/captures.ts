@@ -15,6 +15,19 @@ export type Capture = {
 // Only the active workspace owns the recording. Background index updates may
 // transfer it for that workspace. Manual refresh and workspace changes discard it.
 export const captures = new WeakMap<object, Capture>();
+
+export const activeValues = new WeakSet<object>();
+
+export function suspendTrace(key: object) {
+  const current = captures.get(key);
+  if (current) captures.set(key, { ...current, active: false });
+}
+
+export function selectCallTree(session: object) {
+  activeValues.delete(session);
+  suspendTrace(session);
+}
+
 export function transferCapture(from: { id: string }, to: { id: string }) {
   const capture = captures.get(from);
   if (from.id === to.id && capture) captures.set(to, capture);

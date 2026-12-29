@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isBuiltin } from 'node:module';
 import { isDeepStrictEqual } from 'node:util';
 import {
   diagnosisBody,
@@ -96,11 +97,12 @@ export function parseDiagnosis(raw: string, files: Scope[]): { response: Diagnos
 }
 
 function packageMap(repos: Repositories) {
-  const listed = repos.list();
+  const listed = repos.list({ forVerification: true });
   const packages = Object.create(null) as Record<string, string>;
   for (const item of listed) {
     if (
       item.packageName &&
+      !isBuiltin(item.packageName) &&
       item.entry &&
       listed.filter((r) => r.packageName === item.packageName).length === 1
     )

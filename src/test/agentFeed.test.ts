@@ -27,6 +27,32 @@ beforeEach(async () => {
 });
 afterEach(() => feed.close());
 describe('local agent stream', () => {
+  it.each(['status', 'issue', 'start'] as const)(
+    'observes wall-clock expiry on %s before the timer runs',
+    async (first) => {
+      const token = await key('Original');
+      expect(await send(token)).toBe(204);
+      const { expires } = await snapshot();
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(expires!);
+      try {
+        if (first === 'issue') await expect(key('Expired')).rejects.toThrow(/Start a live feed/);
+        if (first !== 'start') {
+          expect((await action({ kind: 'status' })).endpoint).toBeUndefined();
+          await expect(key('Expired')).rejects.toThrow(/Start a live feed/);
+          await expect(send(token)).rejects.toThrow();
+        }
+        const next = await action({ kind: 'start' });
+        expect(next.agents).toMatchObject([{ actor: 'Original', enabled: false }]);
+        expect(next.total).toBe(1);
+        expect(next.expires).toBeGreaterThan(expires!);
+        url = next.endpoint!;
+        expect(await send(token)).toBe(401);
+        expect(await send(await key('Fresh'))).toBe(204);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
   it('isolates agent identity, exposes overlapping edits and exports a replayable snapshot', async () => {
     expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1\/events$/);
     const a = await key('Checkout'),

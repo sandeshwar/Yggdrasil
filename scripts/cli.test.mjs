@@ -173,3 +173,46 @@ test('offline architecture checks return distinct policy, violation and incomple
   assert.equal(run('../outside').status, 2);
   assert.equal(fs.existsSync(cache), false);
 });
+
+test('boundary CI respects Git case handling, package directories and CommonJS exports', (t) => {
+  const { root } = fixture(t);
+  const git = (...args) => assert.equal(spawnSync('git', args, { cwd: root }).status, 0);
+  git('init', '-q');
+  const write = (name, text) => {
+    const file = path.join(root, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+  write('.gitignore', 'src/hidden/\n');
+  write('src/Hidden/bad.ts', "import '../../db';");
+  write('src/user.cjs', "require('dual');require('lib');");
+  write('dual/package.json', '{"name":"dual","exports":{"import":"./esm.mjs","require":"./common.cjs"}}');
+  write('dual/esm.mjs', '');
+  write('dual/common.cjs', '');
+  write('lib/package.json', '{"name":"lib"}');
+  write('lib/index.js', '');
+  write('lib.js', '');
+  const policy = path.join(root, '..', 'policy.json');
+  fs.writeFileSync(
+    policy,
+    JSON.stringify({
+      version: 1,
+      rules: ['db.ts', 'dual/common.cjs', 'lib'].map((to, i) => ({ id: 'rule' + i, from: 'src', to })),
+    }),
+  );
+  for (const ignoreCase of [false, true]) {
+    git('config', 'core.ignorecase', String(ignoreCase));
+    const result = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL('./boundaries.mjs', import.meta.url)), root, policy],
+      { encoding: 'utf8' },
+    );
+    assert.equal(result.status, 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.partial, false);
+    assert.deepEqual(
+      report.rules.map((r) => r.violations),
+      [ignoreCase ? 0 : 1, 1, 1],
+    );
+  }
+});

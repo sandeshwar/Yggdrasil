@@ -88,6 +88,7 @@ it('uses Anthropic headers, paginates with a bounded cursor, and reads Messages 
     }),
     Response.json({ data: [{ id: 'second' }, { id: 'second' }, { id: '\nbroken' }] }),
     Response.json({
+      stop_reason: 'end_turn',
       content: [
         { type: 'thinking', thinking: 'internal' },
         { type: 'text', text: 'use ' },

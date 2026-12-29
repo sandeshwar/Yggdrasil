@@ -15,6 +15,7 @@ export interface TimelineFile {
   additions: number;
   deletions: number;
   binary: boolean;
+  boundary?: 'A' | 'D';
 }
 export interface TimelineCommit {
   hash: string;

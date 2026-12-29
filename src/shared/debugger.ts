@@ -38,7 +38,7 @@ export type DebugIdentity = { workspace: string; connection: string };
 export type DebugRequest = DebugIdentity & DebugAction;
 export type SourcePoint = { path: string; line: number };
 export type Breakpoint = SourcePoint & { bound?: number };
-export type DebugFrame = SourcePoint & { name: string; column: number; depth: number };
+export type DebugFrame = SourcePoint & { name: string; column: number; depth: number; hash?: string };
 export type LocalVariable = { name: string; value: string; scope: string };
 export type DebugPause = {
   id: number;

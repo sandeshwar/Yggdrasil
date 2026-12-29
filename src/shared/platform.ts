@@ -104,6 +104,7 @@ export interface Change {
   date: string;
   subject: string;
   shallowSnapshot?: boolean;
+  deleted?: boolean;
 }
 export interface Impact {
   affected: { path: string; depth: number }[];

@@ -144,3 +144,34 @@ it('restricts browser framework evidence to the visible workspace', async () => 
     { name: 'Next.js', evidence: ['web/next.config.ts'] },
   ]);
 });
+
+it('keeps case-distinct paths and resolves import and require conditions in the browser', async () => {
+  const index = await MemoryIndex.build(
+    select([
+      fixture('.gitignore', 'src/hidden/\n'),
+      fixture('src/hidden/ignored.ts', ''),
+      fixture(
+        'src/Hidden/Äpfel.ts',
+        "export function Äpfel(){}\nimport 'dual';\nrequire('dual');\nrequire('lib');",
+      ),
+      fixture(
+        'dual/package.json',
+        '{"name":"dual","exports":{"import":"./esm.mjs","require":"./common.cjs"}}',
+      ),
+      fixture('dual/esm.mjs', ''),
+      fixture('dual/common.cjs', ''),
+      fixture('lib/package.json', '{"name":"lib"}'),
+      fixture('lib/index.js', ''),
+      fixture('lib.js', ''),
+    ]),
+  );
+  const path = 'src/Hidden/Äpfel.ts';
+  expect(index.firstPaths(20)).not.toContain('src/hidden/ignored.ts');
+  for (const mode of ['files', 'symbols'] as const)
+    for (const query of ['ä', 'äp', 'äpf']) {
+      expect(index.execute({ type: 'search', mode, query })).toMatchObject([{ path }]);
+    }
+  expect(index.execute({ type: 'detail', path })).toMatchObject({
+    imports: [{ target: 'dual/esm.mjs' }, { target: 'dual/common.cjs' }, { target: 'lib/index.js' }],
+  });
+});

@@ -448,3 +448,59 @@ it('previews current Auri notes on demand and appends only the chosen text to a 
   expect(insert).toHaveBeenCalledWith('Draft\n\nMissing total\nCheck the fallback', 7);
   expect(query).toHaveBeenCalledTimes(1);
 });
+
+it('keeps the original draft stale when the Hub reuses a sequence and file version', async () => {
+  vi.useFakeTimers();
+  const version = 'a'.repeat(64);
+  vi.stubGlobal('yggdrasil', { query: async () => version });
+  let event: BoardEvent = {
+    sequence: 2,
+    eventId: '1'.repeat(32),
+    path: 'cart.ts',
+    version,
+    at: 1,
+    author: 'Sam',
+    assignee: 'Sam',
+    note: 'Queued',
+    state: 'Requested',
+  };
+  const request = vi.fn<BoardBridge['request']>(async () => ({
+    room: 'room',
+    events: [event],
+    team: {
+      central: true,
+      name: 'Sam',
+      role: 'reviewer',
+      project: 'cart',
+      members: [{ name: 'Sam', role: 'reviewer' }],
+    },
+  }));
+  render(
+    <Board
+      initial="cart.ts"
+      workspace="local"
+      bridge={{ request }}
+      files={[]}
+      ask={vi.fn()}
+      go={vi.fn()}
+      back={vi.fn()}
+    />,
+  );
+  await tick();
+  await tick();
+  input('Review note', 'Finished');
+  input('Status', 'Reviewed');
+  expect(screen.getByText('Post update')).toBeEnabled();
+  event = { ...event, eventId: '2'.repeat(32), note: 'Waiting for signoff', state: 'Blocked' };
+  await tick(3000);
+  expect(screen.getByText('Waiting for signoff')).toBeInTheDocument();
+  expect(screen.getByText('Post update')).toBeDisabled();
+  fireEvent.click(screen.getByText('Keep note and reload assignment'));
+  expect(screen.getByLabelText('Review note')).toHaveValue('Finished');
+  expect(screen.getByLabelText('Status')).toHaveValue('Blocked');
+  fireEvent.click(screen.getByText('Post update'));
+  await tick();
+  expect(request).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: 'publish', previous: 2, previousId: event.eventId }),
+  );
+});

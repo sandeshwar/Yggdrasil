@@ -261,3 +261,31 @@ describe('workspace timeline', () => {
     expect(timeline(root, { type: 'timeline' })).toMatchObject({ shallow: true, commits: [] });
   });
 });
+
+describe('Git paths crossing an exclusion', () => {
+  it.each(['A', 'D'] as const)('shows only the visible side of a move as %s', (status) => {
+    git('init', '-q');
+    const visible = 'src/lib.ts',
+      hidden = 'vendor/private.ts';
+    const [from, to] = status === 'A' ? [hidden, visible] : [visible, hidden];
+    write(from, 'export const visibleVersion=1;\n');
+    write('vendor/other.ts', 'other');
+    commit('initial');
+    fs.mkdirSync(path.dirname(path.join(root, to)), { recursive: true });
+    git('mv', from, to);
+    git('mv', 'vendor/other.ts', 'vendor/skipped.ts');
+    commit('move');
+    index.refresh();
+    const summary = review(root, index, { type: 'review' });
+    expect(summary.files).toMatchObject([{ path: visible, status, countPending: true }]);
+    expect(summary.skipped).toBe(1);
+    expect(JSON.stringify(summary)).not.toContain('vendor/');
+    const patch = review(root, index, { type: 'review', path: visible }).patch!;
+    expect([patch.additions, patch.deletions]).toEqual(status === 'A' ? [1, 0] : [0, 1]);
+    expect(() => review(root, index, { type: 'review', path: hidden })).toThrow(/listed/);
+    const history = timeline(root, { type: 'timeline' });
+    expect(history.commits).toMatchObject([{ files: [{ path: visible, boundary: status }] }]);
+    expect(history.skipped).toBe(1);
+    expect(JSON.stringify(history)).not.toContain('vendor/');
+  });
+});

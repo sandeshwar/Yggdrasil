@@ -20,6 +20,7 @@ export function LiveTraces({ bridge, id, capture, clear, importing }: Props) {
   const [visible, reveal] = useState(false);
   const [confirm, ask] = useState(false);
   const [error, fail] = useState('');
+  const [readError, failRead] = useState('');
   const [busy, wait] = useState(false);
   const [errorsOnly, filter] = useState(false);
   const pending = useRef(false);
@@ -32,6 +33,7 @@ export function LiveTraces({ bridge, id, capture, clear, importing }: Props) {
       pending.current = true;
       wait(true);
       fail('');
+      failRead('');
     }
     const current = ++sequence.current;
     try {
@@ -42,6 +44,7 @@ export function LiveTraces({ bridge, id, capture, clear, importing }: Props) {
         capture(traces);
         return;
       }
+      failRead('');
       show(snapshot);
       if (token || !snapshot.endpoint) {
         access(token ?? '');
@@ -53,7 +56,7 @@ export function LiveTraces({ bridge, id, capture, clear, importing }: Props) {
         clear();
       }
     } catch (error) {
-      if (current === sequence.current) fail(message(error));
+      if (current === sequence.current) (foreground ? fail : failRead)(message(error));
     } finally {
       if (foreground && current === sequence.current) {
         pending.current = false;
@@ -143,9 +146,9 @@ export function LiveTraces({ bridge, id, capture, clear, importing }: Props) {
           </p>
         </>
       )}
-      {error && (
+      {(error || readError) && (
         <p role="alert" className="flow-note warning">
-          {error}
+          {error || readError}
         </p>
       )}
       {state && (online || !!state.traces || !!state.rejected) && (

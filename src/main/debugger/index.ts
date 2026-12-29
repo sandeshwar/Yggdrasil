@@ -275,6 +275,7 @@ class Target {
         name: label(frame.functionName) || 'Anonymous',
         depth,
         path: src.path,
+        hash: src.hash,
         line,
         column: columnNumber + 1,
       });
@@ -294,6 +295,8 @@ class Target {
     if (!scopes || !this.state.pause) throw new Error('Choose an indexed stack frame.');
     const frame = this.state.pause.frames[index];
     await indexed(this.project, frame);
+    if (!frame.hash || !matches(this.project, { path: frame.path, hash: frame.hash }))
+      throw new Error('The indexed source no longer matches this paused script.');
     const entries: LocalVariable[] = [];
     let limited = scopes.length > 4;
     for (const scope of scopes.slice(0, 4)) {

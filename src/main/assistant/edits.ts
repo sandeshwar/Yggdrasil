@@ -257,12 +257,7 @@ export function commitBatch(changes: Change[], journal?: EditJournal): Change[] 
   verifyChanges(changes);
   // Single-file Apply and Undo skip journal.begin, but replacing even one
   // pending destination can invalidate the identity required for recovery.
-  if (
-    changes.length === 1 &&
-    journal
-      ?.read()
-      ?.some(({ root, file }) => path.relative(path.join(root, file), changes[0].absolute) === '')
-  )
+  if (changes.length === 1 && journal?.blocks(changes[0].absolute))
     throw new Error('This file awaits recovery. Restart the app and review the pending changes.');
   const targets: Target[] = [];
   let pending = false;

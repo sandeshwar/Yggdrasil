@@ -32,6 +32,7 @@ type Draft = {
   note: string;
   state: ReviewState;
   previous: number;
+  previousId?: string;
   version: string;
 };
 
@@ -75,10 +76,12 @@ export function Board(props: Props) {
     note: '',
     state: active && !old ? active.state : 'Requested',
     previous,
+    previousId: active?.eventId,
     version: version.data ?? '',
   };
   const draft = drafts.get(path) ?? start;
-  const stale = draft.previous !== previous || draft.version !== version.data;
+  const stale =
+    draft.previous !== previous || draft.previousId !== active?.eventId || draft.version !== version.data;
   const full = !team?.central && (snapshot?.events.length ?? 0) >= boardLimit;
   const change = {
     path,
@@ -181,7 +184,9 @@ export function Board(props: Props) {
     generation.current++;
     try {
       const next = await bridge.request(
-        kind === 'publish' ? { workspace, kind, room: room!, previous, change } : { workspace, kind },
+        kind === 'publish'
+          ? { workspace, kind, room: room!, previous: draft.previous, previousId: draft.previousId, change }
+          : { workspace, kind },
       );
       if (kind === 'publish' && next.room === room) {
         discard();

@@ -23,6 +23,7 @@ export type HubBridge = {
 };
 export type ServerBoard = Required<Pick<BoardSnapshot, 'team' | 'events'>> & {
   cursor: number;
+  boardRevision: string;
   unchanged?: boolean;
 };
 export const hubName = (name: unknown): name is string =>

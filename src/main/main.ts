@@ -53,8 +53,13 @@ function emit(channel: string, data: unknown) {
   if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, data);
 }
 const inspector = new NodeDebugger((state) => emit('debug:state', state));
-const feed = new AgentFeed((id) => emit('feed:change', id));
-const telemetry = new TraceReceiver((id) => emit('telemetry:change', id));
+// During open(), subscribers cannot read the receivers. Refresh them once
+// reads are allowed again, only if the same workspace session survives.
+function liveChange(channel: 'feed:change' | 'telemetry:change', id: string) {
+  if (!operation && active?.project.id === id) emit(channel, id);
+}
+const feed = new AgentFeed((id) => liveChange('feed:change', id));
+const telemetry = new TraceReceiver((id) => liveChange('telemetry:change', id));
 let profileSecret: ProfileKey;
 const board = new ReviewBoard();
 const connections = new TeamConnections();
@@ -178,6 +183,7 @@ async function open(id: unknown) {
   if (typeof id !== 'string' || !win || operation) throw new Error('Cannot open workspace now.');
   const owner = win;
   const request = new OpenRequest();
+  const original = active;
   operation = request;
   // A manual refresh creates a replacement worker against the same database.
   // Stop the old listener before it can consume the replacement's change set.
@@ -254,6 +260,10 @@ async function open(id: unknown) {
     request.pending?.close();
     operation = undefined;
     if (resume && active === previous) previous?.status(true);
+    if (original && active === original && win === owner) {
+      liveChange('feed:change', original.project.id);
+      if (original.project.id !== 'demo') liveChange('telemetry:change', original.project.id);
+    }
     if (request.linkedChanged && active && win === owner) {
       emit('project:update', { ...repositories.status(active.status()), linked: { alias: '', total: 0 } });
     }

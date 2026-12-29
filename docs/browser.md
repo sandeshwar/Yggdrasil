@@ -24,6 +24,6 @@ Run `npm run dev:renderer` and open the Vite application in a recent browser sup
 | Build timeout | 180 seconds |
 | Query timeout | 30 seconds |
 
-The picker filters common generated directories, dependency directories and sensitive filenames using [shared exclusions](../src/shared/exclusions.ts). Secrets embedded in ordinary source files can still be indexed. Nested `.gitignore` rules apply when those files are supplied by the browser. A missing dotfile cannot be interpreted. Unreadable ignore files stop the import. Binary data, non-UTF-8 text and unreadable source files are skipped. Folder selection cannot convey shell configuration, Git's global ignore rules or a compiler's view of the project.
+The picker filters common generated directories, dependency directories and sensitive filenames using [shared exclusions](../src/shared/exclusions.ts). Secrets embedded in ordinary source files can still be indexed. Nested `.gitignore` rules apply when those files are supplied by the browser. The browser matches the exact case of the selected paths because folder selection provides no Git or filesystem case settings. A missing dotfile cannot be interpreted. Unreadable ignore files stop the import. Binary data, non-UTF-8 text and unreadable source files are skipped. Folder selection cannot convey shell configuration, Git's global ignore rules or a compiler's view of the project.
 
 If a project exceeds browser limits, open a smaller source directory or use the desktop application. Selecting a subtree can hide configuration and imports outside that subtree.

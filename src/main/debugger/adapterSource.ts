@@ -77,6 +77,7 @@ export async function stack(project: Project, adapter: Adapter, reply: Body, cur
       frames.push({
         depth,
         path,
+        hash: hashes.get(path),
         line: row.line,
         column: validLine(row.column) ? row.column : 1,
         name: label(row.name) || 'Anonymous',

@@ -45,6 +45,21 @@ describe('Auri isolated verification', () => {
     expect(result.before.message).toBe('Assertion 2 failed.');
     expect(result.after).toMatchObject({ status: 'passed', message: '1 assertion passed.' });
   });
+  it.each(['path', 'events', 'node:path', 'node:events'])(
+    'does not substitute a linked module for the built-in %s',
+    async (specifier) => {
+      const caller = "import {price} from '" + specifier + "'; export const total = price(4)";
+      const result = await compareVersions({
+        files: [file, { path: 'r0/order.ts', before: caller, after: caller }],
+        probe: "import {total} from 'r0/order'; assert(total === 16);",
+        packages: { [specifier.replace(/^node:/, '')]: file.path },
+      });
+      for (const outcome of [result.before, result.after]) {
+        expect(outcome.status).toBe('error');
+        expect(outcome.message).toMatch(/built-in/);
+      }
+    },
+  );
   it('reproduces the failure through a caller and two unchanged modules', async () => {
     const caller = "import {price} from '@acme/lib'; export function total(qty:number){return price(qty)+1}";
     const entry = "export {price} from './price.js';";

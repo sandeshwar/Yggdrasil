@@ -69,7 +69,7 @@ describe('JavaScript family', () => {
     expect(result.imports).toEqual([
       { specifier: './state', line: 1, typeOnly: true },
       { specifier: './all', line: 2 },
-      { specifier: './model', line: 4 },
+      { specifier: './model', line: 4, member: 'require' },
       { specifier: './boot', line: 5 },
       { specifier: './types', line: 7, typeOnly: true },
     ]);
@@ -282,7 +282,7 @@ describe('accuracy and bounded input handling', () => {
         'require("./real");',
       ].join('\n'),
     );
-    expect(result.imports).toEqual([{ specifier: './real', line: 6 }]);
+    expect(result.imports).toEqual([{ specifier: './real', line: 6, member: 'require' }]);
   });
 
   it('supports exact alias precedence, inherited JSONC configuration and ignores cycles', () => {

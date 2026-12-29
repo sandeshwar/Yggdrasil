@@ -1,6 +1,6 @@
 import type { ZoomLevel } from './map/SemanticMap';
 import type { Filter } from './map/filters';
-import type { Graph } from '../shared/platform';
+import type { Graph, Workspace } from '../shared/platform';
 import type { View } from './ui';
 
 export type Location = {
@@ -27,11 +27,34 @@ export type Location = {
   folder?: string;
 };
 export type Navigation = { entries: Location[]; cursor: number };
-type Action = { move: number } | { to: Partial<Location>; replace?: boolean };
+type Action = { reindex: Workspace } | { move: number } | { to: Partial<Location>; replace?: boolean };
 export function initial(path: string): Navigation {
   return { entries: [{ path, view: 'Map', line: 1, root: path, depth: 1 }], cursor: 0 };
 }
 export function navigate(state: Navigation, action: Action): Navigation {
+  if ('reindex' in action) {
+    // Every route contains a graph from the previous index, including those
+    // reachable only through Back or Forward. Fall back to the live map scope.
+    const { entry, changes } = action.reindex;
+    const removed = new Set(changes?.removed);
+    const entries = state.entries.map((row) => {
+      if (!row.path || !entry || removed.has(row.path)) {
+        const path = entry ?? '';
+        return {
+          ...row,
+          path,
+          root: path,
+          line: 1,
+          zoom: undefined,
+          comparison: undefined,
+          route: undefined,
+        };
+      }
+      const root = row.root && removed.has(row.root) ? row.path : row.root;
+      return row.route || root !== row.root ? { ...row, root, route: undefined } : row;
+    });
+    return { ...state, entries };
+  }
   if ('move' in action)
     return { ...state, cursor: Math.max(0, Math.min(state.cursor + action.move, state.entries.length - 1)) };
   const current = state.entries[state.cursor];

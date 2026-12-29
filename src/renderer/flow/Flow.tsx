@@ -14,12 +14,11 @@ import type { Entity, KnowledgeQuery, KnowledgeResult, Relation } from '../../sh
 import { focused } from '../../shared/knowledge/focus';
 import type { Workspace } from '../../shared/platform';
 import { api, base, download, type Go, number, Pending, useQuery } from '../ui';
-import { Recorded, recordedActive, suspendTrace } from './Recorded';
+import { Recorded, recordedActive } from './Recorded';
+import { activeValues, suspendTrace } from './captures';
 import { DataFlow } from './DataFlow';
 import './flow.css';
 import { LiveDebugger } from '../debugger/LiveDebugger';
-
-const activeValues = new WeakSet<object>();
 
 interface Props {
   detail: { path: string; language?: string };

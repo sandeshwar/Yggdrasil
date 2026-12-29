@@ -205,6 +205,7 @@ function RouteList({ paths, go, onMap }: { paths: string[]; go: Go; onMap?: () =
 }
 
 export function Impact({
+  citation,
   line,
   workspace,
   excludeTypes,
@@ -216,6 +217,7 @@ export function Impact({
   onMap,
 }: {
   detail: Detail;
+  citation?: number;
   line: number;
   workspace: Workspace;
   excludeTypes: boolean;
@@ -345,7 +347,7 @@ export function Impact({
         </div>
       </details>
       {['JavaScript', 'TypeScript', 'Python'].includes(detail.language) && (
-        <Removal path={path} line={line} go={go} />
+        <Removal path={path} citation={citation} line={line} go={go} />
       )}
       {data.cycle.length ? (
         <>
@@ -567,6 +569,7 @@ export function History({ path, go, copy }: { path: string; go: Go; copy: (s: st
           <div>
             <h3 className="wrap">{c.shallowSnapshot ? 'Snapshot at the history boundary' : c.subject}</h3>
             <small>
+              {c.deleted && 'File deleted · '}
               {c.shallowSnapshot ? 'This commit may not have changed the file' : c.author}
               {' · '}
               {new Date(c.date).toLocaleString()}

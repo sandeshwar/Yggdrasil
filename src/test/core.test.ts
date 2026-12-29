@@ -307,3 +307,69 @@ it('does not combine a stale indexed manifest with newly written content during 
   expect(current.reused).toBe(0);
   expect(current.frameworks?.map((row) => row.name)).toContain('Vue');
 });
+
+it('keeps require, import and named package directory entries distinct across cached relinks', () => {
+  write('lib/package.json', '{"name":"mylib"}');
+  write('lib/index.js', '');
+  write('dual/package.json', '{"name":"dual","exports":{"import":"./esm.mjs","require":"./common.cjs"}}');
+  write('dual/esm.mjs', '');
+  write('dual/common.cjs', '');
+  write(
+    'user.ts',
+    "import 'dual';\nrequire('dual');\nimport other = require('dual');\nimport('dual');\nrequire('mylib');\nrequire('./lib');",
+  );
+  const targets = () => index.detail('user.ts').imports.map((dep) => dep.target);
+  const dual = ['dual/esm.mjs', 'dual/common.cjs', 'dual/common.cjs', 'dual/esm.mjs'];
+  index.refresh();
+  expect(targets()).toEqual([...dual, 'lib/index.js', 'lib/index.js']);
+  index.close();
+  index = new WorkspaceIndex(root, cache);
+  write('lib.js', '');
+  expect(index.refresh().reused).toBe(6);
+  expect(targets()).toEqual([...dual, 'lib/index.js', 'lib.js']);
+  expect(index.neighbors('dual/common.cjs', 'in', 10)).toEqual(['user.ts']);
+  fs.unlinkSync(path.join(root, 'lib.js'));
+  index.refresh();
+  expect(targets()).toEqual([...dual, 'lib/index.js', 'lib/index.js']);
+});
+
+it('matches short Unicode file and symbol queries across the trigram threshold', () => {
+  write('Äpfel.ts', 'export function Äpfel(){}');
+  index.refresh();
+  for (const mode of ['files', 'symbols'] as const) {
+    for (const term of ['ä', 'äp', 'äpf'])
+      expect(index.search(mode, term, 10).map((h) => h.path)).toEqual(['Äpfel.ts']);
+    expect(index.search(mode, '%', 10)).toEqual([]);
+  }
+});
+
+it('invalidates derived paths and semantic vectors after another writer commits a rename', () => {
+  write('old.ts', 'export function calculateMortgagePayment(){}');
+  index.refresh();
+  expect(index.popular()).toContain('old.ts');
+  expect(index.semantic('mortgage').hits[0].path).toBe('old.ts');
+  const other = new WorkspaceIndex(root, cache);
+  try {
+    fs.renameSync(path.join(root, 'old.ts'), path.join(root, 'new.ts'));
+    const fresh = other.refresh();
+    expect(index.refresh(undefined, undefined, ['new.ts', 'old.ts']).updated).toBe(fresh.updated);
+    expect(index.popular()).toEqual(['new.ts']);
+    expect(index.semantic('mortgage').hits.map((hit) => hit.path)).toEqual(['new.ts']);
+  } finally {
+    other.close();
+  }
+});
+
+it('keeps generation-bound memory available through an idle full reconciliation', () => {
+  write('file.ts', 'export const answer = 42');
+  const generation = index.refresh().updated;
+  const recall = { type: 'recall', workspace: 'repo', generation } as const;
+  const draft = { title: 'answer', note: 'constant', refs: [{ path: 'file.ts', line: 1 }] };
+  index.recall({ ...recall, action: 'save', draft });
+  expect(index.refresh(undefined, undefined, []).updated).toBe(generation);
+  expect(index.recall({ ...recall, scope: 'cases', action: 'list' })).toEqual([]);
+  expect(index.recall({ ...recall, action: 'save', draft })).toHaveLength(2);
+  write('file.ts', 'export const answer = 43');
+  index.refresh(undefined, undefined, []);
+  expect(() => index.recall({ ...recall, action: 'save', draft })).toThrow(/index changed/);
+});

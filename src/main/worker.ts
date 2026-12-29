@@ -147,10 +147,11 @@ port.on(
           port.postMessage({ id });
           return;
         }
+        const generation = index.incremental.generation;
         const summary = index.refresh(hints ? () => {} : report, cancelled, hints);
         const changes = index.incremental.changes;
         if (!hints) entry = index.hubs(1)[0] ?? index.firstPaths(1)[0] ?? null;
-        else if (changes) {
+        else if (summary.updated !== generation) {
           try {
             if (entry) index.language(entry);
             else entry = index.firstPaths(1)[0] ?? null;
@@ -161,7 +162,10 @@ port.on(
         port.postMessage({
           id,
           monitor: monitor?.state(),
-          result: hints && !changes ? undefined : { summary, entry, ...(changes ? { changes } : {}) },
+          result:
+            hints && summary.updated === generation
+              ? undefined
+              : { summary, entry, ...(changes ? { changes } : {}) },
         });
       }
     } catch (e) {

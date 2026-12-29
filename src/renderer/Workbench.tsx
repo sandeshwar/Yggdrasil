@@ -1,8 +1,9 @@
+import { selectCallTree } from './flow/captures';
 import { TraceIndicator } from './flow/TraceIndicator';
 import { WatchControl } from './WatchControl';
 import { useRecording, clearRecording } from './assistant/recording';
 import { AuriDock, useAuri, type AuriFocus } from './assistant/Dock';
-import { useState, useEffect, useRef, useMemo, useReducer, Suspense, lazy } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, useReducer, Suspense, lazy } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -111,17 +112,18 @@ export function Workbench({
     });
   }
   const compareReview = (base: string, head: string) => openReview('changes', { base, head });
-  useEffect(() => {
-    if (!workspace.changes) return;
-    const { added, modified, removed, total } = workspace.changes;
+  const indexed = useRef(workspace);
+  useLayoutEffect(() => {
+    if (indexed.current === workspace) return;
+    indexed.current = workspace;
+    dispatch({ reindex: workspace });
+    const { changes, entry } = workspace;
+    const incomplete =
+      !changes || changes.total > changes.added.length + changes.modified.length + changes.removed.length;
     let current = true;
-    if (
-      total > added.length + modified.length + removed.length &&
-      path &&
-      workspace.entry &&
-      !removed.includes(path)
-    ) {
-      // The selected file may be outside a large rename's bounded sample.
+    if (incomplete && path && entry && !changes?.removed.includes(path)) {
+      // A revision can omit the delta or include only a bounded sample.
+      // Keep the selection unless the index confirms the file disappeared.
       api()
         .query({ type: 'detail', path })
         .catch((e) => {
@@ -133,8 +135,8 @@ export function Workbench({
             dispatch({
               replace: true,
               to: {
-                path: workspace.entry!,
-                root: workspace.entry,
+                path: entry,
+                root: entry,
                 line: 1,
                 route: undefined,
                 zoom: undefined,
@@ -143,16 +145,6 @@ export function Workbench({
             });
         });
     }
-    const replaced = !path || !workspace.entry || removed.includes(path);
-    const next = replaced ? (workspace.entry ?? '') : path;
-    dispatch({
-      replace: true,
-      to: {
-        ...(replaced ? { path: next, line: 1, zoom: undefined, comparison: undefined } : {}),
-        root: replaced || (root && removed.includes(root)) ? next : root,
-        route: undefined,
-      },
-    });
     return () => {
       current = false;
     };
@@ -314,6 +306,14 @@ export function Workbench({
     });
     if (window.innerWidth < 930) showLeft(false);
     if (window.innerWidth < 760) showRight(false);
+  };
+  // An explicit citation can target the already mounted file and line after
+  // the user has changed the Flow tab or picked another symbol in Impact.
+  const [citation, refocus] = useReducer((n: number) => n + 1, 0);
+  const followCitation: Go = (file, next, at) => {
+    if (next === 'Flow') selectCallTree(workspace);
+    if (next === 'Flow' || (next === 'Impact' && at !== undefined)) refocus();
+    go(file, next, at);
   };
   function move(step: number) {
     dispatch({ move: step });
@@ -614,6 +614,7 @@ export function Workbench({
                             desktop={desktop}
                             onInspect={(path, line) => auri.open({ path, line, task: 'Review' })}
                             initialRange={current.reviewRange}
+                            onRangeChange={(reviewRange) => dispatch({ replace: true, to: { reviewRange } })}
                             go={go}
                             workspace={workspace}
                             onAnalyze={(file, base, head) =>
@@ -660,7 +661,7 @@ export function Workbench({
                           <Flow
                             ask={(path, line, incident) => auri.open({ path, line, task: 'Debug', incident })}
                             workspace={workspace}
-                            key={path}
+                            key={path + '\0' + citation}
                             detail={detail.data ?? { path }}
                             line={line}
                             go={go}
@@ -686,6 +687,7 @@ export function Workbench({
                   ) : view === 'Impact' ? (
                     detail.data ? (
                       <Impact
+                        citation={citation}
                         line={line}
                         key={path}
                         workspace={workspace}
@@ -747,7 +749,13 @@ export function Workbench({
                 </aside>
               ))}
             {auri.target && (
-              <AuriDock state={auri} workspace={workspace} go={go} refresh={refresh} stackText={stackText} />
+              <AuriDock
+                state={auri}
+                workspace={workspace}
+                go={followCitation}
+                refresh={refresh}
+                stackText={stackText}
+              />
             )}
           </>
         )}

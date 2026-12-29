@@ -242,7 +242,11 @@ function Chart({
           {current.files.slice(0, rows).map((f) => (
             <button className="tl-path" key={f.path} onClick={() => open(f.path)} title={f.path}>
               <span className="clip">{f.path}</span>
-              {f.binary ? (
+              {f.boundary ? (
+                <span title="Moved across an exclusion. Line counts unavailable.">
+                  {f.boundary === 'A' ? 'Added' : 'Deleted'}
+                </span>
+              ) : f.binary ? (
                 <span>Binary</span>
               ) : (
                 <span className="pr-counts">

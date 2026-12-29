@@ -417,3 +417,82 @@ test(
     }
   },
 );
+
+test('history distinguishes a deleted snapshot from an unreadable blob at a restored path', async (t) => {
+  const { create, root, write } = fixture(t);
+  const git = (...args) =>
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args],
+      { cwd: root, stdio: 'pipe' },
+    );
+  git('init', '-q');
+  const file = 'Ä [item].ts';
+  for (const name of ['binary', 'delete', 'restore']) {
+    if (name === 'delete') git('rm', '--', file);
+    else write(file, name === 'restore' ? 'restored\n' : 'bad\0bytes');
+    git('add', '--all');
+    git('commit', '-qm', name);
+  }
+  const worker = create();
+  await worker.load();
+  const [restored, removed, binary] = await worker.query({ type: 'history', path: file });
+  assert.equal(removed.deleted, true);
+  const compare = (revision) => worker.query({ type: 'compare', path: file, revision });
+  assert.equal((await compare(removed.hash)).additions, 1);
+  assert.equal((await compare(restored.hash)).additions, 0);
+  await assert.rejects(compare(binary.hash), /unavailable/);
+});
+
+test(
+  'monitor publishes warning transitions and foreign commits while preserving idle generation pins',
+  { timeout: 60000 },
+  async (t) => {
+    const { create, root, write } = fixture(t);
+    write('app.ts', 'export const answer=42');
+    const events = [];
+    let reconciling = false;
+    const worker = create(undefined, (status) => {
+      if (status.updating) reconciling = true;
+      else if (reconciling) {
+        events.push(status);
+        reconciling = false;
+      }
+    });
+    const first = await worker.load();
+    const wait = (check) =>
+      t.waitFor(() => assert.ok(check(), JSON.stringify(events)), { timeout: 12000, interval: 50 });
+    const pauseResume = async () => {
+      events.length = 0;
+      worker.status(false);
+      worker.status(true);
+      await wait(() => events.length > 0);
+    };
+    await pauseResume();
+    assert.equal(events[0].workspace, undefined);
+    const recall = { type: 'recall', workspace: 'test', generation: first.summary.updated };
+    await worker.query({
+      ...recall,
+      action: 'save',
+      draft: { title: 'Test', note: 'Answer', refs: [{ path: 'app.ts', line: 1 }] },
+    });
+    assert.deepEqual(await worker.query({ ...recall, scope: 'cases', action: 'list' }), []);
+    fs.mkdirSync(path.join(root, 'broken'));
+    write('broken/.gitignore', '\0');
+    await wait(() => events.some((e) => e.workspace?.summary.warnings.length));
+    await pauseResume();
+    assert.equal(events[0].workspace, undefined);
+    fs.unlinkSync(path.join(root, 'broken/.gitignore'));
+    await wait(() => events.some((e) => e.workspace?.summary.warnings.length === 0));
+    worker.status(false);
+    fs.renameSync(path.join(root, 'app.ts'), path.join(root, 'renamed.ts'));
+    const fresh = await create().load();
+    events.length = 0;
+    worker.status(true);
+    await wait(() =>
+      events.some(
+        (e) => e.workspace?.summary.updated === fresh.summary.updated && e.workspace.entry === 'renamed.ts',
+      ),
+    );
+  },
+);

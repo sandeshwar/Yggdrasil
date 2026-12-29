@@ -90,31 +90,37 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
     }
   }
 
-  function findEntry(base: string, subpath = '') {
+  function findEntry(base: string, loader: string, subpath?: string) {
     const pkg = manifests.get(base);
     if (pkg) {
       const key = subpath ? './' + subpath : '.';
       const exported = record(pkg.exports)?.[key] ?? (subpath ? undefined : pkg.exports);
       const conditions = record(exported);
-      const options = [
-        exported,
-        conditions?.import,
-        conditions?.default,
-        conditions?.require,
-        conditions?.types,
-      ];
-      if (!subpath) options.push(pkg.source, pkg.module, pkg.main, pkg.types);
+      // A condition map is ordered. Neither loader can use the other's branch.
+      const selected =
+        conditions && Object.keys(conditions).find((key) => key === loader || key === 'default');
+      const options = [selected ? conditions?.[selected] : exported, conditions?.types];
+      if (!subpath) {
+        if (loader === 'require') options.push(pkg.main, pkg.source, pkg.types);
+        else options.push(pkg.source, pkg.module, pkg.main, pkg.types);
+      }
       for (const entry of options) {
         if (!bounded(entry)) continue;
         const match = findFile(path.join(base, entry));
         if (match) return match;
       }
     }
-    const dir = path.join(base, subpath);
-    return findFile(dir) ?? findFile(path.join(dir, 'index')) ?? findFile(path.join(dir, 'src/index'));
+    // An empty package subpath already identifies a directory. A sibling
+    // with the same basename is only eligible for a path-based lookup.
+    const dir = path.join(base, subpath ?? '');
+    return (
+      (subpath === '' ? undefined : findFile(dir)) ??
+      findFile(path.join(dir, 'index')) ??
+      findFile(path.join(dir, 'src/index'))
+    );
   }
 
-  function findAlias(from: string, id: string) {
+  function findAlias(from: string, id: string, loader: string) {
     for (const dir of ancestors(from)) {
       let current =
         configs.get(path.join(dir, 'tsconfig.json')) ?? configs.get(path.join(dir, 'jsconfig.json'));
@@ -130,29 +136,30 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
       }
       if (aliases) {
         for (const entry of aliasMatch(aliases, id) ?? []) {
-          const file = findEntry(path.join(base ?? aliases.directory, entry));
+          const file = findEntry(path.join(base ?? aliases.directory, entry), loader);
           if (file) return file;
         }
       }
-      if (base) return findEntry(path.join(base, id));
+      if (base) return findEntry(path.join(base, id), loader);
       break;
     }
   }
 
-  return (from: string, raw: string) => {
+  return (from: string, raw: string, member?: string) => {
+    const loader = member === 'require' ? 'require' : 'import';
     const id = raw.split('?')[0];
     if (!id || id.startsWith('/') || id.includes(':') || id.includes('\\')) return;
     if (id.startsWith('./') || id.startsWith('../') || id === '.' || id === '..') {
       const file = path.join(path.dirname(from), id);
-      return findFile(file) ?? findEntry(file);
+      return findFile(file) ?? findEntry(file, loader);
     }
     if (configs.size) {
-      const file = findAlias(from, id);
+      const file = findAlias(from, id, loader);
       if (file) return file;
     }
     const parts = id.split('/');
     const name = parts.splice(0, id.startsWith('@') ? 2 : 1).join('/');
     const pkg = packages.get(name);
-    if (pkg !== undefined) return findEntry(pkg, parts.join('/'));
+    if (pkg !== undefined) return findEntry(pkg, loader, parts.join('/'));
   };
 }

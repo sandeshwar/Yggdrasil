@@ -103,9 +103,13 @@ function analyze(file: string, source: string): Analysis {
       module = node.arguments[0];
     else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) module = node.argument.literal;
     if (module && ts.isStringLiteralLike(module)) {
+      // Preserve the loader as a resolver hint through cached relinks.
+      const requireCall =
+        ts.isImportEqualsDeclaration(node) || (ts.isCallExpression(node) && ts.isIdentifier(node.expression));
       result.imports.push({
         specifier: module.text,
         line: lineOf(module),
+        ...(requireCall ? { member: 'require' } : {}),
         ...(typeOnly(node) ? { typeOnly: true } : {}),
       });
     }

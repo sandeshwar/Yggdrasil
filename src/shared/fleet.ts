@@ -16,7 +16,14 @@ export type FleetResponse =
   | LinkedImpact
   | { kind: 'matches'; hits: FleetHit[]; partial: string[] }
   | { kind: 'entries'; entries: Entry[] }
-  | { kind: 'links'; saved: number; cachedBytes?: number; repos: RepoInfo[]; cancelled?: boolean };
+  | {
+      kind: 'links';
+      saved: number;
+      cachedBytes?: number;
+      warning?: string;
+      repos: RepoInfo[];
+      cancelled?: boolean;
+    };
 export interface FleetBridge {
   request(req: FleetRequest): Promise<FleetResponse>;
 }

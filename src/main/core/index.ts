@@ -43,6 +43,7 @@ export class WorkspaceIndex {
       this.noteKey = protectNotes(this.db, this.root, key);
       if (dbPath !== ':memory:') this.cacheCompiler = compilerCache(this.db);
       this.db.function('symbol_path_rank', { deterministic: true }, (file) => symbolPathRank(String(file)));
+      this.db.function('unicode_lower', { deterministic: true }, (text) => String(text).toLowerCase());
       this.info = this.db.prepare('SELECT path, language, lines, bytes, stamp FROM files WHERE path=?');
       this.incoming = this.db.prepare(
         'SELECT DISTINCT src AS path FROM dependencies WHERE target=? AND (?=0 OR type_only=0) ORDER BY src LIMIT ?',
@@ -74,11 +75,12 @@ export class WorkspaceIndex {
     cancelled: () => boolean = () => false,
     hints?: string[],
   ): Summary {
+    const generation = this.incremental.generation;
     const summary = scan(this.db, this.root, progress, cancelled, this.incremental, hints);
     const changes = this.incremental.changes;
     if (this.cacheCompiler && changes && (changes.removed.length || changes.total > 256))
       clearCompilerCache(this.db);
-    if (!hints || this.incremental.changes) {
+    if (!hints || summary.updated !== generation) {
       this.meanings = undefined;
       this.latestChanges = this.incremental.changes;
       this.top = undefined;

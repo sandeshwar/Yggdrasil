@@ -1,5 +1,7 @@
 import { afterEach, it, expect, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { IndexRevision } from '../renderer/ui';
+import { SavedLinks } from '../renderer/systems/Repositories';
 import { Systems } from '../renderer/systems/Systems';
 import { captures } from '../renderer/flow/captures';
 import type { IndexStatus, Workspace } from '../shared/platform';
@@ -69,9 +71,15 @@ async function setup() {
   });
   const go = vi.fn(),
     ask = vi.fn();
-  render(<Systems {...{ workspace, go, ask }} />);
+  const show = (revision: number) => (
+    <IndexRevision.Provider value={revision}>
+      <Systems {...{ workspace, go, ask }} />
+    </IndexRevision.Provider>
+  );
+  const view = render(show(1));
+  const reindex = (revision: number) => view.rerender(show(revision));
   await screen.findByText('2 repositories', { exact: false });
-  return { go, ask, request, source, query, workspace, notify };
+  return { go, ask, request, source, query, workspace, notify, reindex };
 }
 async function click(name: string) {
   fireEvent.click(await screen.findByText(name, { selector: 'button' }));
@@ -205,3 +213,103 @@ it('refreshes linked contracts only when included and preserves the filter acros
   await waitFor(() => expect(scans()).toBe(original + 2));
   expect(((await screen.findByLabelText('Filter systems')) as HTMLInputElement).value).toBe('orders');
 }, 15000);
+
+it.each(['r0', 'r1'])('invalidates the selected HTTP handler when %s moves or removes it', async (repo) => {
+  const { workspace, query, source, reindex, notify, go, ask } = await setup();
+  const parent: RecordedSpan = {
+    id: 'p',
+    name: 'checkout',
+    service: 'web',
+    status: 'OK',
+    start: 0n,
+    duration: 55n,
+    depth: 0,
+  };
+  const child: RecordedSpan = {
+    ...parent,
+    id: 'c',
+    parent: 'p',
+    service: 'api',
+    name: 'GET /orders/3',
+    depth: 1,
+  };
+  captures.set(workspace, {
+    traces: [{ id: 'trace', start: 0n, duration: 55n, spans: [parent, child], missing: 0, errors: 0 }],
+    index: 0,
+    selected: 'p',
+    active: false,
+    offset: 0,
+    filename: 'billing.json',
+    service: '',
+  });
+  await click('Requests');
+  let line = 1;
+  const path = 'src/cart.ts';
+  const lines = () => (line === 1 ? ['original handler'] : ['unrelated code', 'moved handler']);
+  source.mockImplementation(async () => lines());
+  query.mockImplementation(async ({ type }) =>
+    type === 'systems'
+      ? {
+          nodes: line
+            ? [{ kind: 'route', id: 0, label: '/orders/:id', repo, path, line, method: 'GET' }]
+            : [],
+          links: [],
+          files: 1,
+        }
+      : lines(),
+  );
+  await click('Find HTTP handlers');
+  await click(repo + ' / ' + path + ' · L1 · /orders/:id');
+  expect(await screen.findByLabelText('System source preview')).toHaveTextContent('original handler');
+  const refresh = (revision: number) => (repo === 'r0' ? reindex(revision) : notify());
+  line = 2;
+  refresh(2);
+  expect(screen.queryByLabelText('System evidence')).toBeNull();
+  await click(repo + ' / ' + path + ' · L2 · /orders/:id');
+  const preview = await screen.findByLabelText('System source preview');
+  expect(preview.querySelector('[data-focus="true"]')).toHaveTextContent('moved handler');
+  if (repo === 'r0') {
+    await click('Open source');
+    await click('Ask Auri');
+    expect(go).toHaveBeenCalledWith(path, 'Source', 2);
+    expect(ask).toHaveBeenCalledWith(path, 2);
+  } else {
+    await click('Inspect with Auri');
+    expect(ask).toHaveBeenCalledWith('index.ts', 1, { repo, path, line: 2 });
+  }
+  line = 0;
+  refresh(3);
+  await screen.findByText(/0 inferred handler/);
+  expect(screen.queryByLabelText('System evidence')).toBeNull();
+});
+
+it('keeps restored links usable and reports unavailable cache accounting separately', async () => {
+  const primary = { alias: 'r0', name: 'web', files: 1 };
+  const restored = [primary, { alias: 'r1', name: 'orders', files: 2 }];
+  const update = vi.fn();
+  const request = async (req: FleetRequest) => ({
+    kind: 'links' as const,
+    saved: 1,
+    repos: req.kind === 'saved' ? [primary] : restored,
+    warning: req.kind === 'saved' ? 'Initial cache unavailable' : 'Could not measure linked indexes.',
+  });
+  await act(async () => {
+    render(
+      <SavedLinks
+        bridge={{ request }}
+        busy={false}
+        setBusy={vi.fn()}
+        repos={[primary]}
+        id="main"
+        update={update}
+      />,
+    );
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent('Initial cache unavailable');
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen 1 saved link' }));
+  });
+  expect(screen.getByRole('status')).toHaveTextContent('Reopened saved repositories.');
+  expect(screen.getByRole('alert')).toHaveTextContent('Could not measure linked indexes.');
+  expect(update).toHaveBeenCalledWith(restored);
+});

@@ -11,22 +11,24 @@ export function FeedIndicator({ id, open }: { id: string; open: () => void }) {
   useEffect(() => {
     const bridge = api().feed;
     if (!bridge) return;
-    let current = true;
-    const refresh = () =>
+    let sequence = 0;
+    const refresh = () => {
+      const current = ++sequence;
       bridge.request({ workspace: id, kind: 'status' }).then(
         (data) => {
-          if (current) set(data.endpoint ? data.total : undefined);
+          if (current === sequence) set(data.endpoint ? data.total : undefined);
         },
         () => {
-          if (current) set(undefined);
+          if (current === sequence) set(undefined);
         },
       );
+    };
     refresh();
     const off = bridge.onChange((key) => {
       if (key === id) refresh();
     });
     return () => {
-      current = false;
+      sequence++;
       off();
     };
   }, [id]);
@@ -55,6 +57,7 @@ export function Live({
   const [credential, issue] = useState<FeedSnapshot['credential']>();
   const [busy, wait] = useState(false);
   const [error, fail] = useState('');
+  const [readError, failRead] = useState('');
   const [who, filter] = useState('');
   const [failed, errorsOnly] = useState(false);
   const [frozen, pause] = useState<LogEvent[]>();
@@ -71,11 +74,13 @@ export function Live({
       wait(true);
       working.current = true;
       fail('');
+      failRead('');
     }
     const token = ++seq.current;
     try {
       const { credential: access, ...data } = await bridge.request({ ...action, workspace: id });
       if (seq.current !== token) return;
+      failRead('');
       set(data);
       if (access) {
         issue(access);
@@ -89,7 +94,7 @@ export function Live({
         ask(false);
       }
     } catch (e) {
-      if (seq.current === token) fail(message(e));
+      if (seq.current === token) (modifying ? fail : failRead)(message(e));
     } finally {
       if (modifying) {
         working.current = false;
@@ -112,7 +117,9 @@ export function Live({
     frozen ??
     [...(state?.events ?? []), ...(include ? (recorded?.events ?? []) : [])].sort((a, b) => a.time - b.time);
   const stats = summarize(events);
-  const actors = Array.from(new Set(events.map((e) => e.actor)));
+  // Keep the selected agent visible even after its last event leaves the ring.
+  const actors = new Set(events.map((e) => e.actor));
+  if (who) actors.add(who);
   const shown = events
     .filter(
       (e) =>
@@ -232,9 +239,9 @@ export function Live({
           </details>
         </section>
       )}
-      {error && (
+      {(error || readError) && (
         <p className="warning" role="alert">
-          {error}
+          {error || readError}
         </p>
       )}
       {state?.agents.length ? (
@@ -326,7 +333,7 @@ export function Live({
           Show agent
           <select value={who} onChange={(e) => filter(e.target.value)}>
             <option value="">All agents</option>
-            {actors.map((a) => (
+            {[...actors].map((a) => (
               <option key={a}>{a}</option>
             ))}
           </select>

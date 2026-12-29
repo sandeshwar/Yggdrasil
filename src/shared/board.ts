@@ -14,10 +14,10 @@ export type ReviewNote = {
   state: ReviewState;
   note: string;
 };
-export type BoardEvent = ReviewNote & { at: number; sequence: number; proof?: string };
+export type BoardEvent = ReviewNote & { at: number; sequence: number; eventId?: string; proof?: string };
 export type BoardRequest = { workspace: string } & (
   | { kind: 'service' | 'read' | 'connect' | 'managed' | 'leave' }
-  | { kind: 'publish'; room: string; previous: number; change: ReviewNote }
+  | { kind: 'publish'; room: string; previous: number; previousId?: string; change: ReviewNote }
 );
 export type BoardSnapshot = { room?: string; name?: string; team?: TeamAccess; events: BoardEvent[] };
 export interface BoardBridge {

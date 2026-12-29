@@ -87,7 +87,8 @@ export async function* sources({ files }: Selection) {
             total += config.size;
             if (total > MAX_TOTAL) throw new Error('Workspace exceeds 32 MiB. ' + advice);
             try {
-              rules = [...rules, { dir, matcher: ignore().add(await read(config)) }];
+              // The picker exposes exact relative names, without Git or volume settings.
+              rules = [...rules, { dir, matcher: ignore({ ignoreCase: false }).add(await read(config)) }];
             } catch {
               throw new Error('Cannot read ' + dir + '.gitignore. Check folder permissions and encoding.');
             }

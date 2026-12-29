@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import ignore, { type Ignore } from 'ignore';
+import { reader } from '../analysis/gitReader.js';
 
 import { MAX_BYTES, EXCLUDED_DIRS, EXCLUDED_FILE } from '../../shared/exclusions.js';
 
@@ -79,6 +80,20 @@ function ignored(rules: Rule[], file: string) {
   return false;
 }
 
+function ignoreCaseFor(root: string, dir: string) {
+  try {
+    return (
+      reader(root)(['config', '--bool', '--get', 'core.ignorecase'], 'No case setting').trim() === 'true'
+    );
+  } catch {
+    // Git is optional. Probe the existing ignore file without creating a file.
+    const alt = fs.lstatSync(path.join(root, dir, '.GITIGNORE'), { throwIfNoEntry: false });
+    if (!alt) return false;
+    const actual = fs.lstatSync(path.join(root, dir, '.gitignore'));
+    return actual.dev === alt.dev && actual.ino === alt.ino;
+  }
+}
+
 export function* discover(
   root: string,
   stats: ScanStats,
@@ -86,6 +101,7 @@ export function* discover(
   visit?: (directory: string) => void,
 ): Generator<Candidate> {
   const stack: { dir: string; rules: Rule[] }[] = [{ dir: '', rules: [] }];
+  let ignoreCase: boolean | undefined;
   while (stack.length) {
     check();
     let { dir, rules } = stack.pop()!;
@@ -103,7 +119,8 @@ export function* discover(
     if (entries.some((entry) => entry.name === '.gitignore')) {
       try {
         const config = readText(root, dir + '.gitignore');
-        rules = [...rules, { dir, matcher: ignore().add(config) }];
+        ignoreCase ??= ignoreCaseFor(root, dir);
+        rules = [...rules, { dir, matcher: ignore({ ignoreCase }).add(config) }];
       } catch {
         // Fail closed. A broken ignore file must not accidentally expose ignored material.
         stats.skipped++;

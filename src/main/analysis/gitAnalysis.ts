@@ -246,23 +246,46 @@ export function history(root: string, file: string): Change[] {
       '--no-notes',
       '-n',
       '40',
-      '--format=%H%x00%P%x00%an%x00%aI%x00%s',
+      '--format=%x00%H%x00%P%x00%an%x00%aI%x00%s',
+      '--name-status',
+      '--no-renames',
+      '--relative',
+      '-z',
       '--',
       file,
     ]);
-    return log
-      .trimEnd()
-      .split('\n')
-      .filter(Boolean)
-      .map((row) => {
-        const [hash, parents, author, date, subject] = row.split('\0');
-        // Git treats a shallow boundary as a root, so it reports every file
-        // present there even if the commit only touched an unrelated path.
-        if (shallow === 'true' && !parents) {
-          return { hash, author: '', date, subject: '', shallowSnapshot: true };
-        }
-        return { hash, author, date, subject: subject?.slice(0, 400) ?? '' };
-      });
+    // A deletion is a valid snapshot with no blob. Keep the path literal
+    // and distinguish it from an unavailable object or a binary revision.
+    const tokens = log.split('\0');
+    const changes: Change[] = [];
+    let i = 0;
+    while (i < tokens.length - 1) {
+      if (tokens[i++] !== '') throw new Error('Invalid history record.');
+      const hash = tokens[i++],
+        parents = tokens[i++],
+        author = tokens[i++],
+        date = tokens[i++],
+        subject = tokens[i++];
+      let deleted = false;
+      while (i < tokens.length - 1 && tokens[i] !== '') {
+        const status = tokens[i++].trim();
+        const name = tokens[i++];
+        if (status === 'D' && name === file) deleted = true;
+      }
+      // Git treats a shallow boundary as a root and can list unrelated files.
+      if (shallow === 'true' && !parents) {
+        changes.push({ hash, author: '', date, subject: '', shallowSnapshot: true });
+      } else {
+        changes.push({
+          hash,
+          author,
+          date,
+          subject: subject.slice(0, 400),
+          ...(deleted ? { deleted: true } : {}),
+        });
+      }
+    }
+    return changes;
   } catch (error) {
     const failure = error as { status?: number; stderr?: Buffer };
     if (failure.status === 128 && failure.stderr?.toString().startsWith('fatal: not a git repository')) {
@@ -277,12 +300,11 @@ export function history(root: string, file: string): Change[] {
 // Compare an indexed worktree file to a recent revision of this same file.
 // cat-file reads a raw object without smudge filters or repository diff drivers.
 export function revisionText(root: string, file: string, revision: string) {
-  if (
-    !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(revision) ||
-    !history(root, file).some((change) => change.hash === revision)
-  ) {
-    throw new Error('Select a recent commit listed for this file.');
-  }
+  const change =
+    /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(revision) &&
+    history(root, file).find((item) => item.hash === revision);
+  if (!change) throw new Error('Select a recent commit listed for this file.');
+  if (change.deleted) return '';
   try {
     // The ./ prefix makes Git resolve a revision path relative to -C.
     // Without it a package could be compared against a same-named root file.

@@ -185,7 +185,6 @@ describe('coordinated edits', () => {
     (restore) => {
       const first = fixture();
       const [undo] = commitBatch([fixture()]);
-      const unrelated = fixture();
       const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'auri-journal-'));
       roots.push(profile);
       const journal = new EditJournal(profile);
@@ -208,9 +207,28 @@ describe('coordinated edits', () => {
       ).change;
       expect(() => commitBatch([edit], journal)).toThrow(/awaits recovery/);
       expect(() => commitBatch([undo], journal)).toThrow(/awaits recovery/);
-      const reverse = commitBatch([unrelated], journal);
-      commitBatch(reverse, journal);
+      const unrelated = fixture();
+      commitBatch(commitBatch([unrelated], journal), journal);
       assertFiles([unrelated], 'before');
+      // The second destination may disappear individually or with its checkout.
+      // Neither case should disable unrelated edits or weaken recovery checks.
+      for (const absent of [undo.absolute, undo.root]) {
+        const moved = path.join(profile, 'offline');
+        fs.renameSync(absent, moved);
+        try {
+          expect(() => commitBatch([edit], journal)).toThrow(/awaits recovery/);
+          const other = fixture();
+          const reverse = commitBatch([other], journal);
+          assertFiles([other], 'after');
+          commitBatch(reverse, journal);
+          assertFiles([other], 'before');
+          expect(() => journal.recover(restore)).toThrow();
+          expect(fs.existsSync(journal.file)).toBe(true);
+          expect(fs.readFileSync(first.absolute, 'utf8')).toBe(first.after);
+        } finally {
+          fs.renameSync(moved, absent);
+        }
+      }
       journal.recover(restore);
       expect(journal.read()).toBeUndefined();
       assertFiles([first], restore ? 'before' : 'after');

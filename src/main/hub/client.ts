@@ -47,7 +47,7 @@ export function connection(file: string, roots?: string[]): Connection {
 const bad = 'Invalid response from team service.';
 export class Client {
   private stop = new AbortController();
-  private history: BoardSnapshot['events'] = [];
+  private history: Pick<ServerBoard, 'events' | 'boardRevision'> = { events: [], boardRevision: '' };
   readonly room = randomUUID();
   constructor(private config: Connection) {}
   close() {
@@ -134,14 +134,23 @@ export class Client {
     if (req && (this.room !== req.room || !validNote(req.change)))
       throw new Error('Review connection changed.');
     const cached = this.history;
-    const cursor = cached[cached.length - 1]?.sequence ?? 0;
+    const cursor = cached.events[cached.events.length - 1]?.sequence ?? 0;
     const data = (await this.send(
       req
-        ? { kind: 'post', project, cursor: 0, previous: req.previous, change: req.change }
-        : { kind: 'board', project, cursor, first: cached[0]?.sequence ?? 0 },
+        ? {
+            kind: 'post',
+            project,
+            cursor: 0,
+            previous: req.previous,
+            previousId: req.previousId,
+            change: req.change,
+          }
+        : { kind: 'board', project, cursor, boardRevision: cached.boardRevision },
     )) as ServerBoard;
     if (
       !data ||
+      typeof data.boardRevision !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(data.boardRevision) ||
       data.team?.project !== project ||
       !Array.isArray(data.team.members) ||
       data.team.members.length > 500 ||
@@ -160,6 +169,8 @@ export class Client {
     const events = data.events.map((row) => {
       if (
         !validNote(row) ||
+        typeof row.eventId !== 'string' ||
+        !/^[a-f0-9]{32}$/.test(row.eventId) ||
         !Number.isSafeInteger(row.sequence) ||
         row.sequence <= previous ||
         !Number.isSafeInteger(row.at) ||
@@ -168,14 +179,22 @@ export class Client {
       )
         throw new Error(bad);
       previous = row.sequence;
-      const { sequence, author, path, line, version, state, note, assignee, at } = row;
-      return { sequence, author, path, line, version, state, note, assignee, at };
+      const { sequence, eventId, author, path, line, version, state, note, assignee, at } = row;
+      return { sequence, eventId, author, path, line, version, state, note, assignee, at };
     });
     if (data.unchanged) {
-      if (req || !cursor || data.cursor !== cursor || events.length) throw new Error(bad);
+      if (
+        req ||
+        !cursor ||
+        data.cursor !== cursor ||
+        data.boardRevision !== cached.boardRevision ||
+        events.length
+      )
+        throw new Error(bad);
     } else if (data.cursor !== previous) throw new Error(bad);
-    const next = data.unchanged ? cached : events;
-    if (!this.stop.signal.aborted && (req || this.history === cached)) this.history = next;
+    const next = data.unchanged ? cached.events : events;
+    if (!this.stop.signal.aborted && (req || this.history === cached))
+      this.history = { events: next, boardRevision: data.boardRevision };
     return { room: this.room, name: project, team: { ...me, project, members, central: true }, events: next };
   }
 }

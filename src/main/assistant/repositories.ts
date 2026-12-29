@@ -20,12 +20,35 @@ import { savedLinks } from './savedLinks.js';
 import { Session } from '../session.js';
 
 type Cache = ReturnType<typeof linkedCache>;
-type Repository = { cache?: Cache; info: RepoInfo; session: Session; revision?: number };
-type Operation = { candidate?: Session; staged?: Map<string, Repository> };
+type Repository = {
+  cache?: Cache;
+  info: RepoInfo;
+  session: Session;
+  revision?: number;
+  // The worker revision whose package description finished successfully.
+  describedAt: number | null;
+  cacheCheck?: 'writing' | 'draining' | 'waiting' | 'scanning';
+};
+type Operation = { candidate?: Session; staged?: Map<string, Repository>; exiting?: Promise<number> };
 const maxLinked = 3;
 const maxLinks = 64;
 const consumerLimit = 10;
 const manifest = 'package.json';
+
+function invalidate(record: Repository) {
+  record.describedAt = null;
+  return (record.revision = (record.revision ?? 0) + 1);
+}
+
+async function cacheUsage(cache: Cache) {
+  try {
+    return { cachedBytes: await cache.bytes() };
+  } catch {
+    // Cache inspection is optional for listing and reopening in memory.
+    // Keep the stricter file() and clear() checks for actual cache access.
+    return { warning: 'Could not measure linked indexes. Check the private cache directory.' };
+  }
+}
 
 function contains(parent: string, child: string) {
   const path = relative(parent, child);
@@ -55,9 +78,9 @@ async function describe(session: Session, alias: string, workspace: Workspace): 
   const info: RepoInfo = { alias, name: workspace.name, files: workspace.summary.files };
   const detail = await indexed(session, manifest);
   if (!detail || detail.bytes > 131072 || detail.lines > 500) return info;
+  const lines = (await session.query({ type: 'source', path: manifest, start: 1, count: 500 })) as string[];
   let pkg;
   try {
-    const lines = (await session.query({ type: 'source', path: manifest, start: 1, count: 500 })) as string[];
     pkg = JSON.parse(lines.join('\n'));
   } catch {
     return info;
@@ -134,12 +157,23 @@ export class Repositories {
     // A saved set can take several scans to stage. Keep metadata fresh during
     // that time, but notify the UI only once this exact worker is published.
     const workspace = state.workspace;
+    // Only a scan begun after the cache writer exited can certify a no-op.
+    // Health notifications and enabling the monitor alone prove nothing.
+    if (record.cacheCheck === 'draining') {
+      if (!state.updating) record.cacheCheck = 'waiting';
+    } else if (record.cacheCheck === 'waiting' || record.cacheCheck === 'scanning') {
+      if (!state.enabled || state.error) record.cacheCheck = 'waiting';
+      else if (state.updating) record.cacheCheck = 'scanning';
+      else if (record.cacheCheck === 'scanning' || workspace) record.cacheCheck = undefined;
+    }
     if (workspace) {
-      const revision = (record.revision = (record.revision ?? 0) + 1);
-      const fallback = { alias: state.id, name: workspace.name, files: workspace.summary.files };
-      const info = await describe(record.session, state.id, workspace).catch(() => fallback);
+      const revision = invalidate(record);
+      const indexRevision = record.session.indexRevision;
+      const info = await describe(record.session, state.id, workspace).catch(() => undefined);
       if (record.revision !== revision) return;
-      record.info = record.cache ? { ...info, reused: record.info.reused } : info;
+      const next = info ?? { alias: state.id, name: workspace.name, files: workspace.summary.files };
+      record.info = record.cache ? { ...next, reused: record.info.reused } : next;
+      if (info) record.describedAt = indexRevision;
     }
     if (this.linked.get(state.id) !== record) return;
     this.publish(workspace ? { alias: state.id, total: workspace.changes?.total ?? 0 } : undefined);
@@ -151,12 +185,15 @@ export class Repositories {
     this.retiring.add(wait);
     const done = () => this.retiring.delete(wait);
     void wait.then(done, done);
+    return wait;
   }
 
   cancel() {
     this.version++;
-    this.retire(this.pending?.candidate, 'Repository operation cancelled.');
-    if (this.pending) this.pending.candidate = undefined;
+    if (this.pending) {
+      this.pending.exiting = this.retire(this.pending.candidate, 'Repository operation cancelled.');
+      this.pending.candidate = undefined;
+    }
     this.pending = undefined;
   }
 
@@ -174,17 +211,22 @@ export class Repositories {
       this.reset();
     else this.cancel();
     const version = this.version;
+    const indexRevision = session.indexRevision;
     const info = await describe(session, 'r0', workspace);
     if (version !== this.version || this.active() !== session) throw new Error('Workspace changed.');
-    this.primary = { session, info };
+    this.primary = { session, info, describedAt: indexRevision };
   }
 
   async updatePrimary(workspace: Workspace) {
     const primary = this.check();
     if (workspace.id !== primary.session.project.id) throw new Error('Workspace changed.');
-    const revision = (primary.revision = (primary.revision ?? 0) + 1);
+    const revision = invalidate(primary);
+    const indexRevision = primary.session.indexRevision;
     const info = await describe(primary.session, 'r0', workspace);
-    if (this.check() === primary && primary.revision === revision) primary.info = info;
+    if (this.check() === primary && primary.revision === revision) {
+      primary.info = info;
+      primary.describedAt = indexRevision;
+    }
   }
 
   private check(version = this.version) {
@@ -193,9 +235,22 @@ export class Repositories {
     return this.primary;
   }
 
-  list(): RepoInfo[] {
-    const primary = this.check();
-    return [primary, ...this.linked.values()].map(({ info }) => ({ ...info }));
+  list(options?: { forVerification: boolean }): RepoInfo[] {
+    const records = [this.check(), ...this.linked.values()];
+    // Browsing can display the last published metadata. A repair must not
+    // trust it during an index commit or the asynchronous manifest queries.
+    if (
+      options?.forVerification &&
+      records.some(
+        ({ session, describedAt, cacheCheck }) =>
+          cacheCheck ||
+          describedAt === null ||
+          describedAt !== session.indexRevision ||
+          session.status().updating,
+      )
+    )
+      throw new Error('Package resolution is out of date. Wait for indexing or refresh the workspace.');
+    return records.map(({ info }) => ({ ...info }));
   }
 
   resolve(alias: string): Session {
@@ -270,6 +325,7 @@ export class Repositories {
     const record: Repository = {
       cache,
       info: initial,
+      describedAt: null,
       session: new Session(
         project,
         location,
@@ -283,16 +339,34 @@ export class Repositories {
       ),
     };
     const candidate = (op.candidate = record.session);
+    // The candidate can commit to the retained worker's database even if
+    // cancelled before promotion. Fence the prior mapping before load().
+    if (cache && replace) {
+      const prior = staged.get(replace);
+      if (prior) prior.cacheCheck = 'writing';
+    }
     if (this.notify && !primary.session.status().enabled) candidate.status(false);
     const workspace = await candidate.load();
     this.check(version);
+    const indexRevision = candidate.indexRevision;
     const info = await describe(candidate, alias, workspace);
     if ((await canonical(location)) !== location)
       throw new Error('Repository moved. Choose the folder again.');
     this.check(version);
-    if (record.info === initial) record.info = info;
+    if (record.revision === undefined) {
+      record.info = info;
+      record.describedAt = indexRevision;
+    }
     if (cache) record.info.reused = workspace.summary.reused ?? 0;
     return record;
+  }
+
+  private async finishReplacement(prior: Repository, exiting?: Promise<number>) {
+    if (prior.cacheCheck !== 'writing') return;
+    // A successful no-op keeps the same revision. A foreign commit publishes
+    // a workspace and must finish a fresh description before verification.
+    if (exiting) await exiting;
+    prior.cacheCheck = prior.session.status().updating ? 'draining' : 'waiting';
   }
 
   private async index(root: string, replace?: string) {
@@ -300,10 +374,11 @@ export class Repositories {
     if (primary.session.project.id === 'demo')
       throw new Error('Open a local workspace to link repositories.');
     if (this.pending || this.managing) throw new Error('A repository is already being indexed.');
+    const prior = replace ? this.linked.get(replace) : undefined;
+    if (prior?.cacheCheck === 'writing') throw new Error('Wait for the previous refresh to stop.');
     const op: Operation = {};
     const version = this.version;
     this.pending = op;
-    const prior = replace ? this.linked.get(replace) : undefined;
     const pause = prior?.cache && this.notify && prior.session.status().enabled ? prior : undefined;
     pause?.session.status(false);
     try {
@@ -318,16 +393,21 @@ export class Repositories {
       this.publish({ alias, total: 0 });
       return this.list();
     } finally {
-      if (pause && this.linked.get(pause.info.alias) === pause && primary.session.status().enabled)
-        pause.session.status(true);
-      this.retire(op.candidate);
-      if (this.pending === op) this.pending = undefined;
+      const exiting = op.exiting ?? this.retire(op.candidate);
+      try {
+        if (prior?.cache && this.linked.get(prior.info.alias) === prior)
+          await this.finishReplacement(prior, exiting);
+      } finally {
+        if (pause && this.linked.get(pause.info.alias) === pause && primary.session.status().enabled)
+          pause.session.status(true);
+        if (this.pending === op) this.pending = undefined;
+      }
     }
   }
 
   // Do not expose a partially reopened set, or silently replace a repository
   // already referenced by an Auri draft. Publish only after every worker loads.
-  private async restore(roots: string[], version: number, cache?: Cache) {
+  private async restore(roots: string[], version: number, cache: Cache, useCache: boolean) {
     this.check(version);
     if (this.pending || this.linked.size)
       throw new Error('Unlink current repositories before reopening a saved list.');
@@ -337,14 +417,27 @@ export class Repositories {
     op.staged = staged;
     try {
       for (const root of roots) {
-        const candidate = await this.prepare(root, version, op, staged, undefined, true, cache);
+        const candidate = await this.prepare(
+          root,
+          version,
+          op,
+          staged,
+          undefined,
+          true,
+          useCache ? cache : undefined,
+        );
         this.check(version);
         staged.set(candidate.info.alias, candidate);
         op.candidate = undefined;
       }
+      // Finish optional accounting before publication. No async work may
+      // turn an already published set into a reported restoration failure.
+      const usage = await cacheUsage(cache);
+      this.check(version);
       this.linked = staged;
       this.version++;
       this.publish({ alias: '', total: 0 });
+      return { kind: 'links' as const, saved: roots.length, ...usage, repos: this.list() };
     } finally {
       this.retire(op.candidate);
       if (this.linked !== staged) for (const item of staged.values()) this.retire(item.session);
@@ -423,9 +516,9 @@ export class Repositories {
     const current = () => this.check(version);
     if (req.kind === 'saved') {
       const saved = (await store.load()).length;
-      const cachedBytes = await cache.bytes();
+      const usage = await cacheUsage(cache);
       current();
-      return { kind: 'links', saved, cachedBytes, repos: this.list() };
+      return { kind: 'links', saved, ...usage, repos: this.list() };
     }
     if (this.managing || this.pending) throw new Error('Wait for the current repository operation.');
     this.managing = true;
@@ -449,7 +542,7 @@ export class Repositories {
           kind: 'links',
           saved: (await store.load()).length,
           repos: this.list(),
-          cachedBytes: approved ? 0 : await cache.bytes(),
+          ...(approved ? { cachedBytes: 0 } : await cacheUsage(cache)),
           cancelled: !approved,
         };
       }
@@ -482,12 +575,13 @@ export class Repositories {
       const approved = await confirm(title, [explanation, ...roots].join('\n\n'));
       current();
       if (!approved) return { kind: 'links', saved: 0, repos: this.list(), cancelled: true };
+      if (restoring) return await this.restore(roots, version, cache, req.kind === 'restoreCached');
+      const usage = await cacheUsage(cache);
+      current();
       if (req.kind === 'save') await store.save(roots, current);
-      else if (req.kind === 'forget') await store.forget(current);
-      else await this.restore(roots, version, req.kind === 'restoreCached' ? cache : undefined);
-      const cachedBytes = await cache.bytes();
-      this.check(restoring ? version + 1 : version);
-      return { kind: 'links', saved: roots.length, cachedBytes, repos: this.list() };
+      else await store.forget(current);
+      current();
+      return { kind: 'links', saved: roots.length, ...usage, repos: this.list() };
     } finally {
       this.managing = false;
     }

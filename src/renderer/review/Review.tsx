@@ -52,12 +52,19 @@ export function Review({
   go,
   onAnalyze,
   initialRange,
+  onRangeChange,
   desktop,
   onInspect,
-}: { workspace: Workspace; go: Go; initialRange?: Range; desktop?: boolean } & Analyze) {
+}: {
+  workspace: Workspace;
+  go: Go;
+  initialRange?: Range;
+  onRangeChange?: (range?: Range) => void;
+  desktop?: boolean;
+} & Analyze) {
   const local = desktop && workspace.id !== 'demo';
   const saved = local && !initialRange ? sessions.get(workspaceSession(workspace)) : undefined;
-  const [mode, choose] = useState<Mode>(saved?.mode ?? 'commits');
+  const [mode, setMode] = useState<Mode>(saved?.mode ?? 'commits');
   const [folder, editFolder] = useState(saved?.dir ?? '');
   const [dir, scan] = useState(folder);
   const path = folder.trim().replace(/\/+$/, '');
@@ -72,6 +79,12 @@ export function Review({
   const [revision, reload] = useState(0);
   const [refs, remember] = useState<string[]>([]);
   const valid = validRef(inputs.base) && validRef(inputs.head);
+  function choose(next: Mode) {
+    setMode(next);
+    // A handoff supplies the initial comparison. Back should restore the user's
+    // applied range, or the working comparison remembered by this session.
+    onRangeChange?.(next === 'commits' ? range : undefined);
+  }
   return (
     <div className="pr-shell">
       <form
@@ -81,6 +94,7 @@ export function Review({
           if (mode === 'commits') {
             if (!valid) return;
             compare(inputs);
+            onRangeChange?.(inputs);
           } else {
             if (!validFolder) return;
             scan(path);

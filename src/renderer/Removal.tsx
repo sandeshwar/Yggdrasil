@@ -1,5 +1,5 @@
 import { AskAuri } from './AskAuri';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { focused } from '../shared/knowledge/focus';
 import { looksLikeTest } from '../shared/reports';
@@ -7,9 +7,20 @@ import { download, Pending, useQuery, type Go } from './ui';
 
 // Only request the incoming graph while this scenario is in use. Re-selecting
 // another symbol in the same file reuses that snapshot.
-export function Removal({ path, line, go }: { path: string; line: number; go: Go }) {
+export function Removal({
+  path,
+  line,
+  citation,
+  go,
+}: {
+  path: string;
+  line: number;
+  citation?: number;
+  go: Go;
+}) {
   const [open, toggle] = useState(false);
   const [symbol, pick] = useState('');
+  useEffect(() => pick(''), [path, line, citation]);
   const { data, error } = useQuery(
     open ? { type: 'knowledge', path, line, depth: 4, direction: 'in' } : null,
   );
