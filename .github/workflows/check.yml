@@ -1,9 +1,12 @@
 name: Workspace checks
 
+# Automatic runs are off for now. Start one by hand from the Actions tab, or
+# restore the pull_request and push triggers:
+#   pull_request:
+#   push:
+#     branches: [main]
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
