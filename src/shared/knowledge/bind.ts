@@ -1,7 +1,7 @@
 import { createProgram, runtimeSymbol, scriptLocations } from '../scriptCompiler.js';
 import ts from 'typescript';
 import type { Detail } from '../platform.js';
-import type { Entity, KnowledgeResult, Relation } from '../knowledge.js';
+import type { KnowledgeResult, Relation } from '../knowledge.js';
 import { bindStructure } from './structure.js';
 
 export type ScriptBindings = Pick<

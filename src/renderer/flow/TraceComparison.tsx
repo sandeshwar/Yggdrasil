@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeftRight, ChevronLeft, ChevronRight } from 'lucide-react';
-import type { RecordedSpan, RecordedTrace } from '../../shared/otlp';
+import type { RecordedSpan } from '../../shared/otlp';
 import { baselineIndex, compareTraces, type OperationChange } from '../../shared/traceComparison';
 import { duration, type Capture } from './captures';
 import { number } from '../ui';

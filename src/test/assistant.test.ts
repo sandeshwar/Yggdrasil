@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { validateRequest, parseAnswer, askProvider } from '../main/assistant/provider.js';
-import { commitEdit, prepareEdit } from '../main/assistant/edits.js';
+import { commitBatch, prepareEdit } from '../main/assistant/edits.js';
 import { chatGPT } from '../main/assistant/chatgpt.js';
 import { providers } from '../shared/model.js';
 import { AssistantController } from '../main/assistant/controller.js';
@@ -107,12 +107,12 @@ describe('reviewed writes', () => {
     const text = req.excerpt + '\r\nconst a = 1;\r\n';
     fs.writeFileSync(file, '\uFEFF' + text);
     const { change } = prepareEdit(root, req.path, req.excerpt, 1, edit, text);
-    const reverse = commitEdit(change);
+    const reverse = commitBatch([change])[0];
     expect(fs.readFileSync(file, 'utf8')).toBe('\uFEFF' + text.replace('2', '3'));
-    commitEdit(reverse);
+    commitBatch([reverse]);
     expect(fs.readFileSync(file, 'utf8')).toBe('\uFEFF' + text);
     fs.writeFileSync(file, 'Edited outside');
-    expect(() => commitEdit(change)).toThrow(/changed/);
+    expect(() => commitBatch([change])).toThrow(/changed/);
     expect(fs.readFileSync(file, 'utf8')).toBe('Edited outside');
   });
   it('rejects ambiguous matches, unshared lines, hard links and replaced paths', () => {
@@ -125,11 +125,11 @@ describe('reviewed writes', () => {
     fs.writeFileSync(file, req.excerpt);
     const { change } = prepareEdit(root, req.path, req.excerpt, 1, edit, req.excerpt);
     fs.linkSync(file, path.join(root, 'link'));
-    expect(() => commitEdit(change)).toThrow();
+    expect(() => commitBatch([change])).toThrow();
     if (process.platform !== 'win32') {
       fs.unlinkSync(file);
       fs.symlinkSync('link', file);
-      expect(() => commitEdit(change)).toThrow();
+      expect(() => commitBatch([change])).toThrow();
     }
   });
   it('does not replace a read-only file or another inode containing identical code', () => {
@@ -142,7 +142,7 @@ describe('reviewed writes', () => {
     fs.chmodSync(file, 0o644);
     fs.renameSync(file, path.join(root, 'other.ts'));
     fs.writeFileSync(file, req.excerpt);
-    expect(() => commitEdit(change)).toThrow(/changed/);
+    expect(() => commitBatch([change])).toThrow(/changed/);
     expect(fs.readFileSync(file, 'utf8')).toEqual(req.excerpt);
   });
   function reviewedEdit() {

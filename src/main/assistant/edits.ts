@@ -332,7 +332,3 @@ export function commitBatch(changes: Change[], journal?: EditJournal): Change[] 
     }
   }
 }
-
-export function commitEdit(change: Change): Change {
-  return commitBatch([change])[0];
-}

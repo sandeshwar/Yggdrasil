@@ -1,9 +1,4 @@
-import {
-  getFilesChangedInCommit,
-  getRecentCommits,
-  history,
-  revisionText,
-} from '../main/analysis/gitAnalysis';
+import { history, revisionText } from '../main/analysis/gitAnalysis';
 import * as gitReader from '../main/analysis/gitReader';
 import { working } from '../main/analysis/working';
 import { reviewArchitecture } from '../main/analysis/reviewProof';
@@ -128,9 +123,7 @@ describe('committed PR review', () => {
     expect(entries[0].subject).toBe(subject(39).slice(0, 400));
     expect(entries[39].reducedWindow).toBeUndefined();
     expect(revisionText(sub, file, entries[39].hash)).toBe('0');
-    const recent = getRecentCommits(root, 40);
-    expect(recent.map((c) => c.hash)).toEqual(entries.map((c) => c.hash));
-    expect(recent[0]).toMatchObject({ author: 'Test | Author', message: subject(39) });
+    expect(entries[0].author).toBe('Test | Author');
   });
 
   it('reports the listing limit if even one revision is too large', () => {
@@ -142,7 +135,6 @@ describe('committed PR review', () => {
     ).trim();
     git('update-ref', 'HEAD', huge);
     expect(() => history(root, 'pkg/service.ts')).toThrow(/listing exceeds 16 MiB/);
-    expect(() => getRecentCommits(root, 1)).toThrow(/listing exceeds 16 MiB/);
   }, 15000);
 
   it('keeps the exact source byte limit, NUL and UTF-8 guards when comparing a listed file', () => {
@@ -159,23 +151,27 @@ describe('committed PR review', () => {
     }
   });
 
-  it('pairs commit statuses with literal paths and counts, including zero-line additions and pure insertions', () => {
-    const renamed = process.platform === 'win32' ? 'pkg/new [1].ts' : 'pkg/new\t[1]\n.ts';
+  it('pairs literal paths with their counts, including zero-line additions and pure insertions', () => {
+    const renamed = 'pkg/new [1].ts';
     git('mv', 'pkg/original name.ts', renamed);
+    // Control characters keep a file out of the listing. They must not shift the records after it.
+    const odd = process.platform !== 'win32';
+    if (odd) write('pkg/a\t[1]\n.ts', 'odd');
     git('rm', 'pkg/removed.ts');
     write('pkg/empty.ts', '');
     write('pkg/service.ts', 'export function before() {}\nexport const extra=1;\n');
     const head = commit('four changes');
-    const blob = git('rev-parse', 'HEAD:pkg/empty.ts');
-    expect(() => getFilesChangedInCommit(root, blob)).toThrow(/changes in this commit/);
-    const changes = getFilesChangedInCommit(root, head);
-    expect(changes).toHaveLength(4);
-    expect(changes).toEqual(
+    const { commits, skipped } = timeline(root, { type: 'timeline' });
+    const [change] = commits;
+    expect(skipped).toBe(odd ? 1 : 0);
+    expect(change.hash).toBe(head);
+    expect(change.files).toHaveLength(4);
+    expect(change.files).toEqual(
       expect.arrayContaining([
-        { commitHash: head, filePath: renamed, changeType: 'R', additions: 0, deletions: 0 },
-        { commitHash: head, filePath: 'pkg/empty.ts', changeType: 'A', additions: 0, deletions: 0 },
-        { commitHash: head, filePath: 'pkg/removed.ts', changeType: 'D', additions: 0, deletions: 1 },
-        { commitHash: head, filePath: 'pkg/service.ts', changeType: 'M', additions: 1, deletions: 0 },
+        { path: renamed, additions: 0, deletions: 0, binary: false },
+        { path: 'pkg/empty.ts', additions: 0, deletions: 0, binary: false },
+        { path: 'pkg/removed.ts', additions: 0, deletions: 1, binary: false },
+        { path: 'pkg/service.ts', additions: 1, deletions: 0, binary: false },
       ]),
     );
   });
@@ -205,7 +201,6 @@ describe('committed PR review', () => {
     try {
       expect(history(sub, file)).toMatchObject([{ hash: head, reducedWindow: true }]);
       expect(revisionText(sub, file, head)).toBe('package');
-      expect(getRecentCommits(root, 2).map((c) => c.hash)).toEqual([head]);
       for (const result of [timeline(root, { type: 'timeline' }), evolution(root, { type: 'evolution' })]) {
         expect(result).toMatchObject({ reducedWindow: true, truncated: false, commits: [{ hash: head }] });
       }
@@ -421,9 +416,6 @@ describe('committed PR review', () => {
     expect(staged).toMatchObject(expected);
     expect(working(root, index, { ...q, snapshot: staged.snapshot, path }).patch?.additions).toBe(1);
     git('commit', '-qm', 'large listing');
-    const changed = getFilesChangedInCommit(root, git('rev-parse', 'HEAD'));
-    expect(changed).toHaveLength(count + 1);
-    expect(changed[count]).toMatchObject({ filePath: path, changeType: 'A', additions: 1 });
     const report = review(root, index, { type: 'review' });
     expect(report).toMatchObject(expected);
     expect(

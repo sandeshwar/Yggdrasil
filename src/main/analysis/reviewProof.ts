@@ -1,4 +1,3 @@
-import { posix } from 'node:path';
 import {
   isReviewProofQuery,
   type ArchitectureProof,
