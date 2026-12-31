@@ -206,6 +206,14 @@ test(
     assert.equal((await worker.query({ type: 'search', mode: 'symbols', query: 'paused' })).length, 0);
     worker.status(true);
     await next((w) => w.changes.added.includes('feature/index.ts'));
+    for (const [dir, found] of [
+      ['feature', 1],
+      ['other', 0],
+    ]) {
+      const scoped = (query) => worker.query({ ...query, dir });
+      assert.equal((await scoped({ type: 'search', mode: 'symbols', query: 'paused' })).length, found);
+      assert.equal((await scoped({ type: 'textSearch', query: 'paused' })).hits.length, found);
+    }
     write('feature/.gitignore', 'index.ts');
     await next((w) => w.changes.removed.includes('feature/index.ts'));
     assert.equal((await worker.query({ type: 'search', mode: 'symbols', query: 'paused' })).length, 0);

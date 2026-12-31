@@ -113,7 +113,7 @@ it('offers Auri only for resolved frames and passes a relative path without the 
     Object.defineProperty(proto, 'close', { configurable: true, value: vi.fn() });
     render(
       <Finder
-        initial={{ mode: 'stack' }}
+        initial={{ stack: true }}
         stackText={'at lookup (/private/src/orders.ts:8:10)\nat wrong (/private/foo/orders.ts:26:3)'}
         saveStack={vi.fn()}
         choose={choose}

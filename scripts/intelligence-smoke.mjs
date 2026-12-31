@@ -116,8 +116,7 @@ try {
   await page.locator('.choice').first().click();
   await page.locator('.workspace strong').getByText('storefront', { exact: true }).waitFor();
   await page.locator('.quick').click();
-  await button('Semantic').click();
-  await page.getByPlaceholder('Describe what the code does…').fill('stop receiving newsletters');
+  await page.locator('.search-input input').fill('stop receiving newsletters');
   await page.locator('.hits').getByText('unsubscribeEmails', { exact: true }).waitFor();
   await capture('semantic');
   await page.keyboard.press('Escape');

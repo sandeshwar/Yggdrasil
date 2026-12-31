@@ -78,21 +78,21 @@ try {
   await page.keyboard.press('Control+k');
   const finder = page.getByRole('dialog', { name: 'Search workspace' });
   await finder.locator('input:focus').waitFor();
-  await finder.locator('.hits button').nth(1).waitFor();
+  await finder.locator('.hits .hit').nth(1).waitFor();
   await page.locator('main').evaluate((main) => main.focus());
   assert.equal(await finder.locator('input:focus').count(), 1, 'The background must remain inert');
   await page.keyboard.press('ArrowDown');
-  await finder.locator('.hits button:nth-child(2)[aria-current="true"]').waitFor();
+  await finder.locator('.hits .hit:nth-child(3)[aria-current="true"]').waitFor();
   assert.match(await finder.getByRole('status').textContent(), /^2 of /);
   await page.keyboard.press('Escape');
   await page.locator('main:focus').waitFor();
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
   await page.locator('.quick').click();
-  await button('Semantic').click();
-  await page.getByPlaceholder('Describe what the code does…').fill('fetchData');
+  await page.locator('.search-input input').fill('fetchData');
   await page.locator('.hits').getByText('fetchData', { exact: true }).first().waitFor();
-  await page.getByPlaceholder('Describe what the code does…').fill('in:src formatCount');
-  await page.locator('.hits').getByText('formatCount', { exact: true }).first().waitFor();
+  await page.locator('.search-input input').fill('in:src formatCount');
+  for (const group of ['Definitions', 'Text', 'Meaning'])
+    await finder.getByRole('region', { name: group }).getByText('formatCount').first().waitFor();
   await page.keyboard.press('Escape');
   await page.locator('.quick:focus').waitFor();
   await button('Zoom in').click();
@@ -133,7 +133,6 @@ try {
   await page.locator('.ym-card[aria-label="src/utils.ts"]').waitFor();
   await page.keyboard.press('Control+k');
   await checkSurfaces();
-  await page.getByText('Symbols', { exact: true }).first().click();
   await page.locator('.search-input input').fill('Counter');
   await page.locator('.hits .current b').getByText('Counter', { exact: true }).first().waitFor();
   await page.keyboard.press('Enter');
@@ -365,8 +364,7 @@ try {
   );
   assert.deepEqual(results, []);
   await page.locator('.quick').click();
-  await button('Semantic').click();
-  await page.getByPlaceholder('Describe what the code does…').fill('stop receiving newsletters');
+  await page.locator('.search-input input').fill('stop receiving newsletters');
   await page.locator('.hits').getByText('unsubscribeEmails', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   // A lower severity can be completely absent from the first 500 locations.

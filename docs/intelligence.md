@@ -2,16 +2,25 @@
 
 ## Find a feature from a description
 
-Press **⌘ K** on macOS or **Ctrl K** elsewhere and choose **Semantic**. Try `format the counter` in the demo. Select a result to open Source or use the Auri action to pin it for further investigation. Add a directory prefix such as `in:src format count` or `in:"server code" session expiry` to limit the search to that subtree. Paths are relative to the workspace root.
+Press **⌘ K** on macOS or **Ctrl K** elsewhere and type a name, some text or a description. Try `format the counter` in the demo. One search looks in four places:
 
-Every search combines two rankings:
+- **Files** matches paths. Add a line number, as in `src/format.ts:3`, to open that line.
+- **Definitions** matches names. A name typed in full comes first.
+- **Text** matches source contents, including comments and strings, from three characters.
+- **Meaning** finds the closest code for a description.
+
+Each group shows its first five results. Choose **Show all** beside its name for the rest. A group that is alone shows everything. **Ctrl Shift F** or **⌘ Shift F** opens the same search with **Text** on top. Paste a stack trace to list its frames.
+
+Select a result to open Source. Under **Meaning**, use the Auri action to pin a result for further investigation. Add a directory prefix such as `in:src format count` or `in:"server code" session expiry` to limit the search to that subtree. Paths are relative to the workspace root.
+
+**Meaning** combines two rankings:
 
 - **Words** counts how many of your words appear in a file's path, definitions and text. Rare words count more than common ones, and related forms such as `resolve` and `resolved` match. Parts of longer words do not: `sign` does not match `signature`.
-- **Meaning** compares your question with short passages of each file. A passage holds the path, the names of definitions, their comments and the start of their code.
+- **Closeness in meaning** compares your question with short passages of each file. A passage holds the path, the names of definitions, their comments and the start of their code.
 
 Tests and documentation rank lower unless you ask for them. A name written as in code, such as `refreshSessionToken`, puts its definition first. A bundled, quantized Model2Vec model from `mini-semantic-search` runs offline. Browser mode loads the model from the app's own assets. No project files or questions leave the machine for this search.
 
-**Hybrid** marks a result that contains some of your words and **Meaning** one that does not. A result opens at the best matching definition, or at the line where your words come together. These are leads. Check the actual code, especially for short identifiers, non-English names or projects with generated code. **Text** searches source contents, including comments and strings. **Symbols** is useful when you know the spelling.
+**Hybrid** marks a result that contains some of your words and **Meaning** one that does not. A result opens at the best matching definition, or at the line where your words come together. These are leads. The closest code is listed even when nothing fits well. Check the actual code, especially for short identifiers, non-English names or projects with generated code.
 
 The first search in a large repository reads files for about 1.5 seconds and then answers with what it has. The files that best match your words are read first. **Limited sample** means some files were not compared by meaning yet. Search again to continue. The desktop app and the command line keep the vectors in the local index, so later searches read only changed files. Browser mode keeps them until the next refresh. An index holds up to 300,000 passages, with at most 300 per file.
 

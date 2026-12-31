@@ -191,7 +191,6 @@ try {
   const exact = symbol(target);
   await measure('symbolToSource', async () => {
     await page.locator('.quick').click();
-    await page.locator('.finder-modes').getByText('Symbols', { exact: true }).click();
     await page.locator('.search-input input').fill(exact);
     await page.locator('.hits .current b').getByText(exact, { exact: true }).waitFor();
     await page.keyboard.press('Enter');

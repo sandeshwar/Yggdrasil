@@ -102,6 +102,10 @@ describe('local browser index', () => {
     expect(execute({ type: 'search', mode: 'files', query: 'a.ts' })[0].path).toBe('src/a.ts');
     expect(execute({ type: 'search', mode: 'text', query: 'IMPORT' })).toHaveLength(4);
     expect(execute({ type: 'search', mode: 'text', query: 'ap' })).toEqual([]);
+    expect(execute({ type: 'search', mode: 'files', query: 'a.ts', dir: 'src' })).toHaveLength(1);
+    expect(execute({ type: 'search', mode: 'files', query: 'a.ts', dir: 'sr' })).toEqual([]);
+    expect(execute({ type: 'textSearch', query: 'IMPORT', dir: 'src' }).hits).toHaveLength(4);
+    expect(execute({ type: 'textSearch', query: 'IMPORT', dir: 'test' }).hits).toEqual([]);
     expect(execute({ type: 'search', mode: 'symbols', query: 'Format' })).toEqual([
       { kind: 'function', label: 'formatName', path: 'src/c.ts', line: 2 },
     ]);

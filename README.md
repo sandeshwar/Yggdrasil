@@ -104,7 +104,7 @@ Map, Source, Impact and Review are always in the toolbar. Overview, Zoom, Flow, 
 | Question | Where to start |
 | --- | --- |
 | What does my change affect? | On desktop, open **Review** and choose **Find affected files and tests**. For one declaration, open **Impact** and pick it under **Changing**. |
-| Where is a feature implemented? | **Ctrl K** or **⌘ K** → [Semantic search](docs/intelligence.md). Try `format the counter` and open a result in Source. |
+| Where is a feature implemented? | **Ctrl K** or **⌘ K** → [describe it in your own words](docs/intelligence.md). Try `format the counter` and open a result under **Meaning**. |
 | How does a value reach this function? | Open [Flow → Call tree](docs/knowledge.md) to follow callers, then [Data flow](docs/dataflow.md) to trace arguments and return values. |
 | Which modules are tightly coupled? | Use [Map → Lenses](docs/maps.md) to find cycles and inspect dependencies. Export the map as SVG. |
 | Where are CSS tokens missing or used inconsistently? | Open [Architecture → CSS parity](docs/css-parity.md) to check variables, themes, selectors and hardcoded styles. Review suggested replacements at the source line. |

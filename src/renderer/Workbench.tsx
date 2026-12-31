@@ -337,7 +337,7 @@ export function Workbench({
           if (k === 'o') choose();
           else if (k === 'b' && e.shiftKey && path) setNotebook(true);
           else if (k === 'b') toggleLeft();
-          else find({ mode: k === 'f' ? 'text' : 'files' });
+          else find(k === 'f' ? { first: 'text' } : {});
         }
       } else if (
         !e.altKey &&
@@ -350,7 +350,7 @@ export function Workbench({
         if (k === '?') setModal('help');
         if (k === '/') {
           e.preventDefault();
-          find({ mode: 'files' });
+          find({});
         }
       }
     };
@@ -487,11 +487,11 @@ export function Workbench({
             aria-haspopup="dialog"
             aria-label="Search workspace"
             aria-keyshortcuts="Control+K Meta+K Control+P Meta+P"
-            onClick={() => find({ mode: 'files' })}
+            onClick={() => find({})}
             title="Search workspace"
           >
             <Search size={16} />
-            <span className="clip">Search files, symbols, text</span>
+            <span className="clip">Search or describe code</span>
             <kbd>{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
           </button>
         </div>
@@ -499,7 +499,7 @@ export function Workbench({
           <button className="icon" title="Refresh index" onClick={refresh}>
             <RefreshCw size={16} />
           </button>
-          <button className="icon" title="Stack trace" onClick={() => find({ mode: 'stack' })}>
+          <button className="icon" title="Stack trace" onClick={() => find({ stack: true })}>
             <Terminal size={17} />
           </button>
           <i />
@@ -551,7 +551,7 @@ export function Workbench({
             selected={path}
             go={go}
             stats={() => setModal('stats')}
-            search={() => find({ mode: 'files' })}
+            search={() => find({})}
           />
         )}
         {!path && !activityView ? (
@@ -767,7 +767,7 @@ export function Workbench({
                             mode={mode}
                             onMode={setMode}
                             go={followLocation}
-                            lookup={(word: string) => find({ mode: 'symbols', query: word })}
+                            lookup={(word: string) => find({ query: word })}
                           />
                         ) : (
                           <Flow
@@ -793,7 +793,7 @@ export function Workbench({
                           detail={detail.data}
                           go={followLocation}
                           line={line}
-                          lookup={(word) => find({ mode: 'symbols', query: word })}
+                          lookup={(word) => find({ query: word })}
                         />
                       </Suspense>
                     ) : (
@@ -827,7 +827,7 @@ export function Workbench({
                           })
                         }
                         target={target?.from === path ? target.to : undefined}
-                        choose={() => find({ mode: 'files', target: true })}
+                        choose={() => find({ target: true })}
                         go={go}
                       />
                     ) : (

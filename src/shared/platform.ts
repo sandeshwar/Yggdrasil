@@ -144,8 +144,8 @@ export type Query =
   | ReviewQuery
   | { type: 'inspect'; path: string }
   | { type: 'list'; dir: string; offset: number }
-  | { type: 'search'; mode: SearchMode; query: string }
-  | { type: 'textSearch'; query: string }
+  | { type: 'search'; mode: SearchMode; query: string; dir?: string }
+  | { type: 'textSearch'; query: string; dir?: string }
   | { type: 'detail'; path: string }
   | { type: 'source'; path: string; start: number; count: number }
   | { type: 'architecture'; dir: string }

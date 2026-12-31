@@ -1,7 +1,7 @@
 import { AskAuri } from './AskAuri';
 import { useEffect, useId, useRef, useState } from 'react';
-import { File, CodeXml, Brain, Search, Terminal, TextSearch, ArrowDownLeft } from 'lucide-react';
-import type { Hit, SearchMode } from '../shared/platform';
+import { ArrowDownLeft, ArrowLeft, Brain, CodeXml, File, Search, TextSearch } from 'lucide-react';
+import type { Hit } from '../shared/platform';
 import { RESULT_LIMIT } from '../shared/platform';
 import { api, useIndexRead, Modal, base, Pending, useQuery, FileMark } from './ui';
 
@@ -65,9 +65,17 @@ async function resolveFrames(text: string, active: () => boolean) {
   return { result, missing: frames.length - result.length };
 }
 
-const modes = { files: File, symbols: CodeXml, text: TextSearch, semantic: Brain, stack: Terminal };
-type Mode = keyof typeof modes;
-type Selection = { hit: Hit; uniqueSymbol: boolean };
+const groups = {
+  files: { title: 'Files', Icon: File },
+  symbols: { title: 'Definitions', Icon: CodeXml },
+  text: { title: 'Text', Icon: TextSearch },
+  semantic: { title: 'Meaning', Icon: Brain },
+};
+type Kind = keyof typeof groups;
+type Selection = { kind: Kind; hit: Hit; uniqueSymbol: boolean };
+/** Rows a group shows until it is expanded, so that every group stays in reach. */
+const PREVIEW = 5;
+const STACK_LIMIT = 24000;
 
 function sameSymbol(a: Hit, b: Hit) {
   return a.path === b.path && a.label === b.label && a.kind === b.kind;
@@ -83,7 +91,33 @@ function selectionIndex(hits: Hit[], { hit, uniqueSymbol }: Selection) {
   return matches.length === 1 ? hits.indexOf(matches[0]) : -1;
 }
 
-export type SearchState = { mode: Mode; query?: string; target?: boolean };
+/** Splits 'in:src words' and 'path:line'. A scope still being typed is incomplete. */
+function readInput(input: string) {
+  const scope = input.match(/^in:(?:"([^"]+)"|([^"\s]+))\s+/);
+  const text = input.slice(scope?.[0].length ?? 0);
+  const phrase = text.trim();
+  const suffix = phrase.match(/:(\d+)(?::\d+)?$/);
+  return {
+    dir: (scope?.[1] ?? scope?.[2] ?? '').replace(/\/$/, ''),
+    text,
+    phrase,
+    file: suffix ? phrase.slice(0, -suffix[0].length) : phrase,
+    line: suffix ? Math.min(2000000, Math.max(1, Number(suffix[1]))) : undefined,
+    incomplete: /^in:/.test(phrase),
+  };
+}
+
+function isStack(text: string) {
+  return (/\n/.test(text.trim()) || /^\s*(?:at\s|File ")/.test(text)) && parseFrames(text).length > 0;
+}
+
+export type SearchState = {
+  query?: string;
+  /** Pick a file as the end of a dependency path. */
+  target?: boolean;
+  stack?: boolean;
+  first?: 'text';
+};
 export function Finder({
   initial,
   choose,
@@ -95,252 +129,368 @@ export function Finder({
   stackText: string;
   saveStack: (text: string) => void;
   initial: SearchState;
-  choose: (hit: Hit, mode: Mode) => void;
+  choose: (hit: Hit) => void;
   ask?: (hit: Hit) => void;
   close: () => void;
 }) {
-  const helpId = useId();
-  const [mode, change] = useState(initial.mode);
-  const [input, set] = useState(initial.mode === 'stack' ? stackText : initial.query || '');
-  const [selected, pick] = useState<Selection>();
-  const active = useRef<HTMLButtonElement>(null);
-  const field = useRef<HTMLInputElement>(null);
-  const stack = mode === 'stack';
-  const { data: frames, error: frameError } = useIndexRead(stack ? input : null, resolveFrames, 260);
-  const suffix = mode === 'files' ? input.match(/:(\d+)(?::\d+)?$/) : null;
-  const query = suffix ? input.slice(0, -suffix[0].length) : input;
-  const meaning = mode === 'semantic';
-  const scope = meaning ? query.match(/^in:(?:"([^"]+)"|([^"\s]+))\s+/) : null;
-  const phrase = query.slice(scope?.[0].length ?? 0).trim();
-  const dir = (scope?.[1] ?? scope?.[2] ?? '').replace(/\/$/, '');
-  const semantic = useQuery(
-    meaning && phrase && !/^in:/.test(phrase) ? { type: 'semantic', query: phrase, dir } : null,
-    230,
-  );
-  const literal = useQuery(mode === 'text' ? { type: 'textSearch', query } : null, 110);
-  const { data, error } = useQuery(
-    stack || meaning || mode === 'text' ? null : { type: 'search', mode: mode as SearchMode, query },
-    110,
-  );
-  const hits = stack
-    ? frames?.result
-    : meaning
-      ? phrase && !/^in:/.test(phrase)
-        ? semantic.data?.hits
-        : []
-      : mode === 'text'
-        ? literal.data?.hits
-        : data;
-  // A refresh can reorder or remove results without changing the search text.
-  // The visual cursor, live region and Enter action must agree on a single hit.
-  const position = selected && hits ? selectionIndex(hits, selected) : -1;
-  const index = Math.max(0, position);
-  useEffect(() => {
-    if (selected && hits && position < 0) pick(undefined);
-  }, [selected, hits, position]);
-  const incomplete = mode === 'text' && literal.data?.incomplete;
-  useEffect(() => {
-    active.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [index, hits]);
-  useEffect(() => {
-    field.current?.focus();
-  }, [mode]);
-  function open(hit: Hit) {
-    choose(suffix ? { ...hit, line: Math.min(2000000, Math.max(1, Number(suffix[1]))) } : hit, mode);
-  }
+  const [stack, showStack] = useState<string | undefined>(initial.stack ? stackText : undefined);
   return (
     <Modal title={initial.target ? 'Trace dependency to…' : 'Search workspace'} close={close}>
-      <div
-        className="finder"
-        onKeyDown={(e) => {
-          if (
-            !hits?.length ||
-            e.nativeEvent.isComposing ||
-            e.defaultPrevented ||
-            stack ||
-            e.target !== field.current
-          )
-            return;
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            open(hits[index]);
-          }
-          if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
-            e.preventDefault();
-            const hit = hits[(index + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length];
-            const uniqueSymbol =
-              mode === 'symbols' && hits.filter((item) => sameSymbol(item, hit)).length === 1;
-            pick({ hit, uniqueSymbol });
-          }
-        }}
-      >
-        {!initial.target && (
-          <div className="finder-modes">
-            {(Object.keys(modes) as Mode[]).map((m) => {
-              const Icon = modes[m];
-              return (
-                <button
-                  key={m}
-                  aria-pressed={m === mode}
-                  onClick={() => {
-                    change(m);
-                    pick(undefined);
-                    if (m === 'stack' || stack) {
-                      set(m === 'stack' ? stackText : '');
-                    }
-                  }}
-                >
-                  <Icon size={15} />
-                  {m === 'stack' ? 'Stack trace' : m[0].toUpperCase() + m.slice(1)}
-                </button>
-              );
-            })}
-          </div>
-        )}
-        {stack ? (
-          <textarea
-            autoFocus
-            aria-label="Stack trace"
-            rows={5}
-            maxLength={24000}
-            value={input}
-            placeholder={
-              'Paste a stack trace to locate frames in this workspace.\n    at App (src/App.tsx:14:5)'
-            }
-            onChange={(e) => {
-              saveStack(e.target.value);
-              set(e.target.value);
-              pick(undefined);
-            }}
-          />
-        ) : (
-          <label className="search-input">
-            <Search size={17} />
-            <input
-              ref={field}
-              aria-label={'Search ' + mode}
-              aria-describedby={helpId}
-              maxLength={256}
-              placeholder={
-                meaning
-                  ? 'Describe what the code does…'
-                  : mode === 'files'
-                    ? 'Find a file or path:line…'
-                    : mode === 'text'
-                      ? 'Search for text (3+ characters)…'
-                      : 'Find a definition…'
-              }
-              value={input}
-              onChange={(e) => {
-                set(e.target.value);
-                pick(undefined);
-              }}
-            />
-          </label>
-        )}
-        <div className="hits scroll">
-          {incomplete && (
-            <p className="warning" role="status">
-              {literal.data?.limited
-                ? 'Search reached the file verification limit. Try a more specific search.'
-                : 'Some matching files changed or could not be read. Refresh the index to check them.'}
-            </p>
-          )}
-          {!hits ? (
-            <Pending
-              error={stack ? frameError : meaning ? semantic.error : mode === 'text' ? literal.error : error}
-            />
-          ) : hits.length === 0 ? (
-            <div className="empty" role="status">
-              {(meaning &&
-                (!phrase || /^in:/.test(phrase)) &&
-                'Ask in your own words. Try “in:src login sessions” to narrow the results.') ||
-                (stack
-                  ? 'No matching frames yet'
-                  : incomplete
-                    ? 'No verified matches'
-                    : mode === 'text' && [...query].length < 3
-                      ? 'Enter at least three characters'
-                      : 'No matches')}
-            </div>
-          ) : (
-            hits.map((h, i) => {
-              const hit = (
-                <button
-                  ref={i === index ? active : null}
-                  aria-current={!stack && i === index ? 'true' : undefined}
-                  key={i}
-                  className={i === index ? 'current' : ''}
-                  title={stack ? h.path + ' · L' + h.line : undefined}
-                  onClick={() => open(h)}
-                >
-                  {mode === 'files' || stack ? <FileMark lang={h.kind} /> : <CodeXml size={16} />}
-                  <span className="clip">
-                    <b>{mode === 'files' || stack ? base(h.path) : h.label}</b>
-                    <small>
-                      {h.path}
-                      {!stack && mode !== 'files' && ' · L' + h.line}
-                    </small>
-                  </span>
-                  <span className="muted">
-                    {meaning
-                      ? !semantic.data?.hits[i]?.matched.length
-                        ? 'Meaning'
-                        : 'Hybrid'
-                      : stack
-                        ? 'L' + h.line
-                        : h.kind}
-                  </span>
-                  {!stack && i === index && <ArrowDownLeft size={14} />}
-                </button>
-              );
-              if ((!stack && !meaning) || !ask) return hit;
-              return (
-                <div key={i} className="auri-evidence">
-                  {hit}
-                  <AskAuri
-                    variant="frame"
-                    about={
-                      (meaning ? 'the semantic match in ' : 'the stack frame in ') +
-                      h.path +
-                      ' at line ' +
-                      h.line
-                    }
-                    ask={() => ask(h)}
-                  />
-                </div>
-              );
-            })
-          )}
-        </div>
-        <span className="sr-only" role="status" aria-atomic="true">
-          {!!hits?.length &&
-            (stack
-              ? hits.length + ' matching frames'
-              : index +
-                1 +
-                ' of ' +
-                hits.length +
-                ' · ' +
-                hits[index]?.label +
-                ' · ' +
-                hits[index]?.path +
-                (hits[index]?.line ? ' · line ' + hits[index].line : ''))}
-        </span>
-        <footer id={helpId}>
-          {hits?.length ?? 0}
-          {hits?.length === RESULT_LIMIT || (meaning && semantic.data?.more) ? '+' : ''}{' '}
-          {hits?.length === 1 ? 'result' : 'results'}{' '}
-          {meaning && semantic.data
-            ? ' · Words and local embeddings · ' +
-              semantic.data.files.toLocaleString() +
-              (semantic.data.files === 1 ? ' file' : ' files') +
-              (semantic.data.partial ? ' · Limited sample' : '')
-            : stack
-              ? ' · ' + (frames?.missing || 0) + ' unmatched or ambiguous · First 25 frames'
-              : ' · ↑ ↓ navigate · Enter to open'}
-        </footer>
-      </div>
+      {stack === undefined ? (
+        <Everything
+          initial={initial}
+          choose={choose}
+          ask={ask}
+          openStack={(text) => {
+            const kept = text.slice(0, STACK_LIMIT);
+            saveStack(kept);
+            showStack(kept);
+          }}
+        />
+      ) : (
+        <Stack initial={stack} choose={choose} ask={ask} save={saveStack} back={() => showStack(undefined)} />
+      )}
     </Modal>
+  );
+}
+
+function Everything({
+  initial,
+  choose,
+  ask,
+  openStack,
+}: {
+  initial: SearchState;
+  choose: (hit: Hit) => void;
+  ask?: (hit: Hit) => void;
+  openStack: (text: string) => void;
+}) {
+  const helpId = useId();
+  const [input, set] = useState(initial.query ?? '');
+  const [selected, pick] = useState<Selection>();
+  const [expanded, expand] = useState<Kind>();
+  const active = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const { target, first } = initial;
+  const { dir, text, phrase, file, line, incomplete } = readInput(input);
+  const scope = dir ? { dir } : {};
+  const all = !target && !!phrase && !incomplete;
+  const wanted = {
+    files: !incomplete,
+    symbols: all,
+    text: all && [...text].length >= 3,
+    // Meaning always finds something, which would only be noise below a location.
+    semantic: all && line === undefined && [...phrase].length >= 3,
+  };
+  const files = useQuery(wanted.files ? { type: 'search', mode: 'files', query: file, ...scope } : null, 110);
+  const symbols = useQuery(
+    wanted.symbols ? { type: 'search', mode: 'symbols', query: phrase, ...scope } : null,
+    110,
+  );
+  const literal = useQuery(wanted.text ? { type: 'textSearch', query: text, ...scope } : null, 110);
+  // The first of these can read files for a second or more, so wait for a pause in typing.
+  const semantic = useQuery(wanted.semantic ? { type: 'semantic', query: phrase, dir } : null, 350);
+  const found: Record<Kind, { hits?: Hit[]; error?: string }> = {
+    files: { hits: files.data, error: files.error },
+    symbols: { hits: symbols.data, error: symbols.error },
+    text: { hits: literal.data?.hits, error: literal.error },
+    semantic: { hits: semantic.data?.hits, error: semantic.error },
+  };
+  const waiting = (kind: Kind) => wanted[kind] && !found[kind].hits && !found[kind].error;
+  const order: Kind[] =
+    first === 'text'
+      ? ['text', 'files', 'symbols', 'semantic']
+      : // A name typed in full most likely asks for its definition.
+        phrase && symbols.data?.[0]?.label === phrase
+        ? ['symbols', 'files', 'text', 'semantic']
+        : ['files', 'symbols', 'text', 'semantic'];
+  const asked = order.filter((kind) => wanted[kind]);
+  // Results only ever arrive below the ones on screen, so Enter keeps its target.
+  const ready = first !== 'text' && waiting('symbols') ? 0 : asked.findIndex(waiting);
+  const settled = ready < 0;
+  const groupsShown = (settled ? asked : asked.slice(0, ready))
+    .map((kind) => ({ kind, hits: found[kind].hits ?? [] }))
+    .filter(({ hits }) => hits.length)
+    .map((group, _, { length }) => {
+      const only = settled && length === 1;
+      const rows = only || expanded === group.kind ? group.hits : group.hits.slice(0, PREVIEW);
+      return { ...group, only, rows };
+    });
+  const rows = groupsShown.flatMap(({ kind, rows }) => rows.map((hit) => ({ kind, hit })));
+  const errors = [...new Set(asked.flatMap((kind) => found[kind].error ?? []))];
+  // A refresh can reorder or remove results without changing the search text.
+  // The visual cursor, live region and Enter action must agree on a single hit.
+  let position = -1;
+  if (selected) {
+    const { hits = [] } = found[selected.kind];
+    const hit = hits[selectionIndex(hits, selected)];
+    position = rows.findIndex((row) => row.kind === selected.kind && row.hit === hit);
+  }
+  // Until its group is back, a missing selection may still return.
+  const absent = !!selected && position < 0;
+  const lost = absent && (settled || asked.slice(0, ready).includes(selected.kind));
+  const index = absent && !lost ? -1 : Math.max(0, position);
+  const current = rows[index]?.hit;
+  useEffect(() => {
+    if (lost) pick(undefined);
+  }, [lost]);
+  useEffect(() => {
+    active.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [current]);
+  useEffect(() => {
+    field.current?.focus();
+  }, []);
+  function open({ kind, hit }: { kind: Kind; hit: Hit }) {
+    choose(kind === 'files' && line ? { ...hit, line } : hit);
+  }
+  let offset = 0;
+  return (
+    <div
+      className="finder"
+      onKeyDown={(e) => {
+        if (!rows.length || e.nativeEvent.isComposing || e.defaultPrevented || e.target !== field.current)
+          return;
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          if (rows[index]) open(rows[index]);
+        }
+        if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+          e.preventDefault();
+          const step = e.key === 'ArrowDown' ? 1 : -1;
+          const { kind, hit } = rows[(Math.max(0, index) + step + rows.length) % rows.length];
+          const uniqueSymbol =
+            kind === 'symbols' && found.symbols.hits!.filter((item) => sameSymbol(item, hit)).length === 1;
+          pick({ kind, hit, uniqueSymbol });
+        }
+      }}
+    >
+      <label className="search-input">
+        <Search size={17} />
+        <input
+          ref={field}
+          aria-label={target ? 'Search files' : 'Search'}
+          aria-describedby={helpId}
+          maxLength={256}
+          placeholder={target ? 'Find a file…' : 'Find a file, name or text, or describe what the code does…'}
+          value={input}
+          onPaste={(e) => {
+            const pasted = e.clipboardData.getData('text');
+            if (target || !isStack(pasted)) return;
+            e.preventDefault();
+            openStack(pasted);
+          }}
+          onChange={(e) => {
+            set(e.target.value);
+            pick(undefined);
+            expand(undefined);
+          }}
+        />
+      </label>
+      <div className="hits scroll">
+        {literal.data?.incomplete && (
+          <p className="warning" role="status">
+            {literal.data.limited
+              ? 'Text search reached the file verification limit. Try a more specific search.'
+              : 'Some files with matching text changed or could not be read. Refresh the index to check them.'}
+          </p>
+        )}
+        {!!rows.length &&
+          errors.map((error) => (
+            <p key={error} className="warning" role="status">
+              {error}
+            </p>
+          ))}
+        {!rows.length &&
+          (!settled ? (
+            <Pending />
+          ) : errors.length ? (
+            <Pending error={errors.join(' ')} />
+          ) : (
+            <div className="empty" role="status">
+              {incomplete
+                ? 'Type a folder, a space and your search, such as “in:src login sessions”.'
+                : literal.data?.incomplete
+                  ? 'No verified matches'
+                  : 'No matches'}
+            </div>
+          ))}
+        {groupsShown.map(({ kind, hits, only, rows: shown }) => {
+          const { title, Icon } = groups[kind];
+          const start = offset;
+          offset += shown.length;
+          const more = hits.length === RESULT_LIMIT || (kind === 'semantic' && semantic.data?.more);
+          return (
+            <section key={kind} className="hit-group" aria-label={title}>
+              <h3>
+                {title}
+                <span>
+                  {kind === 'semantic'
+                    ? (only ? 'No exact matches. ' : '') +
+                      'Closest code by words and meaning' +
+                      (semantic.data?.partial ? ' · Limited sample' : '')
+                    : hits.length + (more ? '+' : '')}
+                </span>
+                {!only && hits.length > PREVIEW && (
+                  <button
+                    aria-expanded={expanded === kind}
+                    aria-label={(expanded === kind ? 'Show fewer: ' : 'Show all: ') + title}
+                    onClick={() => {
+                      expand(expanded === kind ? undefined : kind);
+                      field.current?.focus();
+                    }}
+                  >
+                    {expanded === kind ? 'Show fewer' : 'Show all ' + hits.length}
+                  </button>
+                )}
+              </h3>
+              {shown.map((hit, i) => {
+                const here = start + i === index;
+                const row = (
+                  <button
+                    ref={here ? active : null}
+                    aria-current={here ? 'true' : undefined}
+                    key={i}
+                    className={here ? 'hit current' : 'hit'}
+                    onClick={() => open({ kind, hit })}
+                  >
+                    {kind === 'files' ? <FileMark lang={hit.kind} /> : <Icon size={16} />}
+                    <span className="clip">
+                      <b>{kind === 'files' ? base(hit.path) : hit.label}</b>
+                      <small>
+                        {hit.path}
+                        {kind !== 'files' && ' · L' + hit.line}
+                      </small>
+                    </span>
+                    <span className="muted">
+                      {kind === 'semantic'
+                        ? semantic.data?.hits[i]?.matched.length
+                          ? 'Hybrid'
+                          : 'Meaning'
+                        : kind === 'text'
+                          ? ''
+                          : hit.kind}
+                    </span>
+                    {here && <ArrowDownLeft size={14} />}
+                  </button>
+                );
+                if (kind !== 'semantic' || !ask) return row;
+                return (
+                  <div key={i} className="auri-evidence">
+                    {row}
+                    <AskAuri
+                      variant="frame"
+                      about={'the semantic match in ' + hit.path + ' at line ' + hit.line}
+                      ask={() => ask(hit)}
+                    />
+                  </div>
+                );
+              })}
+            </section>
+          );
+        })}
+      </div>
+      <span className="sr-only" role="status" aria-atomic="true">
+        {current &&
+          (settled || selected) &&
+          index +
+            1 +
+            ' of ' +
+            rows.length +
+            ' · ' +
+            groups[rows[index].kind].title +
+            ' · ' +
+            current.label +
+            ' · ' +
+            current.path +
+            (current.line ? ' · line ' + current.line : '')}
+      </span>
+      <footer id={helpId}>
+        ↑ ↓ navigate · Enter to open
+        {!target && ' · Paste a stack trace to open its frames'}
+        {!settled && !!rows.length && ' · Searching…'}
+      </footer>
+    </div>
+  );
+}
+
+function Stack({
+  initial,
+  choose,
+  ask,
+  save,
+  back,
+}: {
+  initial: string;
+  choose: (hit: Hit) => void;
+  ask?: (hit: Hit) => void;
+  save: (text: string) => void;
+  back: () => void;
+}) {
+  const [input, set] = useState(initial);
+  const { data: frames, error } = useIndexRead(input, resolveFrames, 260);
+  const hits = frames?.result;
+  return (
+    <div className="finder">
+      <button className="finder-back" onClick={back}>
+        <ArrowLeft size={15} /> Back to search
+      </button>
+      <textarea
+        autoFocus
+        aria-label="Stack trace"
+        rows={5}
+        maxLength={STACK_LIMIT}
+        value={input}
+        placeholder={'Paste a stack trace to locate frames in this workspace.\n    at App (src/App.tsx:14:5)'}
+        onChange={(e) => {
+          save(e.target.value);
+          set(e.target.value);
+        }}
+      />
+      <div className="hits scroll">
+        {!hits ? (
+          <Pending error={error} />
+        ) : !hits.length ? (
+          <div className="empty" role="status">
+            No matching frames yet
+          </div>
+        ) : (
+          hits.map((hit, i) => {
+            const row = (
+              <button
+                key={i}
+                className={i === 0 ? 'hit current' : 'hit'}
+                title={hit.path + ' · L' + hit.line}
+                onClick={() => choose(hit)}
+              >
+                <FileMark lang={hit.kind} />
+                <span className="clip">
+                  <b>{base(hit.path)}</b>
+                  <small>{hit.path}</small>
+                </span>
+                <span className="muted">L{hit.line}</span>
+              </button>
+            );
+            if (!ask) return row;
+            return (
+              <div key={i} className="auri-evidence">
+                {row}
+                <AskAuri
+                  variant="frame"
+                  about={'the stack frame in ' + hit.path + ' at line ' + hit.line}
+                  ask={() => ask(hit)}
+                />
+              </div>
+            );
+          })
+        )}
+      </div>
+      <span className="sr-only" role="status" aria-atomic="true">
+        {!!hits?.length && hits.length + ' matching frames'}
+      </span>
+      <footer>
+        {hits?.length ?? 0} {hits?.length === 1 ? 'result' : 'results'} · {frames?.missing || 0} unmatched or
+        ambiguous · First 25 frames
+      </footer>
+    </div>
   );
 }

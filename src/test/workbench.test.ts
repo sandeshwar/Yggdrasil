@@ -27,6 +27,8 @@ describe('preload request validation', () => {
       { type: 'architecture', dir: '..' },
       { type: 'trace', path: 'x', target: '//y' },
       { type: 'search', mode: 'text', query: 'a'.repeat(257) },
+      { type: 'search', mode: 'files', query: 'a', dir: '../b' },
+      { type: 'textSearch', query: 'abc', dir: '/b' },
       { type: 'list', dir: '', offset: -1 },
       null,
       'list',

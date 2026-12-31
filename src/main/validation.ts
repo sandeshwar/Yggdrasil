@@ -148,6 +148,7 @@ export function validate(value: unknown): asserts value is Query {
       case 'search':
         if (
           (q.type === 'textSearch' || ['files', 'symbols', 'text'].includes(q.mode)) &&
+          (q.dir === undefined || q.dir === '' || validPath(q.dir)) &&
           typeof q.query === 'string' &&
           q.query.length <= 256 &&
           !q.query.includes('\0')

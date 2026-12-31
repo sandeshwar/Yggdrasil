@@ -451,9 +451,9 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
       case 'history':
         throw new Error('Git history is available in the desktop app. Browser folders exclude .git.');
       case 'textSearch':
-        return { hits: this.search('text', q.query), incomplete: false };
+        return { hits: this.search('text', q.query, RESULT_LIMIT, q.dir), incomplete: false };
       case 'search':
-        return this.search(q.mode, q.query);
+        return this.search(q.mode, q.query, RESULT_LIMIT, q.dir);
       default:
         return runAnalysis(this, q);
     }
