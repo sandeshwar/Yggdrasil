@@ -55,7 +55,8 @@ function commit(message: string) {
   return git('rev-parse', 'HEAD');
 }
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'ygg-review-'));
+  // Hosts pass a canonical root. The macOS temporary folder is a symlink.
+  root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ygg-review-')));
   index = new WorkspaceIndex(root, ':memory:');
 });
 afterEach(() => {

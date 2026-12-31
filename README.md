@@ -61,6 +61,15 @@ In **Architecture → Refactoring simulator**, choose **Move or rename file**. E
 
 </details>
 
+## See what your change affects
+
+```sh
+npm run build:main
+npm run --silent cli -- . affected main --format markdown
+```
+
+This lists the declarations your branch and uncommitted edits change, the files that use them, the tests to run and any import that still points to a deleted file. To use it in other projects and connect a coding agent with one command, [install `ygg`](docs/install.md).
+
 ## Query the dependency graph from the command line
 
 After `npm ci`, build the CLI once. Each query prints one JSON value for scripts, CI jobs, or coding agents.
@@ -80,7 +89,7 @@ To find dependents in the opposite direction, run `npm run --silent cli -- demo-
 
 ## Use Yggdrasil with coding agents
 
-The [local MCP server](docs/agents.md) keeps one checkout indexed across requests. Ask for callers, import paths, ranked tests or compact task context. Start with metadata and grant source or Git access separately. To try the same test ranking on Yggdrasil after building the CLI, run
+The [local MCP server](docs/agents.md) keeps one checkout indexed across requests. After [installing `ygg`](docs/install.md), run `ygg init` in your project to connect it. Ask what a change affects, or for callers, import paths, ranked tests or compact task context. Start with metadata and grant source or Git access separately. To try the same test ranking on Yggdrasil after building the CLI, run
 
 ```sh
 node scripts/yggdrasil.mjs . tests src/shared/packageExports.ts --source --focus module-sync --limit 2 --no-cache
@@ -90,8 +99,11 @@ Open citations in the [VS Code extension](docs/agent-ide.md). On desktop, [share
 
 ## Explore a repository
 
+Map, Source, Impact and Review are always in the toolbar. Overview, Zoom, Flow, Architecture, History and Profile are under **More**.
+
 | Question | Where to start |
 | --- | --- |
+| What does my change affect? | On desktop, open **Review** and choose **Find affected files and tests**. For one declaration, open **Impact** and pick it under **Changing**. |
 | Where is a feature implemented? | **Ctrl K** or **⌘ K** → [Semantic search](docs/intelligence.md). Try `format the counter` and open a result in Source. |
 | How does a value reach this function? | Open [Flow → Call tree](docs/knowledge.md) to follow callers, then [Data flow](docs/dataflow.md) to trace arguments and return values. |
 | Which modules are tightly coupled? | Use [Map → Lenses](docs/maps.md) to find cycles and inspect dependencies. Export the map as SVG. |

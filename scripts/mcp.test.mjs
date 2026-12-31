@@ -63,6 +63,14 @@ test('SDK discovery, strict tool schemas, local metadata only and private worker
     [from, to],
   );
   assert.equal((await call('ygg_impact', { path: to })).data.reachable, 3);
+  assert.deepEqual(
+    (await call('ygg_impact', { path: './' + to })).data,
+    (await call('ygg_impact', { path: to })).data,
+  );
+  assert.equal((await call('ygg_impact', { path: root + '/' + to })).data.path, to);
+  const wrong = await raw('ygg_impact', { path: 'wrong/' + to.split('/').pop() });
+  assert.equal(wrong.structuredContent.code, 'NOT_FOUND');
+  assert.ok(wrong.structuredContent.data.suggestions.some((item) => item.path === to));
   const context = await call('ygg_context', { task: 'value', path: to });
   assert.ok(context.data.items.length >= 3);
   assert.ok(!JSON.stringify(context).includes('PRIVATE_EXCERPT'));
@@ -75,6 +83,7 @@ test('SDK discovery, strict tool schemas, local metadata only and private worker
     ['css_parity', {}],
     ['impact', { path: '.env' }],
     ['changes', { scope: 'staged' }],
+    ['affected', {}],
   ]) {
     const denied = await raw('ygg_' + name, args);
     assert.equal(denied.isError, true);
@@ -165,7 +174,6 @@ test('CSS parity keeps pins, filters, byte limits and only returns safe finding 
     { dir: 'styles/..' },
     { dir: 'a//b' },
     { dir: 'a\\b' },
-    { dir: '.' },
     { dir: 'node_modules' },
     { limit: 51 },
     { limit: 0 },

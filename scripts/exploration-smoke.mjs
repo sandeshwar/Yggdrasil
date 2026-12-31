@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { _electron } from 'playwright-core';
+import { openTab } from './tabs.mjs';
 
 const dir = await mkdtemp(path.join(tmpdir(), 'auri-test-'));
 const root = path.join(dir, 'sample');
@@ -84,7 +85,7 @@ try {
   page.setDefaultTimeout(18000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  const tab = (name) => page.locator('.tabs').getByText(name, { exact: true }).click();
+  const tab = (name) => openTab(page, name);
   const button = (name) => page.getByRole('button', { name, exact: true });
   await page.locator('.ym-card').first().waitFor();
   await button('Map lenses').click();

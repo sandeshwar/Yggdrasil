@@ -2,14 +2,17 @@ import { validLine } from '../indexValidation.js';
 import type { ResearchIndex } from '../investigate.js';
 import type { Detail, SearchMode } from '../platform.js';
 import { includedReviewPath } from '../review.js';
+import type { SemanticHit } from '../meaning.js';
 import { impact, type Neighbors } from '../traversal.js';
 import type { EvidenceResult } from './read.js';
+import { usesOf, type NamedIndex } from '../symbolImpact.js';
+import { gapsFor, type Gaps } from '../unresolved.js';
 
 export type EvidenceIndex = ResearchIndex &
   Neighbors & {
     // Avoid loading all imports and symbols for a line bounds check.
     lineCount?(path: string): number;
-  };
+  } & Partial<Pick<NamedIndex, 'usage' | 'importers' | 'unresolved'>>;
 export const defaultBytes = 12 * 1024;
 const encoder = new TextEncoder();
 
@@ -56,7 +59,7 @@ export class Scope implements Neighbors {
       try {
         detail = this.index.detail(path);
       } catch {
-        throw new Error('OUT_OF_SCOPE');
+        throw new Error('NOT_FOUND');
       }
       if (detail.path !== path) throw new Error('OUT_OF_SCOPE');
       this.details.set(path, detail);
@@ -91,6 +94,57 @@ export class Scope implements Neighbors {
     const graph = impact(this, path, undefined, excludeTypes);
     if (graph.truncated) this.limit('graph_limit');
     return graph;
+  }
+
+  /** Files that use one declaration of a file. */
+  uses(path: string, symbol: string, excludeTypes = false) {
+    this.detail(path);
+    const { usage, importers } = this.index;
+    if (!usage || !importers) throw new Error('UNAVAILABLE');
+    const scope = this;
+    let graph;
+    try {
+      graph = usesOf(
+        {
+          neighbors: (...args) => scope.neighbors(...args),
+          usage: (file) => usage.call(this.index, file),
+          importers: (file, limit) => {
+            scope.check();
+            return importers.call(this.index, file, limit).filter((item) => includedReviewPath(item.path));
+          },
+          detail: (file) => scope.detail(file),
+          unresolved: () => [],
+          summary: () => ({}),
+        },
+        path,
+        symbol,
+        excludeTypes,
+      );
+    } catch (error) {
+      if (error instanceof Error && /^This file does not declare/.test(error.message))
+        throw new Error('UNKNOWN_SYMBOL');
+      throw error;
+    }
+    if (graph.truncated) this.limit('graph_limit');
+    if (graph.affected.some((item) => item.wholeFile)) this.reasons.add('file_level');
+    return graph;
+  }
+
+  /** Imports the index could not follow that may lead to one of these files. */
+  gaps(paths: string[]): { unresolved?: Gaps } {
+    const { unresolved, summary } = this.index;
+    if (!unresolved || !summary) return {};
+    this.check();
+    const gaps = gapsFor(
+      { unresolved: (n) => unresolved.call(this.index, n), summary: () => summary.call(this.index) },
+      paths,
+    );
+    if (!gaps) return {};
+    gaps.possible = gaps.possible.filter(
+      ({ path, specifier }) => includedReviewPath(path) && specifier.length <= 256,
+    );
+    if (gaps.possible.length) this.incomplete('unresolved_imports');
+    return { unresolved: gaps };
   }
 
   // FTS verification and explicit excerpts share one per-request allowance.
@@ -160,6 +214,23 @@ export class Scope implements Neighbors {
     });
     if (text) this.literals -= hits.length;
     return { hits, candidates: found.length, lowerBound };
+  }
+
+  /** Leads for a question. File contents count only with source permission. */
+  find(query: string, limit: number): SemanticHit[] {
+    this.check();
+    const { find } = this.index;
+    if (!find) return [];
+    // Leave most of the request's time for reading what was found.
+    const { hits, partial } = find.call(this.index, query, limit, '', this.source, 700, (path) =>
+      this.failedVerifications.add(path),
+    );
+    if (partial) this.incomplete('embeddings_incomplete');
+    this.check();
+    return hits.filter(({ path }) => {
+      if (this.failedVerifications.has(path)) this.incomplete('search_incomplete');
+      return includedReviewPath(path);
+    });
   }
 
   // A search can discover the target before we know which lead will win.

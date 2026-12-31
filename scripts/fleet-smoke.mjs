@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
+import { openTab } from './tabs.mjs';
 
 const temp = await mkdtemp(join(tmpdir(), 'distributed-check-'));
 const root = join(temp, 'storefront'),
@@ -104,7 +105,7 @@ try {
   await page.locator('.workspace').click();
   await page.locator('.choice').first().click();
   await page.locator('.workspace strong').getByText('storefront', { exact: true }).waitFor();
-  await page.locator('.tabs').getByText('Architecture', { exact: true }).click();
+  await openTab(page, 'Architecture');
   await button('Link repository to systems').click();
   await button('Repositories').click();
   await button('Save linked folders').click();
@@ -215,7 +216,7 @@ try {
   await button('Open waterfall').click();
   await page.locator('.recorded-row[aria-pressed=true]').filter({ hasText: '/api/orders/21' }).waitFor();
   await button('Clear trace').click();
-  await page.locator('.tabs').getByText('Architecture', { exact: true }).click();
+  await openTab(page, 'Architecture');
   await button('Repositories').click();
   await button('Forget saved links').click();
   await page.getByText('Saved paths removed.').waitFor();

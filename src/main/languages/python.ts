@@ -3,7 +3,7 @@ import { posix as path } from 'node:path';
 import { ancestors } from './lookup.js';
 import { parser } from '@lezer/python';
 import { named, syntax } from './syntax.js';
-import type { LanguagePlugin } from './registry.js';
+import type { LanguagePlugin, Resolver } from './registry.js';
 
 const analyze = syntax(parser, {
   ClassDefinition: named('class', 'VariableName'),
@@ -73,7 +73,7 @@ export const python: LanguagePlugin = {
         if (files.has(base + suffix)) return base + suffix;
       }
     }
-    return (from, specifier, member) => {
+    const resolve: Resolver = (from, specifier, member) => {
       const up = specifier.match(/^\.+/)?.[0].length ?? 0;
       const module = specifier.slice(up).replaceAll('.', '/');
       // An import from a package can name a child module, a re-export,
@@ -109,5 +109,7 @@ export const python: LanguagePlugin = {
       }
       return lookup('src/' + module);
     };
+    // A leading dot never names an installed package.
+    return Object.assign(resolve, { local: (_from: string, id: string) => id.startsWith('.') });
   },
 };

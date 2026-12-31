@@ -2,7 +2,7 @@ import { posix as path } from 'node:path';
 import { ancestors } from './lookup.js';
 import { parser } from '@lezer/go';
 import { named, syntax } from './syntax.js';
-import type { LanguagePlugin } from './registry.js';
+import type { LanguagePlugin, Resolver } from './registry.js';
 
 const analyze = syntax(parser, {
   ImportSpec(node, facts) {
@@ -48,7 +48,7 @@ export const go: LanguagePlugin = {
     function owner(file: string) {
       for (const dir of ancestors(file)) if (modules.has(dir)) return dir;
     }
-    return (from, specifier) => {
+    const resolve: Resolver = (from, specifier) => {
       const dir = owner(from);
       let target: string | undefined;
       if (dir === undefined) target = entries.get(specifier);
@@ -59,5 +59,11 @@ export const go: LanguagePlugin = {
       }
       return target && owner(target) === dir ? target : undefined;
     };
+    return Object.assign(resolve, {
+      local(from: string, specifier: string) {
+        const name = modules.get(owner(from) ?? '');
+        return !!name && specifier.startsWith(name + '/');
+      },
+    });
   },
 };

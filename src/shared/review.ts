@@ -89,6 +89,14 @@ export function includedReviewPath(path: string) {
   return !EXCLUDED_FILE.test(parts.pop()!) && !parts.some((name) => EXCLUDED_DIRS.has(name));
 }
 
+/** The folder that keeps a path out of the index, such as a tracked build or vendor folder. */
+export function skippedFolder(path: string) {
+  if (!validReviewPath(path)) return;
+  const parts = path.split('/').slice(0, -1);
+  const at = parts.findIndex((name) => EXCLUDED_DIRS.has(name));
+  return at < 0 ? undefined : parts.slice(0, at + 1).join('/');
+}
+
 export function isReviewQuery(input: unknown): input is ReviewQuery {
   if (!input || typeof input !== 'object') return false;
   const q = input as ReviewQuery;

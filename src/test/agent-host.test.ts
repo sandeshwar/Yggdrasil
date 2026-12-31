@@ -4,7 +4,14 @@ import type { IndexStatus, Workspace } from '../shared/platform';
 import { validate } from '../main/validation';
 import { ReadQueue } from '../main/agents/queue';
 import { AgentService, type AgentSession } from '../main/agents/service';
-import { discover, parseTool, parseWorkerRead, type Reply } from '../main/agents/tools';
+import {
+  discover,
+  InvalidArgument,
+  parseTool,
+  parseWorkerRead,
+  relativePaths,
+  type Reply,
+} from '../main/agents/tools';
 import { fit, frames } from '../main/agents/stdio';
 
 const metadata = { source: false, git: false };
@@ -39,10 +46,14 @@ function host() {
     },
     close: vi.fn(),
   };
-  const service = new AgentService(all, (fn) => {
-    update = fn;
-    return session;
-  });
+  const service = new AgentService(
+    all,
+    (fn) => {
+      update = fn;
+      return session;
+    },
+    60,
+  );
   const status = () => service.execute({ type: 'status' }, undefined, signal);
   return {
     service,
@@ -64,7 +75,7 @@ describe('agent boundaries', () => {
     for (const name of ['ygg_constructor', 'ygg_toString', 'ygg_recall', 'ygg_agentRead', 'ygg_review']) {
       expect(() => parseTool(name, {}, all)).toThrow('INVALID_ARGUMENT');
     }
-    expect(discover(all)).toHaveLength(9);
+    expect(discover(all)).toHaveLength(10);
     expect(discover(metadata)).toHaveLength(7);
     expect(() => parseWorkerRead({ type: 'css_parity' }, metadata)).toThrow('OUT_OF_SCOPE');
     expect(() => parseWorkerRead({ type: 'css_parity', dir: '..' }, all)).toThrow('INVALID_ARGUMENT');
@@ -150,6 +161,47 @@ describe('agent boundaries', () => {
     await vi.waitFor(async () => expect((await status()).data.ready).toBe(true));
     expect((await status()).snapshot).not.toBe(snapshot);
     service.close();
+  });
+  it('holds an early read until the first scan is done and suggests names for a wrong path', async () => {
+    const { service, read } = host();
+    await expect(service.execute(request, undefined, signal)).resolves.toMatchObject({ mode: 'static' });
+    read.mockRejectedValueOnce(new Error('NOT_FOUND'));
+    read.mockResolvedValueOnce({
+      data: { items: [{ path: 'src/a.ts', line: 1 }] as never[] },
+      partial: false,
+      truncated: false,
+      reasons: [],
+    });
+    await expect(service.execute(request, undefined, signal)).rejects.toMatchObject({
+      message: 'NOT_FOUND',
+      suggestions: [{ path: 'src/a.ts' }],
+    });
+    service.close();
+  });
+  it('accepts the path forms shells produce and names the argument that is wrong', () => {
+    const at = (path: unknown, root = '/work/app') => relativePaths({ path }, root);
+    expect(at('./src/a.ts')).toEqual({ path: 'src/a.ts' });
+    expect(at('/work/app/src/a.ts')).toEqual({ path: 'src/a.ts' });
+    expect(at('/work/application/a.ts')).toEqual({ path: '/work/application/a.ts' });
+    expect(at('../a.ts')).toEqual({ path: '../a.ts' });
+    expect(at('c:\\Work\\App\\src\\a.ts', 'C:\\Work\\App')).toEqual({ path: 'src/a.ts' });
+    expect(relativePaths({ dir: './styles/' }, '/work/app')).toEqual({ dir: 'styles' });
+    expect(relativePaths({ dir: '.' }, '/work/app')).toEqual({});
+    for (const [args, detail] of [
+      [{ path: '../a.ts' }, /^path: /],
+      [{ file: 'a.ts' }, /Unknown argument: file/],
+      [{}, /^path: /],
+    ] as const) {
+      let error: unknown;
+      try {
+        parseTool('ygg_impact', args, all);
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(InvalidArgument);
+      expect((error as InvalidArgument).detail).toMatch(detail);
+      expect((error as InvalidArgument).detail).not.toContain('a.ts');
+    }
   });
   it('preserves idle pins, blocks reads while scanning, and coalesces explicit refreshes', async () => {
     const { service, status, notify, session } = host();

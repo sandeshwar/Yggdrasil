@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { openTab } from './tabs.mjs';
 const dir = await mkdtemp(join(tmpdir(), 'engineering-'));
 const root = join(dir, 'storefront');
 let app, page;
@@ -96,7 +97,7 @@ try {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const button = (name) => page.getByRole('button', { name, exact: true });
-  const tab = (name) => page.locator('.tabs').getByText(name, { exact: true }).click();
+  const tab = (name) => openTab(page, name);
   const theme = page.getByRole('combobox', { name: 'Theme' });
   await page.locator('.ym-card').first().waitFor();
   await tab('Flow');

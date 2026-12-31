@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { openTab } from './tabs.mjs';
 
 const dir = await realpath(await mkdtemp(join(tmpdir(), 'node-inspector-')));
 const root = join(dir, 'orders');
@@ -72,7 +73,7 @@ try {
   await page.locator('.workspace').click();
   await page.locator('.choice').first().click();
   await page.locator('.workspace strong').getByText('orders', { exact: true }).waitFor();
-  await page.locator('.tabs').getByText('Flow', { exact: true }).click();
+  await openTab(page, 'Flow');
   await button('Live debugger').click();
   const field = page.getByLabel('Node inspector URL');
   await field.fill('ws://example.invalid:9229/');

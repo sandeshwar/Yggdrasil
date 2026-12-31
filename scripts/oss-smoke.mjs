@@ -7,6 +7,7 @@ import { mkdtemp, rm, readFile, lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { analyze, createResolver } from '../dist-electron/main/main/languages/index.js';
+import { openTab } from './tabs.mjs';
 
 const [vue, flask, django] = process.argv.slice(2).map((dir) => path.resolve(dir));
 assert(django, 'Supply the Vue, Flask and Django checkout directories');
@@ -59,7 +60,7 @@ try {
   page.setDefaultTimeout(25000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  const tab = (name) => page.locator('.tabs').getByText(name, { exact: true }).click();
+  const tab = (name) => openTab(page, name);
   const button = (name) => page.getByRole('button', { name, exact: true });
   const capture = async (name) => {
     if (process.env.YGGDRASIL_SCREENSHOTS)

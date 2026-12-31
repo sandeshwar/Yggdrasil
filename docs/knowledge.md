@@ -2,7 +2,7 @@
 
 Use the [live Node debugger](debugger.md) to observe a local process. [Systems](systems.md) shows inferred HTTP, messaging and database links.
 
-Open **Flow** on the current file. The demo starts at `src/App.tsx`. Its call tree links `App` to the `Header` JSX render and then to the `titleCase` call in `src/utils.ts`. Open that function, switch to **Flow**, and set **Direction** to **Callers** to see the reverse path.
+Open **More → Flow** on the current file. The demo starts at `src/App.tsx`. Its call tree links `App` to the `Header` JSX render and then to the `titleCase` call in `src/utils.ts`. Open that function, switch to **Flow**, and set **Direction** to **Callers** to see the reverse path.
 
 - **Entry point** lists the selected file's executable definitions and module scope. A source line within a function selects its body. When several functions share a line, use the selector to disambiguate them. The current file's entry can change without another parse.
 - **Flow depth** limits the displayed traversal to one through four links from the entry. Collapse a branch with its chevron. A cycle points to an ancestor in this branch. A shared node was already expanded elsewhere.

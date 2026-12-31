@@ -39,7 +39,7 @@ export type Location = {
   route?: Graph;
   grouped?: boolean;
   excludeTypes?: boolean;
-  impactFilters?: { filter: string; scope: string };
+  impactFilters?: { filter: string; scope: string; symbol?: string };
   folder?: string;
 };
 export type Navigation = { entries: Location[]; cursor: number };

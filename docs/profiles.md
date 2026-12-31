@@ -1,6 +1,6 @@
 # CPU profiles
 
-Open the workspace that matches the recorded revision. In **Profile**, choose **Import profile** or drop a V8 `.cpuprofile` file or a sampled Speedscope JSON file. For Node.js, you can capture a profile by adding `--cpu-prof` to a trusted application's normal Node command. Exit normally to let Node write the recording. Yggdrasil only reads captures you select.
+Open the workspace that matches the recorded revision. In **More → Profile**, choose **Import profile** or drop a V8 `.cpuprofile` file or a sampled Speedscope JSON file. For Node.js, you can capture a profile by adding `--cpu-prof` to a trusted application's normal Node command. Exit normally to let Node write the recording. Yggdrasil only reads captures you select.
 
 1. Sort **Hotspots** by **Self** to find functions where samples ended, or by **Total** to find expensive call paths. Filter by function name or source filename.
 2. Select a hotspot to inspect its heaviest caller context. The same function may appear in multiple places. Choose a specific segment in the flame graph to inspect just that stack.

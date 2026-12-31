@@ -324,7 +324,8 @@ describe('search, impact and trace', () => {
             { ...query, path: bad },
             { type: 'tests', path: bad },
           ];
-          for (const q of queries) expect(() => readEvidence(index, q, false, check)).toThrow('OUT_OF_SCOPE');
+          const code = bad === 'missing.ts' ? 'NOT_FOUND' : 'OUT_OF_SCOPE';
+          for (const q of queries) expect(() => readEvidence(index, q, false, check)).toThrow(code);
         }
       },
     );

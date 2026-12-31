@@ -9,8 +9,16 @@ import {
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import { fit } from './budget.js';
-import { openAgent } from './service.js';
-import { discover, failure, failures, parseTool, type Access } from './tools.js';
+import { NotFound, openAgent } from './service.js';
+import {
+  discover,
+  failure,
+  failures,
+  InvalidArgument,
+  parseTool,
+  relativePaths,
+  type Access,
+} from './tools.js';
 
 export { fit } from './budget.js';
 
@@ -33,7 +41,8 @@ export async function* frames(input: AsyncIterable<Buffer>, output?: NodeJS.Writ
   }
 }
 
-export async function serve(root: string, access: Access, version: string) {
+// opened is the root as the user typed it, which can be a link to the real one.
+export async function serve(root: string, access: Access, version: string, opened = root) {
   const service = openAgent(root, access);
   const server = new Server({ name: 'yggdrasil', version }, { capabilities: { tools: {} } });
   const tools = discover(access);
@@ -51,14 +60,25 @@ export async function serve(root: string, access: Access, version: string) {
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
     if (!ready) throw new McpError(ErrorCode.InvalidRequest, 'Initialize the client first.');
     try {
-      const { command, expected } = parseTool(params.name, params.arguments ?? {}, access);
+      const { command, expected } = parseTool(
+        params.name,
+        relativePaths(relativePaths(params.arguments ?? {}, opened), root),
+        access,
+      );
       const reply = await service.execute(command, expected, extra.signal);
       const result = fit(reply, command.type === 'context' ? command.maxBytes : undefined, extra.requestId);
       service.recordReply(reply);
       return result;
     } catch (error) {
       const code = failure(error);
-      if (code === 'INVALID_ARGUMENT') throw new McpError(ErrorCode.InvalidParams, failures[code]);
+      if (code === 'INVALID_ARGUMENT')
+        throw new McpError(
+          ErrorCode.InvalidParams,
+          error instanceof InvalidArgument ? error.detail : failures[code],
+        );
+      const suggestions = error instanceof NotFound ? error.suggestions : [];
+      const names = suggestions.map((s) => (s.name ? s.name + ' in ' : '') + s.path);
+      const hint = names.length ? ' Similar: ' + names.join(', ') : '';
       return {
         isError: true,
         structuredContent: {
@@ -69,9 +89,9 @@ export async function serve(root: string, access: Access, version: string) {
           partial: true,
           truncated: false,
           reasons: [code],
-          data: {},
+          data: suggestions.length ? { suggestions } : {},
         },
-        content: [{ type: 'text' as const, text: code + ' ' + failures[code] }],
+        content: [{ type: 'text' as const, text: code + ' ' + failures[code] + hint }],
       };
     }
   });

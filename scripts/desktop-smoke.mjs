@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { openTab } from './tabs.mjs';
 
 const profile = await mkdtemp(path.join(tmpdir(), 'yggdrasil-desktop-'));
 let app;
@@ -57,7 +58,7 @@ try {
     await report.scrollIntoViewIfNeeded();
     await capture('support');
     await page.keyboard.press('Escape');
-    await page.locator('.tabs').getByText('Architecture', { exact: true }).click();
+    await openTab(page, 'Architecture');
     await button('Boundaries').click();
     const boundaries = page.getByLabel('Architecture boundaries');
     await boundaries.getByLabel('Rule ID').fill('ui');
@@ -67,7 +68,7 @@ try {
     await boundaries.getByText('Errors found', { exact: true }).waitFor();
     assert((await boundaries.getByRole('button', { name: 'Ask Auri' }).count()) >= 1);
     await capture('boundaries');
-    await page.locator('.tabs').getByText('Map', { exact: true }).click();
+    await openTab(page, 'Map');
     await chooseTheme('dark');
     await capture('map-dark');
     await button('3D').click();
@@ -87,7 +88,7 @@ try {
     await capture('source');
     await chooseTheme('dark');
     await capture('source-dark');
-    await page.locator('.tabs').getByText('Impact').click();
+    await openTab(page, 'Impact');
     await button('Choose destination').click();
     await page.locator('.search-input input').fill('src/utils.ts');
     await page.locator('.hits .current').click();
@@ -136,7 +137,7 @@ try {
     await page.locator('.quick').click();
     await page.locator('.search-input input').fill('package.json');
     await page.locator('.hits .current').click();
-    await page.locator('.tabs').getByText('History').click();
+    await openTab(page, 'History');
     await page.getByTitle('Compare with workspace').first().click();
     // Loading and the empty comparison share layout styles. Wait for a completed result.
     await page

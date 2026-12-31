@@ -16,7 +16,7 @@ Bump `LANGUAGE_VERSION` when changing extraction, framework detection or resolut
 
 - The scanner accepts regular, valid UTF-8 files up to 1 MiB. It skips symbolic links, NUL-containing files, selected local configuration, common generated folders, vendor trees and known binary extensions. See `src/shared/exclusions.ts` for the list. The desktop and CLI check Git’s `core.ignorecase` setting when they encounter an ignore file. If no setting is available they check whether the filesystem treats two spellings of that filename as the same file. Unreadable ignore files exclude the affected subtree. The skipped counter counts a pruned directory once.
 - The scanner checks canonical paths, opens bounded file descriptors and verifies file metadata before and after reading. Linux also checks the open descriptor's target via `/proc/self/fd`. Source windows require an indexed file with a matching stamp. Refresh after an edit. A concurrent edit can cause a file to be skipped, and a filesystem preserving all four metadata fields can hide a change.
-- The cache stores identifiers, paths, specifiers and searchable trigram positions. Treat this data as sensitive even though the FTS tables omit a raw text column. It is unencrypted and can reveal source content. Ignore defaults do not guarantee secret detection. Protect the cache and CLI output as carefully as the source tree.
+- The cache stores identifiers, paths, specifiers, searchable trigram positions and vectors of short passages for semantic search. Treat this data as sensitive even though the FTS tables omit a raw text column. It is unencrypted and can reveal source content. Ignore defaults do not guarantee secret detection. Protect the cache and CLI output as carefully as the source tree.
 
 ## Query costs
 

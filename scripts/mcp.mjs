@@ -16,6 +16,7 @@ if (!root || !isAbsolute(root) || flags.some((f) => !['--source', '--git'].inclu
       canonical,
       { source: flags.includes('--source'), git: flags.includes('--git') },
       metadata.version,
+      root,
     );
   } catch {
     console.error('Cannot open agent host. Check Node, the workspace and npm run build:main.');

@@ -1,6 +1,6 @@
 # Find CSS issues with CSS parity
 
-Open **Architecture → CSS parity** in the desktop app or browser. Desktop also has a shortcut in **Review**. Try the bundled demo and filter for `hardcoded-color` to see findings in `styles/components.css`.
+Open **More → Architecture → CSS parity** in the desktop app or browser. Desktop also has a shortcut in **Review**. Try the bundled demo and filter for `hardcoded-color` to see findings in `styles/components.css`.
 
 ![CSS parity in Yggdrasil with the seven demo findings and a link to the first hardcoded color](screenshots/css-parity.png)
 

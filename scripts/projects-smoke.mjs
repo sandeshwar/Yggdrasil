@@ -11,6 +11,7 @@ import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron } from 'playwright-core';
+import { openTab } from './tabs.mjs';
 
 const dir = await mkdtemp(join(tmpdir(), 'team-catalog-'));
 const root = join(dir, 'web'),
@@ -92,7 +93,7 @@ try {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const button = (name) => page.getByRole('button', { name, exact: true });
-  const tab = (name) => page.locator('.tabs').getByText(name, { exact: true }).click();
+  const tab = (name) => openTab(page, name);
   await page.locator('.ym-card').first().waitFor();
   await app.evaluate(
     ({ dialog }, paths) => {

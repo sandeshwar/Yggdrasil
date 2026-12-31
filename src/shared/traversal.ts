@@ -1,5 +1,6 @@
 import { GRAPH_LIMIT } from './platform.js';
 import type { Impact } from './platform.js';
+import { gapsFor, type GapIndex } from './unresolved.js';
 
 export interface Neighbors {
   neighbors(path: string, direction: 'in' | 'out', limit: number, excludeTypes?: boolean): string[];
@@ -57,6 +58,13 @@ export function impact(index: Neighbors, path: string, limit = 1500, excludeType
     cycle: cycle.route,
     truncated: inbound.truncated || cycle.truncated,
   };
+}
+
+/** Impact as shown to people, with the links the index could not follow. */
+export function fileImpact(index: Neighbors & GapIndex, path: string, excludeTypes = false): Impact {
+  const result = impact(index, path, undefined, excludeTypes);
+  const gaps = gapsFor(index, [path, ...result.affected.map((item) => item.path)]);
+  return gaps ? { ...result, gaps } : result;
 }
 
 export function trace(index: Neighbors, path: string, target: string, limit = 4000, excludeTypes = false) {

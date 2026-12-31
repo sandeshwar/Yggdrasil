@@ -1,3 +1,6 @@
+import type { AffectedQuery, AffectedResult } from './affected.js';
+import type { Gaps } from './unresolved.js';
+import type { SymbolImpactResult } from './symbolImpact.js';
 import type { CatalogSource, CatalogShard } from './catalog.js';
 import type { ReviewProofQuery, ReviewProofResult } from './reviewProof.js';
 import type { BoardBridge } from './board.js';
@@ -36,6 +39,8 @@ export interface Summary {
   files: number;
   symbols: number;
   edges: number;
+  /** Imports that name this workspace but lead to no indexed file. */
+  unresolved?: number;
   skipped: number;
   languages: { name: string; count: number }[];
   updated: number;
@@ -113,8 +118,11 @@ export interface Impact {
   affected: { path: string; depth: number }[];
   cycle: string[];
   truncated: boolean;
+  /** Links the index could not follow. Absent when every local import resolved. */
+  gaps?: Gaps;
 }
 export type Query =
+  | AffectedQuery
   | ReachQuery
   | ({ type: 'traceSource' } & TraceSource)
   | { type: 'fileVersion'; path: string }
@@ -145,8 +153,10 @@ export type Query =
   | { type: 'compare'; path: string; revision: string }
   | { type: 'history'; path: string }
   | { type: 'impact'; path: string; excludeTypes?: boolean }
+  | { type: 'symbolImpact'; path: string; symbol: string; excludeTypes?: boolean }
   | { type: 'trace'; path: string; target: string; excludeTypes?: boolean };
 export interface Results {
+  affected: AffectedResult;
   reach: ReachResult;
   fileVersion: string;
   traceSource: SourceCheck;
@@ -177,6 +187,7 @@ export interface Results {
   compare: Comparison;
   history: Change[];
   impact: Impact;
+  symbolImpact: SymbolImpactResult;
   trace: { path: string[]; truncated: boolean; graph: Graph };
 }
 export type ThemePreference = 'light' | 'dark' | 'system';

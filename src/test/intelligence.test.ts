@@ -99,16 +99,59 @@ describe('local embedding retrieval and memory', () => {
       ).hits[0],
     ).toMatchObject(item);
   });
-  it('splits compound identifiers and marks partial definition coverage', async () => {
+  it('splits compound identifiers and marks results as partial until every file is read', async () => {
     expect(terms('HTTPResponsePrice fetch_order')).toEqual(['http', 'response', 'price', 'fetch', 'order']);
-    const model = await StaticModel.load();
-    const vectors = new SemanticIndex(model, [
-      {
-        path: 'order.js',
-        symbols: Array.from({ length: 300 }, (_, i) => ({ line: i + 1, name: 'order' + i })),
-      },
-    ]);
-    expect(vectors.search('order')).toMatchObject({ partial: true, passages: 20, files: 1 });
+    const vectors = new SemanticIndex(await StaticModel.load());
+    const symbols = Array.from({ length: 5 }, (_, i) => ({ line: i + 1, name: 'order' + i }));
+    const extend = (budget: number) => {
+      const read = () => ({ symbols, source: 'x\n'.repeat(5) });
+      vectors.extend([], () => ['a.js', 'b.js'], read, { dir: '', limit: 1, text: true, budget });
+      return vectors.closest('order');
+    };
+    expect(extend(-1)).toMatchObject({ partial: true, count: 0 });
+    expect(extend(60000).partial).toBe(false);
+  });
+  it('blends words, comments and names, opens the matching line and counts only the folder', () => {
+    const { db, dir, open } = fixture();
+    fs.mkdirSync(join(dir, 'src'));
+    const write = (path: string, text: string) => fs.writeFileSync(join(dir, path), text);
+    write('src/a.ts', '// Set up.\n\nregister({\n  retries: 3, // give up after a flaky upload\n});\n');
+    write(
+      'src/b.ts',
+      '/** Ask the operator for a passphrase without echoing it. */\nexport function prompt2() {}\n',
+    );
+    for (let i = 0; i < 40; i++) write(`src/upload${i}.ts`, `export const upload${i} = ${i};\n`);
+    db.refresh();
+    const flaky = db.semantic('flaky upload', false, 'src');
+    expect(flaky.hits[0]).toMatchObject({ path: 'src/a.ts', line: 4, kind: 'text' });
+    expect(flaky).toMatchObject({ files: 42, partial: false, more: true });
+    expect(flaky.hits).toHaveLength(32);
+    expect(db.semantic('hidden password entry', false, 'src').hits[0]).toMatchObject({
+      path: 'src/b.ts',
+      label: 'prompt2',
+      line: 2,
+    });
+    write('mail.ts', 'export function unsubscribeEmails(){ return false }\n');
+    db.refresh();
+    // The start of the file matches best, but the result names its definition.
+    expect(db.semantic('stop receiving newsletters').hits).toContainEqual(
+      expect.objectContaining({ path: 'mail.ts', label: 'unsubscribeEmails', matched: [] }),
+    );
+    expect(db.semantic('banana bread recipe').hits).toEqual([]);
+    // Stored vectors are reused, except those of a file that changed.
+    write('src/b.ts', 'export function unsubscribeNewsletter() {}\n');
+    const read = vi.spyOn(WorkspaceIndex.prototype, 'readSource');
+    const again = open();
+    const hit = again.find('stop receiving newsletters', 1, 'src').hits[0];
+    expect(hit).toMatchObject({ path: 'src/b.ts', label: 'unsubscribeNewsletter' });
+    expect(read.mock.calls.length).toBeLessThan(5);
+    read.mockRestore();
+  });
+  it('answers from words while a large project is still being read', () => {
+    const { db } = fixture();
+    const early = db.find('unsubscribe emails', 5, '', true, -1);
+    expect(early).toMatchObject({ partial: true, passages: 0, hits: [{ path: 'email/notify.ts' }] });
+    expect(db.find('unsubscribe emails', 5).partial).toBe(false);
   });
   it('refreshes vectors and keeps explicit records across sessions without trusting changed anchors', () => {
     const { db, open, dir } = fixture();

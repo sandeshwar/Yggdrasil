@@ -61,13 +61,15 @@ Maps show static project-local relationships detected by the enabled language an
 
 Use the filter icon next to the scope selector to narrow the visible nodes by path and language. In a focused neighborhood, choose **Imports** to follow outgoing links or **Imported by** to follow incoming links. The root stays visible. Filtering never fetches hidden nodes beyond the current graph budget. **Clear filters** restores the loaded graph.
 
+**Impact** lists every file that may depend on the selected one. In JavaScript and TypeScript, pick a declaration under **Changing** to list only its users. A warning appears if a local import that matches no file might point here.
+
 **Impact → Choose destination** searches for a directed route in the index, even beyond the loaded neighborhood. Choose **Show path on map** to hide unrelated links and inspect the chain in 2D or 3D. The map displays up to the first 80 files on the path. The complete returned chain is available in the Impact view. To work in reverse, select **Trace** beside an affected file. Back and forward actions retain the map scope.
 
 A truncated scan may miss paths. An import chain shows possible static dependencies. It cannot establish runtime execution order.
 
 ## Semantic zoom
 
-Choose **Zoom** to walk the workspace from its root down to individual definitions. The treemap, city and matrix use the same immediate child groups as **Architecture**. Their counts cover indexed files and resolved imports. They exclude unindexed paths and inferred runtime calls.
+Choose **More → Zoom** to walk the workspace from its root down to individual definitions. The treemap, city and matrix use the same immediate child groups as **Architecture**. Their counts cover indexed files and resolved imports. They exclude unindexed paths and inferred runtime calls.
 
 - **Treemap** uses an area weight of `1 + log₂(file count)` per item. Log scaling leaves room to select small items alongside large folders. Files have a weight of one.
 - **City** projects the same groups as buildings. Each building has a short base. Additional height follows `log₂(1 + incoming imports + outgoing imports)` relative to the busiest visible item. Drag to orbit, use Shift and arrows with a building focused or reset the camera with the circular arrow. Overlapping labels can be hidden.

@@ -13,7 +13,14 @@ import { validRef, validReviewPath, type ReviewFile } from '../../shared/review.
 import { looksLikeTest } from '../../shared/reports/index.js';
 import { sourceLines } from '../../shared/sourceLines.js';
 import type { WorkspaceIndex } from '../core/index.js';
-import { analyze, builtins, createResolver, languageFor, type Dependency } from '../languages/index.js';
+import {
+  analyze,
+  builtins,
+  createResolver,
+  isResolverConfig,
+  languageFor,
+  type Dependency,
+} from '../languages/index.js';
 import { HASH, included, reader, resolve } from './gitReader.js';
 
 type Git = ReturnType<typeof reader>;
@@ -21,7 +28,6 @@ type Focus = Pick<ReviewFile, 'path' | 'oldPath'>;
 type Tree = Map<string, { id: string; bytes: number }>;
 type Facts = Map<string, Dependency[]>;
 const malformed = 'Unexpected Git objects. Reload the comparison.';
-const config = /^(?:tsconfig\.json|jsconfig\.json|package\.json|go\.mod|Cargo\.toml|composer\.json)$/;
 const supportsLinks = new Set(builtins.filter((p) => p.analyze && p.createResolver).map((p) => p.name));
 const page = 100;
 const kib = 1024;
@@ -99,7 +105,7 @@ function snapshots(git: Git, before: Tree, after: Tree) {
     priority: string[] = [],
     rest: string[] = [];
   for (const path of all) {
-    if (config.test(posix.basename(path))) configs.push(path);
+    if (isResolverConfig(path)) configs.push(path);
     else if (supportsLinks.has(languageFor(path))) (changed.has(path) ? priority : rest).push(path);
   }
   const selected: string[] = [];
@@ -125,7 +131,7 @@ function snapshots(git: Git, before: Tree, after: Tree) {
       total + size > 4 * 1024 * kib ||
       pair.some((item) => item.bytes > 256 * kib)
     ) {
-      if (config.test(posix.basename(path)))
+      if (isResolverConfig(path))
         throw new Error('Manifest budget exceeded. Open a smaller committed folder.');
       partial = true;
       continue;
@@ -148,7 +154,7 @@ function snapshots(git: Git, before: Tree, after: Tree) {
   for (const path of selected) {
     const old = content(before, path),
       next = content(after, path);
-    if (config.test(posix.basename(path))) {
+    if (isResolverConfig(path)) {
       if ((old === undefined && before.has(path)) || (next === undefined && after.has(path)))
         throw new Error('Cannot read a committed resolver manifest.');
       continue;

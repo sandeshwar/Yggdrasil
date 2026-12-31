@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { openTab } from './tabs.mjs';
 
 const temp = await mkdtemp(join(tmpdir(), 'workspace-control-'));
 const root = join(temp, 'storefront'),
@@ -34,7 +35,7 @@ try {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const button = (name) => page.getByRole('button', { name, exact: true });
-  const tab = (name) => page.locator('.tabs').getByText(name, { exact: true }).click();
+  const tab = (name) => openTab(page, name);
   const map = page.getByRole('region', { name: 'System map' });
   await page.locator('.ym-card').first().waitFor();
   await tab('Architecture');

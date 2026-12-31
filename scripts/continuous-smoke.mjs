@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
+import { openTab } from './tabs.mjs';
 const temp = await mkdtemp(join(tmpdir(), 'continuous-check-'));
 const root = join(temp, 'marketplace');
 let app, page;
@@ -68,7 +69,7 @@ try {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const button = (name) => page.getByRole('button', { name, exact: true });
-  const tab = (name) => page.locator('.tabs').getByText(name, { exact: true }).click();
+  const tab = (name) => openTab(page, name);
   await page.locator('.ym-card').first().waitFor();
   await app.evaluate(({ dialog }, dir) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });

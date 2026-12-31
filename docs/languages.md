@@ -32,6 +32,15 @@ The index first extracts facts per file, then resolves imports against a complet
 
 The registry drops empty strings, NUL-bearing strings and invalid line numbers. Names, kinds and import specifiers are limited to 512, 64 and 2,048 UTF-16 code units respectively. To bound repeated prefixes in grouped imports, the Lezer analyzers limit expanded import text to 4,194,304 UTF-16 units per file. Rust module lookup limits ancestor traversal to 128 syntax nodes. Line scanners skip declaration matching on lines over 4,096 code units while maintaining their comment state. A per-file parser exception leaves the source searchable and adds a warning subject to the worker's warning limit.
 
+The JavaScript and TypeScript resolver also follows these links:
+
+- Path aliases inherited through `extends`, including arrays and shared packages, and those of projects under `references`.
+- Workspace packages whose manifest points at build output such as `dist`. The link leads to the matching source file.
+- Private `#imports` and export patterns such as `./*`.
+- Workers created with `new Worker(new URL('./worker.ts', import.meta.url))`.
+
+A relative path, alias or workspace package that matches no file is counted as unresolved. Impact warns when such an import could name a file in the answer.
+
 For plain JavaScript `require` calls, indexed runtime files and directory entries take precedence over TypeScript and bundler fallbacks. The JS resolver distinguishes literal CommonJS calls and TypeScript import assignments from ES imports when selecting package export conditions. It follows ordered `node`, `import`, `require` and `default` branches up to 16 levels deep. Bare Node built-ins stay external. When a named package declares an export map, a missing subpath, a null entry or a missing loader condition leaves the import unresolved. A named package root resolves inside the package directory even if a sibling file has the same basename. The JS resolver reads indexed `tsconfig.json`, `jsconfig.json` and `package.json` files. Go reads `go.mod`. PHP accepts PSR-4 strings or arrays from `autoload` and `autoload-dev`, chooses the most specific matching namespace prefix and leaves ambiguous matches unresolved. It skips mappings with more than 64 candidate roots. Manifest text above 512 Ki UTF-16 code units is ignored. Relative config inheritance follows up to 16 indexed TS/JS configurations, with cycle detection. Path rules accept exact keys and up to 1,024 single-wildcard keys, using up to 16 targets each. Configurations with other filenames, package-based inheritance, export patterns, custom conditions and virtual files require additional resolver support.
 
 ## Checks on real source

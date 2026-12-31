@@ -1,4 +1,4 @@
-import { packageExport } from '../../shared/packageExports.js';
+import { packageExport, packageImport } from '../../shared/packageExports.js';
 import { posix as path } from 'node:path';
 import ts from 'typescript';
 import { ancestors, UniquePaths } from './lookup.js';
@@ -45,15 +45,54 @@ function aliasConfig(config: Manifest, directory: string) {
     else if (extra === undefined && wildcard.length < 1024) wildcard.push({ prefix, suffix, targets });
   }
   wildcard.sort((a, b) => b.prefix.length - a.prefix.length);
-  let parent: string | undefined;
-  if (bounded(config.extends) && config.extends.startsWith('.')) {
-    const root = path.join(directory, config.extends);
-    parent = root.endsWith('.json') ? root : root + '.json';
-  }
-  return { base, directory, exact, wildcard, parent, hasPaths: !!paths };
+  // Later entries of an extends array override earlier ones.
+  const parents = (Array.isArray(config.extends) ? config.extends : [config.extends])
+    .filter((entry): entry is string => bounded(entry) && entry.startsWith('.'))
+    .slice(-16)
+    .reverse()
+    .map((entry) => {
+      const root = path.join(directory, entry);
+      return root.endsWith('.json') ? root : root + '.json';
+    });
+  // A solution file delegates its own folder to sibling projects, for example
+  // tsconfig.app.json. Projects in other folders have their own nearest config.
+  const siblings = (Array.isArray(config.references) ? config.references : [])
+    .slice(0, 16)
+    .map((entry) => record(entry)?.path)
+    .filter((entry): entry is string => bounded(entry) && entry.endsWith('.json'))
+    .map((entry) => path.join(directory, entry))
+    .filter((entry) => path.dirname(entry) === directory);
+  // Without a rootDir, the compiler keeps paths below the common input folder.
+  const inputs = (Array.isArray(config.include) ? config.include : []).filter(bounded).map((entry) =>
+    entry
+      .split(/\/?[^/]*[*?]/)[0]
+      .replace(/^\.\//, '')
+      .split('/'),
+  );
+  const shared = inputs[0]?.filter((part, i) => inputs.every((entry) => entry[i] === part));
+  const input = bounded(options?.rootDir) ? options.rootDir : shared?.join('/');
+  const output =
+    bounded(options?.outDir) && input !== undefined
+      ? { from: path.join(directory, options.outDir), to: path.join(directory, input) }
+      : undefined;
+  return { base, directory, exact, wildcard, parents, siblings, output, hasPaths: !!paths };
 }
 
 type Config = ReturnType<typeof aliasConfig>;
+
+const outputs = new Set(['dist', 'build', 'lib', 'out', 'output', 'es', 'esm', 'cjs']);
+// Published entry points usually name compiled files that are ignored or not
+// built yet. Recover the source path below the output directory.
+function outputStem(entry: string) {
+  const parts = path.normalize(entry).split('/');
+  let depth = 0;
+  while (depth < parts.length - 1 && outputs.has(parts[depth])) depth++;
+  if (!depth) return;
+  return parts
+    .slice(depth)
+    .join('/')
+    .replace(/(?:\.d)?\.[cm]?[jt]sx?$/, '');
+}
 
 function aliasMatch(config: Config, id: string) {
   const exact = config.exact.get(id);
@@ -71,7 +110,7 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
   const configs = new Map<string, Config>();
   for (const file of paths) {
     const name = path.basename(file);
-    if (!['package.json', 'tsconfig.json', 'jsconfig.json'].includes(name)) continue;
+    if (name !== 'package.json' && !/^[jt]sconfig\b.*\.json$/.test(name)) continue;
     const text = readConfig(file);
     if (!text) continue;
     // Keep "." for the root, matching path.join when a relative import reaches it.
@@ -112,6 +151,22 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
     }
   }
 
+  // A compiler configuration says which source a compiled path comes from.
+  const compiled = [...configs.values()]
+    .flatMap(({ output }) => (output && output.from !== output.to ? [output] : []))
+    .sort((a, b) => b.from.length - a.from.length);
+  function findCompiled(target: string) {
+    const match = compiled.find(({ from }) => target.startsWith(from + '/'));
+    return match && findFile(path.join(match.to, target.slice(match.from.length + 1)));
+  }
+
+  function findSource(pkg: string, entry: string) {
+    const known = findCompiled(path.join(pkg, entry));
+    if (known) return known;
+    const stem = outputStem(entry);
+    return stem && (findFile(path.join(pkg, 'src', stem)) ?? findFile(path.join(pkg, stem)));
+  }
+
   function findDirectory(base: string, loader: Loader, runtime = false) {
     const pkg = manifests.get(base);
     if (pkg) {
@@ -143,6 +198,7 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
     return (
       findFile(index) ??
       (pkg && bounded(pkg.types) ? findFile(path.join(base, pkg.types)) : undefined) ??
+      (pkg && bounded(pkg.main) ? findSource(base, pkg.main) : undefined) ??
       findFile(path.join(base, 'src/index'))
     );
   }
@@ -159,20 +215,46 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
     return (loader === 'commonjs' ? lookup(true) : undefined) ?? lookup(false);
   }
 
+  // Resolve inheritance once per config. The closest setting wins.
+  const inherited = new Map<Config, { base?: string; aliases?: Config }>();
+  function effective(config: Config) {
+    const known = inherited.get(config);
+    if (known) return known;
+    const result: { base?: string; aliases?: Config } = {};
+    const seen = new Set<Config>();
+    function visit(current?: Config) {
+      if (!current || seen.has(current) || seen.size >= 16) return;
+      seen.add(current);
+      result.base ??= current.base;
+      if (current.hasPaths) result.aliases ??= current;
+      for (const parent of current.parents) visit(configs.get(parent));
+    }
+    visit(config);
+    if (!result.base && !result.aliases) for (const file of config.siblings) visit(configs.get(file));
+    inherited.set(config, result);
+    return result;
+  }
+
+  // Only the closest package scope can define private imports.
+  function findPrivate(from: string, id: string, loader: Loader) {
+    for (const dir of ancestors(from)) {
+      const pkg = dir || '.';
+      const manifest = manifests.get(pkg);
+      if (!manifest) continue;
+      const entry = packageImport(manifest.imports, loader === 'import' ? 'import' : 'require', id);
+      if (!entry) return;
+      return entry.startsWith('./')
+        ? (findTarget(path.join(pkg, entry)) ?? findSource(pkg, entry))
+        : findPackage(entry, loader);
+    }
+  }
+
   function findAlias(from: string, id: string, loader: Loader) {
     for (const dir of ancestors(from)) {
-      let current =
+      const current =
         configs.get(path.join(dir, 'tsconfig.json')) ?? configs.get(path.join(dir, 'jsconfig.json'));
       if (!current) continue;
-      let base: string | undefined;
-      let aliases: Config | undefined;
-      const seen = new Set<Config>();
-      while (current && !seen.has(current) && seen.size < 16) {
-        seen.add(current);
-        base ??= current.base;
-        if (current.hasPaths) aliases ??= current;
-        current = current.parent ? configs.get(current.parent) : undefined;
-      }
+      const { base, aliases } = effective(current);
       if (aliases) {
         for (const entry of aliasMatch(aliases, id) ?? []) {
           const file = findEntry(path.join(base ?? aliases.directory, entry), loader);
@@ -184,19 +266,7 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
     }
   }
 
-  return (from: string, raw: string, member?: string) => {
-    const loader = member !== 'require' ? 'import' : /\.[cm]?js$/i.test(from) ? 'commonjs' : 'require';
-    const id = raw.split('?')[0];
-    if (!id || id.startsWith('/') || id.includes(':') || id.includes('\\')) return;
-    if (id.startsWith('./') || id.startsWith('../') || id === '.' || id === '..') {
-      const file = path.join(path.dirname(from), id);
-      return findEntry(file, loader, id);
-    }
-    if (nodeBuiltins.has(id)) return;
-    if (configs.size) {
-      const file = findAlias(from, id, loader);
-      if (file) return file;
-    }
+  function findPackage(id: string, loader: Loader) {
     const parts = id.split('/');
     const name = parts.splice(0, id.startsWith('@') ? 2 : 1).join('/');
     const pkg = packages.get(name);
@@ -207,10 +277,51 @@ export function resolveJavaScript({ paths, files, readConfig }: Workspace) {
       // A trailing slash denotes a subpath, not the exported package root.
       if (id.endsWith('/')) return;
       const entry = packageExport(exports, loader === 'import' ? 'import' : 'require', subpath);
-      return entry && findTarget(path.join(pkg, entry));
+      return entry && (findTarget(path.join(pkg, entry)) ?? findSource(pkg, entry));
     }
     // Legacy subpaths have their own file and directory lookup, including
     // a nested package.json. The named root already identifies a directory.
-    return subpath ? findEntry(path.join(pkg, subpath), loader, subpath) : findEntry(pkg, loader, '.');
-  };
+    return subpath
+      ? (findEntry(path.join(pkg, subpath), loader, subpath) ?? findSource(pkg, subpath))
+      : findEntry(pkg, loader, '.');
+  }
+
+  // Only specifiers that can't come from the registry or the runtime. A
+  // catch-all alias such as "*" says nothing about where a name lives.
+  function local(from: string, raw: string) {
+    const id = raw.split('?')[0];
+    if (/^\.{1,2}(?:\/|$)/.test(id) || /^#[^/]/.test(id)) return true;
+    if (nodeBuiltins.has(id) || !/^[@~\w]/.test(id) || id.includes(':')) return false;
+    const name = id.split('/', id.startsWith('@') ? 2 : 1).join('/');
+    if (packages.has(name)) return true;
+    for (const dir of ancestors(from)) {
+      const config =
+        configs.get(path.join(dir, 'tsconfig.json')) ?? configs.get(path.join(dir, 'jsconfig.json'));
+      if (!config) continue;
+      const { aliases } = effective(config);
+      return (
+        !!aliases &&
+        (aliases.exact.has(id) ||
+          aliases.wildcard.some(({ prefix }) => prefix.length > 1 && id.startsWith(prefix)))
+      );
+    }
+    return false;
+  }
+
+  function resolve(from: string, raw: string, member?: string) {
+    const loader = member !== 'require' ? 'import' : /\.[cm]?js$/i.test(from) ? 'commonjs' : 'require';
+    const id = raw.split('?')[0];
+    if (!id || id.startsWith('/') || id.includes(':') || id.includes('\\')) return;
+    if (id.startsWith('./') || id.startsWith('../') || id === '.' || id === '..') {
+      const file = path.join(path.dirname(from), id);
+      return findEntry(file, loader, id) ?? findCompiled(file);
+    }
+    if (nodeBuiltins.has(id)) return;
+    if (configs.size) {
+      const file = findAlias(from, id, loader);
+      if (file) return file;
+    }
+    return id.startsWith('#') ? findPrivate(from, id, loader) : findPackage(id, loader);
+  }
+  return Object.assign(resolve, { local });
 }

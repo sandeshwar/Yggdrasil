@@ -18,6 +18,7 @@ Switching themes preserves the current view, including graph zoom and source nav
 | `npm start` | Run the built application without Vite |
 | `npm run test:desktop` | Build and run Playwright against Electron with an isolated user profile and the checkout as a Git fixture |
 | `npm run test:connected` | Exercise shared reviews, cross-package impact, working tree review, live OTLP and Auri failure investigation |
+| `npm run pack:cli` | Build the [installable command line and agent server](install.md) under `release/cli/` |
 | `npm run test:agents` | After `npm run build:main`, check the [agent tools](agents.md), CLI parity and [VS Code client](agent-ide.md) against the compiled host |
 | `npm run benchmark:agents -- demo-project src/format.ts 100 1` | After `npm run build:main`, measure [MCP startup and warm reads](agent-benchmarks.md) with one local client |
 | `npm run benchmark:incidents` | Check retrieval and citations on fixtures, with optional historical Vue cases described in the [benchmark guide](incident.md) |
@@ -35,6 +36,7 @@ Switching themes preserves the current view, including graph zoom and source nav
 | `npm run test:browser` | Build and test in Chromium. Set `CHROMIUM_PATH` if the executable is outside `/usr/bin/chromium` |
 | `npm run package` | Build an unsigned application directory for the current platform under `release/` |
 | `npm run benchmark` | Measure the local index on generated TypeScript files |
+| `npm run benchmark:search` | Measure search accuracy with tuned and held-out questions |
 | `npm run benchmark:semantic` | Measure local vector indexing and retrieval for 100,000 synthetic files |
 | `npm run benchmark:polyglot` | Exercise five languages, high fan-out, and an 800-file change |
 | `npm run test:scale` | Build and exercise 100,000 generated modules through the Electron UI |

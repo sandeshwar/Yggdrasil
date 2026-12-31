@@ -293,6 +293,7 @@ test('short Unicode identifiers do not trigger a literal focus below the trigram
   f.user.allowSource = true;
   f.origin.text = 'export function 𐐀a() {}\n';
   f.write('a.ts', f.origin.text);
+  await wait(5);
   f.origin.getWordRangeAtPosition = () => new Range(new Position(0, 16), new Position(0, 19));
   await f.run('inspect');
   for (const name of ['ygg_context', 'ygg_tests']) {
@@ -445,6 +446,8 @@ test('language references require user opt-in and a separate command, with exact
 test('same-line provider references show distinct one-based UTF-16 columns', async (t) => {
   const f = await fixture(t);
   f.write('b.ts', '// use\n😀 call(); call();\n');
+  // The session only trusts files saved before it started.
+  await wait(5);
   const doc = f.open('b.ts');
   f.user.languageEvidence = true;
   f.provide = () => [location(doc, 1, 3), location(doc, 1, 11)];

@@ -1,4 +1,6 @@
 import { posix as path } from 'node:path';
+import { isAsset } from '../../shared/unresolved.js';
+import type { Binding, Usage } from '../../shared/symbolImpact.js';
 
 export interface Definition {
   name: string;
@@ -17,9 +19,17 @@ export interface Dependency {
 export interface Analysis {
   symbols: Definition[];
   imports: Dependency[];
+  /** Names bound by the import at the same position. A gap means unknown. */
+  bindings?: (Binding[] | undefined)[];
+  /** How top-level declarations use each other. */
+  usage?: Usage;
 }
 
-export type Resolver = (from: string, specifier: string, member?: string) => string | undefined;
+export type Resolver = {
+  (from: string, specifier: string, member?: string): string | undefined;
+  /** Whether an unresolved specifier names something inside the workspace. */
+  local?(from: string, specifier: string): boolean;
+};
 
 export interface Workspace {
   readonly paths: readonly string[];
@@ -41,17 +51,24 @@ function validate(results: Analysis): Analysis {
   const validLine = (n: number) => Number.isSafeInteger(n) && n > 0;
   const validText = (value: string, limit: number) =>
     typeof value === 'string' && value.length > 0 && value.length <= limit && !value.includes('\0');
+  const { bindings, usage } = results;
+  const kept: Analysis['bindings'] = [];
+  const imports = results.imports.filter(({ specifier, member, typeOnly, line }, i) => {
+    const valid =
+      validText(specifier, 2048) &&
+      validLine(line) &&
+      (member === undefined || validText(member, 2048)) &&
+      (typeOnly === undefined || typeof typeOnly === 'boolean');
+    if (valid) kept.push(bindings?.[i]);
+    return valid;
+  });
   return {
     symbols: results.symbols.filter(
       ({ name, kind, line }) => validText(name, 512) && validText(kind, 64) && validLine(line),
     ),
-    imports: results.imports.filter(
-      ({ specifier, member, typeOnly, line }) =>
-        validText(specifier, 2048) &&
-        validLine(line) &&
-        (member === undefined || validText(member, 2048)) &&
-        (typeOnly === undefined || typeof typeOnly === 'boolean'),
-    ),
+    imports,
+    ...(bindings ? { bindings: kept } : {}),
+    ...(usage ? { usage } : {}),
   };
 }
 
@@ -110,8 +127,7 @@ export function createRegistry(plugins: readonly LanguagePlugin[]) {
     // Build each language's lookup tables only on its first edge. Several
     // languages may share a resolver, e.g. TS and JS in a mixed project.
     const resolvers = new Map<NonNullable<LanguagePlugin['createResolver']>, Resolver>();
-    return (from, specifier, member) => {
-      if (!specifier || specifier.length > 2048) return;
+    const resolverFor = (from: string) => {
       const factory = lookup(from)?.createResolver;
       if (!factory) return;
       let resolve = resolvers.get(factory);
@@ -119,9 +135,23 @@ export function createRegistry(plugins: readonly LanguagePlugin[]) {
         resolve = factory(workspace);
         resolvers.set(factory, resolve);
       }
-      const target = resolve(from, specifier, member);
-      return target && files.has(target) ? target : undefined;
+      return resolve;
     };
+    return Object.assign(
+      (from: string, specifier: string, member?: string) => {
+        if (!specifier || specifier.length > 2048) return;
+        const target = resolverFor(from)?.(from, specifier, member);
+        return target && files.has(target) ? target : undefined;
+      },
+      {
+        local(from: string, specifier: string) {
+          if (isAsset(specifier)) return false;
+          const resolve = resolverFor(from);
+          if (!resolve) return false;
+          return resolve.local ? resolve.local(from, specifier) : /^\.{1,2}\//.test(specifier);
+        },
+      },
+    );
   }
 
   return Object.freeze({

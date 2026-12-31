@@ -15,6 +15,8 @@ npm run --silent cli -- demo-project trace src/App.tsx components/Button.tsx
 
 For automation, invoke `node scripts/yggdrasil.mjs <workspace> <command> [arguments]` directly. Each invocation prints one JSON value to stdout. Commands refresh the local index except for `review-architecture`, which reads committed objects directly without opening a cache. Diagnostics go to stderr. A nonzero exit means the command failed. Missing search hits and disconnected paths are valid results.
 
+The [installed command](install.md) `ygg` takes the same commands without the workspace argument. It uses the current folder, or `--root DIR`.
+
 Use a directory for the workspace and exact workspace-relative paths with forward slashes for filenames. Quote paths and search strings containing spaces. Use `--` before positional arguments starting with a dash. Run `node scripts/yggdrasil.mjs --help` for syntax.
 
 | Command | JSON result |
@@ -33,11 +35,13 @@ Use a directory for the workspace and exact workspace-relative paths with forwar
 | `source <file> [line]` | An array of source lines, starting at line 1 by default |
 | `search files <query>` | File paths containing a literal string |
 | `search symbols <query>` | Matching symbol definitions and their source lines |
+| `search semantic <question>` | Files ranked for a question in plain words, by [wording and meaning](intelligence.md#find-a-feature-from-a-description). `partial` is true while some files have not been compared by meaning. |
 | `search text <query>` | Matching lines with short excerpts. Supply at least three characters. |
 | `architecture [directory]` | Immediate child groups, file counts and weighted links across groups |
 | `graph [file]` | Overview of active files or the selected file's incoming and outgoing neighborhood |
 | `report <file>` | Review findings from trusted report extensions with file and line evidence |
-| `impact <file>` | Transitive dependents with distance in edges and a cycle through the selected file if found |
+| `impact <file>` | Transitive dependents with distance in edges and a cycle through the selected file if found. In JavaScript and TypeScript, add `--symbol NAME` to follow only the users of one declaration. |
+| `affected [base]` | Everything your branch and uncommitted edits reach: changed declarations, files that use them, tests to run and imports that still name a deleted file. `untraced` lists changes it cannot follow, including those in folders the index leaves out. Compares the merge base with the files on disk. Defaults to `HEAD`. Use `--format markdown` for a pull request comment or `--format tests` for one test path per line. |
 | `trace <from> <to>` | Shortest directed import route, including both endpoints, or an empty path |
 
 For `tests` and `context`, read `data.items`, `partial`, `truncated` and `reasons`. A literal focus needs 3 to 80 characters. A match may be a comment. Use the [MCP host](agents.md) for a monitored index and a snapshot across several reads.
@@ -45,6 +49,8 @@ For `tests` and `context`, read `data.items`, `partial`, `truncated` and `reason
 Use `--limit 40` to change the maximum entries, lines, search results or graph nodes from 80 to 40. Valid limits are 1 through 500. Use `--depth 3` for a three-hop file graph. Depth ranges from 1 through 4 and defaults to 2. The architecture command groups one level at a time.
 
 For `impact` and `trace`, add `--exclude-types` to leave out explicit TypeScript type-only imports and exports. For example, run `node scripts/yggdrasil.mjs ./core impact packages/reactivity/src/ref.ts --exclude-types`. Mixed declarations and ordinary imports remain, even if a compiler would remove them. The default includes all detected links. The `detail` result marks type-only occurrences with `typeOnly: true`.
+
+The `gaps` field of `impact` and `affected` counts local imports that match no indexed file. `gaps.possible` lists those that could refer to a file in the answer. While it is present, the list of dependents may be incomplete.
 
 Inspect `truncated` on graphs, details, impact and trace before treating a result as complete. A truncated trace with an empty path means the search budget ran out before it found a route. Reachability uses resolved static imports. A negative result cannot rule out dynamic references. See the [index design](index.md) and [language support](languages.md).
 

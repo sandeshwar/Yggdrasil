@@ -4,11 +4,16 @@
 
 Press **⌘ K** on macOS or **Ctrl K** elsewhere and choose **Semantic**. Try `format the counter` in the demo. Select a result to open Source or use the Auri action to pin it for further investigation. Add a directory prefix such as `in:src format count` or `in:"server code" session expiry` to limit the search to that subtree. Paths are relative to the workspace root.
 
-Yggdrasil builds an in-memory index on first use in the local worker. It embeds path components and groups of up to twelve definition names. It recognizes parts of identifiers such as `refreshSessionToken` and `refresh_session_token`. A bundled, quantized Model2Vec model from `mini-semantic-search` runs offline. Browser mode loads the model from the app's own assets. No project files or questions leave the machine for this search.
+Every search combines two rankings:
 
-**Meaning** indicates a semantic result. **Hybrid** indicates overlap with search terms as well. Ranking combines vector similarity, identifier matches, token overlap and a small preference for implementation files unless you ask for tests. These are leads. Check the actual code, especially for short identifiers, non-English names or projects with generated code. **Text** searches source contents, including comments and strings. **Symbols** is useful when you know the spelling.
+- **Words** counts how many of your words appear in a file's path, definitions and text. Rare words count more than common ones, and related forms such as `resolve` and `resolved` match. Parts of longer words do not: `sign` does not match `signature`.
+- **Meaning** compares your question with short passages of each file. A passage holds the path, the names of definitions, their comments and the start of their code.
 
-The worker keeps one semantic scope at a time. Switching folders or refreshing the index rebuilds the vectors on demand. A build considers up to 240 definitions per file, with soft limits of 180,000 passages, 16 million characters of paths and names, and ten seconds. The worker checks those budgets between files. **Limited sample** appears when the build reaches a limit or more than 32 file matches are available. Literal lookup can still contribute results from the entire selected folder. Narrow the folder for more complete retrieval.
+Tests and documentation rank lower unless you ask for them. A name written as in code, such as `refreshSessionToken`, puts its definition first. A bundled, quantized Model2Vec model from `mini-semantic-search` runs offline. Browser mode loads the model from the app's own assets. No project files or questions leave the machine for this search.
+
+**Hybrid** marks a result that contains some of your words and **Meaning** one that does not. A result opens at the best matching definition, or at the line where your words come together. These are leads. Check the actual code, especially for short identifiers, non-English names or projects with generated code. **Text** searches source contents, including comments and strings. **Symbols** is useful when you know the spelling.
+
+The first search in a large repository reads files for about 1.5 seconds and then answers with what it has. The files that best match your words are read first. **Limited sample** means some files were not compared by meaning yet. Search again to continue. The desktop app and the command line keep the vectors in the local index, so later searches read only changed files. Browser mode keeps them until the next refresh. An index holds up to 300,000 passages, with at most 300 per file.
 
 ## Follow the evidence
 
@@ -41,6 +46,18 @@ The desktop process rechecks the selected lines before each request and again be
 
 - `npm run test:run -- src/test/intelligence.test.ts` checks the real local embedding model, search adapters, persistent notes, stale links, cancellation, citation filtering and invalid evidence requests.
 - `npm run test:intelligence` builds and runs Electron against a temporary checkout, a loopback model fixture and simulated GitHub responses. It requires a graphical session. No credentials are required.
+- `npm run benchmark:search` measures accuracy with questions from `scripts/search-questions.json`. Pass a copy of the Python 3.12 standard library, as in `npm run benchmark:search -- /path/to/lib/python3.12`, to include a second code base. The **tuned** questions were used to choose the ranking. The **held-out** ones were written before the ranking changed and were not used to choose it. Report both, and add new questions to the held-out set.
 - `npm run benchmark:semantic` builds the desktop code and times vector indexing and one query over 100,000 generated paths with two declarations each. Names repeat after normalization, so this workload benefits from vector reuse. The timings exclude disk access, parsing, SQLite, model load and drawing. Reported memory is whole-process resident memory. This benchmark measures throughput. Real checkout latency and relevance need separate measurements.
+
+Files with a right answer among the first results, on this repository's `src` folder and the Python standard library together:
+
+| Questions | Method | First | Top 5 | Top 10 |
+| --- | --- | ---: | ---: | ---: |
+| Tuned (67) | Words only | 32 | 44 | 50 |
+| Tuned (67) | Words and meaning | 40 | 51 | 57 |
+| Held-out (56) | Words only | 26 | 36 | 40 |
+| Held-out (56) | Words and meaning | 31 | 40 | 42 |
+
+Questions that share no words with the code remain hard. Of the 28 held-out questions of that kind, 14 have an answer in the top five.
 
 See [local profile protection](profile.md) for saved note encryption, fallback behavior and backup considerations.

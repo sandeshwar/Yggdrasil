@@ -23,8 +23,10 @@ import {
   type Results,
   type Progress,
 } from '../shared/platform.js';
-import { impact, tracedPath } from '../shared/traversal.js';
+import { fileImpact, tracedPath } from '../shared/traversal.js';
 import { compare } from './analysis/compare.js';
+import { affected } from './analysis/affected.js';
+import { usesOf } from '../shared/symbolImpact.js';
 import { history, revisionText } from './analysis/gitAnalysis.js';
 
 const readAgent = workerData.agentAccess ? (await import('./agents/read.js')).agentRead : undefined;
@@ -111,7 +113,11 @@ function execute(q: Query): Results[keyof Results] {
       return index.graph(q.path, q.depth, GRAPH_LIMIT);
     case 'impact':
       index.language(q.path);
-      return impact(index, q.path, undefined, q.excludeTypes);
+      return fileImpact(index, q.path, q.excludeTypes);
+    case 'symbolImpact':
+      return usesOf(index, q.path, q.symbol, q.excludeTypes);
+    case 'affected':
+      return affected(root, index, q);
     case 'trace':
       return tracedPath(index, q.path, q.target, q.excludeTypes);
     case 'compare': {

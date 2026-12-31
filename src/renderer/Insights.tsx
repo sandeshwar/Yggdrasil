@@ -2,6 +2,7 @@ import type { Location } from './navigation';
 import { AskAuri } from './AskAuri';
 import { Removal } from './Removal';
 import { review } from '../shared/reports/brief';
+import type { Gaps } from '../shared/unresolved';
 import { useMemo, useRef, useState } from 'react';
 import {
   ArrowDownRight,
@@ -205,6 +206,40 @@ function RouteList({ paths, go, onMap }: { paths: string[]; go: Go; onMap?: () =
   );
 }
 
+/** Imports that lead nowhere may hide users of this file. */
+export function MissingLinks({ gaps, go }: { gaps: Gaps; go: Go }) {
+  if (!gaps.possible.length)
+    return (
+      <p className="muted">
+        {number(gaps.total)} {gaps.total === 1 ? 'import' : 'imports'} elsewhere in this workspace could not
+        be matched to a file.
+      </p>
+    );
+  return (
+    <div className="finding" role="note">
+      <h3 className="warning">
+        <TriangleAlert size={16} />
+        This list may be incomplete
+      </h3>
+      <p className="muted wrap">These imports could not be matched to a file and may point here.</p>
+      {gaps.possible.map((item) => (
+        <button
+          key={item.path + item.line + item.specifier}
+          className="file-link"
+          title={item.path}
+          onClick={() => go(item.path, 'Source', item.line)}
+        >
+          <FileCode2 size={15} />
+          <span className="clip">
+            {item.path} · {item.specifier}
+          </span>
+          <small>L{item.line}</small>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Impact({
   citation,
   line,
@@ -238,11 +273,12 @@ export function Impact({
   const reverse = useQuery(inbound ? { type: 'trace', excludeTypes, path: inbound, target: path } : null);
   const trace = useQuery(target ? { type: 'trace', excludeTypes, path, target } : null);
   const [max, more] = useState(50);
-  const { filter = '', scope = 'all' } = filters ?? {};
+  const { filter = '', scope = 'all', symbol = '' } = filters ?? {};
+  const named = useQuery(symbol ? { type: 'symbolImpact', path, symbol, excludeTypes } : null);
   const field = useRef<HTMLInputElement>(null);
   function jump(group: string) {
     resetList();
-    setFilters({ filter: '', scope: group });
+    setFilters({ filter: '', scope: group, symbol });
     field.current?.focus({ preventScroll: true });
     field.current?.scrollIntoView({ block: 'center' });
   }
@@ -255,9 +291,17 @@ export function Impact({
     from('');
   }
   if (!data || !result || !('language' in detail)) return <Pending error={error} />;
-  const { findings, brief, direct, tests } = result;
+  const { findings, brief, tests } = result;
+  // The brief and findings describe the file. Only the counts and list narrow.
+  const uses = symbol ? (named.data?.affected ?? []) : data.affected;
+  const direct = uses.filter((item) => item.depth === 1).length;
+  const gaps = (symbol ? named.data : data)?.gaps;
+  const likely = uses.filter((item) => tests.has(item.path)).length;
+  const declared = ['JavaScript', 'TypeScript'].includes(detail.language)
+    ? [...new Set(detail.symbols.map((item) => item.name))].slice(0, 500)
+    : [];
   const needle = filter.trim().toLowerCase();
-  const visible = data.affected.filter(
+  const visible = uses.filter(
     (item) =>
       (!needle || item.path.toLowerCase().includes(needle)) &&
       (scope === 'all' ||
@@ -293,7 +337,33 @@ export function Impact({
           </button>
         </div>
       </div>
-      <p className="muted wrap">Files that may depend on {base(path)} through indexed imports.</p>
+      <p className="muted wrap">
+        Files that may depend on {symbol ? symbol + ' in ' : ''}
+        {base(path)} through indexed imports.
+      </p>
+      {(declared.length > 0 || symbol) && (
+        <label className="impact-types">
+          Changing
+          <select
+            aria-label="Changed declaration"
+            value={symbol}
+            onChange={(event) => {
+              resetList();
+              setFilters({ filter, scope, symbol: event.target.value || undefined });
+            }}
+          >
+            <option value="">Anything in this file</option>
+            {[...new Set([...(symbol ? [symbol] : []), ...declared])].map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {symbol && !named.data && (
+        <p className={named.error ? 'warning' : 'muted'} role="status">
+          {named.error || 'Finding files that use ' + symbol + '…'}
+        </p>
+      )}
       {workspace.summary.languages.some((lang) => ['TypeScript', 'Vue', 'Svelte'].includes(lang.name)) && (
         <label className="impact-types">
           <input
@@ -310,10 +380,10 @@ export function Impact({
       <div className="stats impact-counts">
         {(
           [
-            ['all', 'Affected files', data.affected.length],
+            ['all', 'Affected files', uses.length],
             ['direct', 'Direct', direct],
-            ['indirect', 'Indirect', data.affected.length - direct],
-            ['tests', 'Likely tests', tests.size],
+            ['indirect', 'Indirect', uses.length - direct],
+            ['tests', 'Likely tests', likely],
           ] as const
         ).map(([key, label, value]) => (
           <button key={key} disabled={!value} title={'Show ' + label.toLowerCase()} onClick={() => jump(key)}>
@@ -322,7 +392,8 @@ export function Impact({
           </button>
         ))}
       </div>
-      {data.truncated && (
+      {gaps && <MissingLinks gaps={gaps} go={go} />}
+      {(data.truncated || named.data?.truncated) && (
         <p className="warning">Traversal limit reached. Counts or cycle results may be incomplete.</p>
       )}
       <details className="review">
@@ -408,7 +479,7 @@ export function Impact({
         )}
       </div>
       <h3 id="affected-files">Affected files</h3>
-      {data.affected.length > 0 && (
+      {uses.length > 0 && (
         <div className="affected-filter">
           <input
             ref={field}
@@ -418,7 +489,7 @@ export function Impact({
             value={filter}
             onChange={(event) => {
               resetList();
-              setFilters({ filter: event.target.value, scope });
+              setFilters({ filter: event.target.value, scope, symbol });
             }}
           />
           <select
@@ -426,22 +497,22 @@ export function Impact({
             value={scope}
             onChange={(event) => {
               resetList();
-              setFilters({ filter, scope: event.target.value });
+              setFilters({ filter, scope: event.target.value, symbol });
             }}
           >
-            <option value="all">All files ({data.affected.length})</option>
+            <option value="all">All files ({uses.length})</option>
             <option value="direct">Direct ({direct})</option>
-            <option value="indirect">Indirect ({data.affected.length - direct})</option>
-            <option value="tests">Likely tests ({tests.size})</option>
+            <option value="indirect">Indirect ({uses.length - direct})</option>
+            <option value="tests">Likely tests ({likely})</option>
           </select>
           <span role="status">
             {number(visible.length)} {visible.length === 1 ? 'match' : 'matches'}
           </span>
         </div>
       )}
-      {!visible.length && (
+      {!visible.length && (!symbol || named.data) && (
         <p className="muted">
-          {data.affected.length
+          {uses.length
             ? 'No matching files. Try another path or group.'
             : 'No dependents found in the imports checked.'}
         </p>

@@ -1,0 +1,693 @@
+{
+  "src": {
+    "tuned": [
+      {
+        "kind": "shared",
+        "ask": "follow imports backwards to find dependents",
+        "files": ["shared/traversal.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "parse a stack trace into frames",
+        "files": ["renderer/Search.tsx", "shared/incident.ts", "renderer/assistant/failure.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "resolve tsconfig path aliases",
+        "files": ["main/languages/modules.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "redact secrets from notes before saving",
+        "files": ["shared/recall.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "rank likely regression tests",
+        "files": ["shared/evidence/tests.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "detect frameworks from package manifests",
+        "files": ["shared/frameworks.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "encrypt saved profile data",
+        "files": ["main/protection.ts", "main/core/recall.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "flame graph of a cpu profile",
+        "files": [
+          "renderer/profile/FlameGraph.tsx",
+          "shared/profiles.ts",
+          "renderer/profile/Profile.tsx",
+          "renderer/profile/frames.ts"
+        ]
+      },
+      {
+        "kind": "shared",
+        "ask": "receive OTLP spans over http",
+        "files": ["main/telemetry.ts", "shared/otlp.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "compare two git revisions of a file",
+        "files": ["main/analysis/compare.ts", "main/analysis/gitAnalysis.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "find duplicate blocks of code",
+        "files": ["shared/inspection.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "source map upload in debugger",
+        "files": [
+          "renderer/debugger/SourceMapPanel.tsx",
+          "renderer/debugger/sourceMap.ts",
+          "main/debugger/source.ts",
+          "main/debugger/adapterSource.ts"
+        ]
+      },
+      {
+        "kind": "shared",
+        "ask": "watch the workspace for file changes",
+        "files": ["main/core/monitor.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "export the map as svg",
+        "files": ["renderer/map/export.ts", "main/analysis/diagramExport.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "code owners for a path",
+        "files": ["main/analysis/owners.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "simulate moving a file",
+        "files": ["shared/simulation.ts", "renderer/simulation/Simulator.tsx"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "remember what the user decided about a line of code",
+        "files": [
+          "main/core/recall.ts",
+          "shared/recall.ts",
+          "renderer/assistant/memory.ts",
+          "main/agentDecisions.ts"
+        ]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "which people are responsible for this folder",
+        "files": ["main/analysis/owners.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "dark mode switch",
+        "files": ["renderer/Appearance.tsx", "renderer/theme.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "stop two robots editing the same thing at once",
+        "files": ["main/coordination.ts", "renderer/activity/Coordination.tsx", "main/agentDecisions.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "undo an automatically applied patch",
+        "files": ["main/assistant/edits.ts", "main/assistant/journal.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "keyboard shortcut to jump to a file",
+        "files": ["renderer/Search.tsx", "renderer/Workbench.tsx", "renderer/Toolbar.tsx"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "login with an openai account",
+        "files": ["main/assistant/chatgpt.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "circular references between modules",
+        "files": ["main/analysis/cycleDetection.ts", "shared/traversal.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "forbid one layer from importing another",
+        "files": ["shared/boundaries.ts", "renderer/simulation/Boundaries.tsx"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "pull request status badges",
+        "files": ["renderer/github/PullSignals.tsx", "renderer/github/GitHubReview.tsx", "main/github.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "how hard is this function to understand",
+        "files": ["main/analysis/codeMetrics.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "pause execution at a line",
+        "files": ["main/debugger/index.ts", "main/debugger/adapter.ts", "renderer/debugger/LiveDebugger.tsx"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "sandbox for running untrusted tests",
+        "files": [
+          "main/assistant/verifyEngine.ts",
+          "main/assistant/verifyWorker.ts",
+          "main/assistant/verify.ts"
+        ]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "shared server for the whole company to look up functions",
+        "files": [
+          "main/hub/server.ts",
+          "main/hub/store.ts",
+          "main/hub/directory.ts",
+          "renderer/systems/TeamSearch.tsx"
+        ]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "skip binary and generated files",
+        "files": ["shared/exclusions.ts", "shared/discovery.ts", "main/core/files.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "where database queries are detected",
+        "files": ["shared/systems/sql.ts", "shared/systems/extract.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "limit how much gets sent back to the assistant",
+        "files": ["main/agents/budget.ts", "shared/evidence/scope.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "slow parts of the program over time",
+        "files": ["shared/profiles.ts", "renderer/profile/Profile.tsx", "renderer/profile/FlameGraph.tsx"]
+      }
+    ],
+    "heldOut": [
+      {
+        "kind": "shared",
+        "ask": "stream git output without holding it all in memory",
+        "files": ["main/analysis/gitStream.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "list commits that touched a file",
+        "files": [
+          "main/analysis/historyReader.ts",
+          "main/analysis/gitAnalysis.ts",
+          "main/analysis/timeline.ts"
+        ]
+      },
+      {
+        "kind": "shared",
+        "ask": "upload coverage report and show uncovered lines",
+        "files": ["renderer/review/Coverage.tsx", "renderer/evolution/coverage.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "index python functions and imports",
+        "files": ["main/languages/python.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "validate json messages between renderer and main process",
+        "files": ["main/validation.ts", "main/ipc.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "color theme preference",
+        "files": ["renderer/theme.ts", "renderer/Appearance.tsx"]
+      },
+      {
+        "kind": "shared",
+        "ask": "render markdown in chat",
+        "files": ["renderer/assistant/ChatMarkdown.tsx"]
+      },
+      {
+        "kind": "shared",
+        "ask": "trace how a variable flows through a function",
+        "files": [
+          "shared/dataflow.ts",
+          "shared/dataflow/analyze.ts",
+          "shared/dataflow/trace.ts",
+          "renderer/flow/DataFlow.tsx"
+        ]
+      },
+      {
+        "kind": "shared",
+        "ask": "parse sql statements in source",
+        "files": ["shared/systems/sql.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "css class naming audit between components",
+        "files": ["shared/cssParity/audit.ts", "main/analysis/cssParity.ts", "shared/cssParity/rules.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "resolve package json exports conditions",
+        "files": ["shared/packageExports.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "store of published catalogs on the hub server",
+        "files": ["main/hub/store.ts", "main/hub/server.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "select which local model to use",
+        "files": ["renderer/assistant/ModelSetup.tsx", "shared/model.ts", "main/assistant/provider.ts"]
+      },
+      {
+        "kind": "shared",
+        "ask": "limit queued agent requests",
+        "files": ["main/agents/queue.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "which tests do I need to run after editing this",
+        "files": ["main/analysis/affected.ts", "shared/evidence/tests.ts", "shared/affected.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "deleting code that nobody uses",
+        "files": ["renderer/Removal.tsx"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "bring back work after a crash in the middle of saving",
+        "files": ["main/assistant/journal.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "busiest files over the past months",
+        "files": [
+          "renderer/evolution/Heatmap.tsx",
+          "main/analysis/evolution.ts",
+          "renderer/evolution/Evolution.tsx",
+          "shared/evolution.ts"
+        ]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "talk to a running node process",
+        "files": [
+          "main/debugger/index.ts",
+          "main/debugger/channel.ts",
+          "renderer/debugger/Attach.tsx",
+          "renderer/debugger/LiveDebugger.tsx"
+        ]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "decide where boxes go on the canvas",
+        "files": ["renderer/map/layout.ts", "renderer/map/semantic.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "sticky notes shared with colleagues",
+        "files": ["main/board.ts", "renderer/overview/Board.tsx", "shared/board.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "accept only connections from this computer",
+        "files": ["main/loopback.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "broken links between modules",
+        "files": ["shared/unresolved.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "what a renamed public function would break for consumers",
+        "files": [
+          "main/analysis/contracts.ts",
+          "shared/symbolImpact.ts",
+          "main/analysis/reviewProof.ts",
+          "renderer/review/ArchitectureProof.tsx"
+        ]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "convert minified position back to original",
+        "files": [
+          "renderer/debugger/sourceMap.ts",
+          "main/debugger/source.ts",
+          "main/debugger/adapterSource.ts"
+        ]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "work out which web library a repo is built on",
+        "files": ["shared/frameworks.ts"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "turn a crash log into likely causes",
+        "files": [
+          "renderer/assistant/failure.ts",
+          "renderer/assistant/hypotheses.ts",
+          "shared/incident.ts",
+          "renderer/assistant/FailureView.tsx"
+        ]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "api calls between services",
+        "files": [
+          "shared/systems/connect.ts",
+          "shared/requests.ts",
+          "shared/systems.ts",
+          "renderer/systems/Requests.tsx",
+          "renderer/systems/Connections.tsx",
+          "shared/systems/extract.ts"
+        ]
+      }
+    ]
+  },
+  "python": {
+    "tuned": [
+      {
+        "kind": "shared",
+        "ask": "parse command line arguments",
+        "files": ["argparse.py", "optparse.py", "getopt.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "send an email over smtp",
+        "files": ["smtplib.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "read and write zip archives",
+        "files": ["zipfile/__init__.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "thread pool executor",
+        "files": ["concurrent/futures/thread.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "parse ini configuration files",
+        "files": ["configparser.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "temporary files and directories",
+        "files": ["tempfile.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "compute difference between two sequences",
+        "files": ["difflib.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "http cookies parsing",
+        "files": ["http/cookies.py", "http/cookiejar.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "generate secure random tokens",
+        "files": ["secrets.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "least recently used cache decorator",
+        "files": ["functools.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "pretty print nested data",
+        "files": ["pprint.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "mock objects for testing",
+        "files": ["unittest/mock.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "encode data as base64",
+        "files": ["base64.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "rotate log files",
+        "files": ["logging/handlers.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "robots.txt parser",
+        "files": ["urllib/robotparser.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "memoize a function",
+        "files": ["functools.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "find words that are nearly the same spelling",
+        "files": ["difflib.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "copy a whole folder",
+        "files": ["shutil.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "ask the user for a password without showing it",
+        "files": ["getpass.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "run another program and capture what it prints",
+        "files": ["subprocess.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "mean and standard deviation",
+        "files": ["statistics.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "turn text into a url friendly escaped form",
+        "files": ["urllib/parse.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "open a web page in chrome",
+        "files": ["webbrowser.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "priority queue",
+        "files": ["heapq.py", "queue.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "guess file type from extension",
+        "files": ["mimetypes.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "step through a program to find a bug",
+        "files": ["pdb.py", "bdb.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "measure how long a snippet takes",
+        "files": ["timeit.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "exact money arithmetic without rounding errors",
+        "files": ["_pydecimal.py", "decimal.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "save python objects to disk and load them again",
+        "files": ["pickle.py", "shelve.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "wildcard filename matching",
+        "files": ["glob.py", "fnmatch.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "wrap long paragraphs to a column width",
+        "files": ["textwrap.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "check spelling of ip addresses and subnets",
+        "files": ["ipaddress.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "days in a month",
+        "files": ["calendar.py"]
+      }
+    ],
+    "heldOut": [
+      {
+        "kind": "shared",
+        "ask": "convert between time zones",
+        "files": ["zoneinfo/_zoneinfo.py", "zoneinfo/__init__.py", "_pydatetime.py", "datetime.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "read csv files with headers",
+        "files": ["csv.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "abstract base classes",
+        "files": ["abc.py", "_py_abc.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "ftp file transfer client",
+        "files": ["ftplib.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "disassemble python bytecode",
+        "files": ["dis.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "unique identifiers from the host",
+        "files": ["uuid.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "weak references to objects",
+        "files": ["weakref.py", "_weakrefset.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "parse toml",
+        "files": ["tomllib/_parser.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "split a shell command line",
+        "files": ["shlex.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "topological sort of a graph",
+        "files": ["graphlib.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "format an exception with its traceback",
+        "files": ["traceback.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "serve files over http",
+        "files": ["http/server.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "find common prefix of paths",
+        "files": ["genericpath.py", "posixpath.py", "ntpath.py"]
+      },
+      {
+        "kind": "shared",
+        "ask": "shuffle a list randomly",
+        "files": ["random.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "run code later on a timetable",
+        "files": ["sched.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "talk to a mail box and list messages",
+        "files": ["imaplib.py", "poplib.py", "mailbox.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "make a class with fields automatically",
+        "files": ["dataclasses.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "close a resource when a block ends",
+        "files": ["contextlib.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "translate program messages to another language",
+        "files": ["gettext.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "check examples written in documentation",
+        "files": ["doctest.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "spread work over several cpu cores",
+        "files": ["multiprocessing/pool.py", "concurrent/futures/process.py", "multiprocessing/process.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "shrink a file to save space",
+        "files": ["gzip.py", "bz2.py", "lzma.py", "zipfile/__init__.py", "tarfile.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "insert into an already ordered list",
+        "files": ["bisect.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "fixed set of named constants",
+        "files": ["enum.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "draw shapes with a moving pen",
+        "files": ["turtle.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "which functions take the most time",
+        "files": ["profile.py", "cProfile.py", "pstats.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "escape angle brackets for a web page",
+        "files": ["html/__init__.py", "xml/sax/saxutils.py"]
+      },
+      {
+        "kind": "paraphrase",
+        "ask": "compare two folders",
+        "files": ["filecmp.py"]
+      }
+    ]
+  }
+}

@@ -26,6 +26,16 @@ export function openAgent(root: string, access: Access) {
   );
 }
 
+/** Carries similar names, so an agent can correct a guess in one step. */
+export class NotFound extends Error {
+  constructor(
+    code: string,
+    readonly suggestions: { path: string; line?: number; name?: string }[],
+  ) {
+    super(code);
+  }
+}
+
 export class AgentService {
   private readonly queue = new ReadQueue();
   private readonly session: AgentSession;
@@ -44,6 +54,8 @@ export class AgentService {
   constructor(
     readonly access: Access,
     open: Open,
+    /** How long a read waits for indexing before it reports NOT_READY. */
+    private readonly patience = 20000,
   ) {
     this.session = open((state, unchanged) => this.observe(state, unchanged));
     this.refresh();
@@ -152,12 +164,48 @@ export class AgentService {
     if (command.type === 'refresh') this.refresh();
     if (command.type === 'refresh' || command.type === 'status') return this.status();
     try {
+      // Reads issued against a ready index must not outlive a later refresh.
+      if (this.loading || this.session.status().updating) await this.settle(signal);
       const snapshot = this.pin(expected);
       return await this.queue.submit(() => this.read(command, snapshot), signal);
     } catch (error) {
       // Include stale source reads and Git comparisons rejected in the worker.
       if (error instanceof Error && error.message === 'STALE_SNAPSHOT') this.stale++;
+      if (error instanceof Error && (error.message === 'NOT_FOUND' || error.message === 'UNKNOWN_SYMBOL'))
+        throw new NotFound(error.message, await this.similar(command, error.message, signal));
       throw error;
+    }
+  }
+
+  /** An agent's first call usually arrives while the index is being built. */
+  private async settle(signal: AbortSignal) {
+    const end = performance.now() + this.patience;
+    while (!this.closed && !signal.aborted && performance.now() < end) {
+      if (!this.loading && !this.session.status().updating) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+
+  private async similar(command: AgentRead, code: string, signal: AbortSignal) {
+    const symbol = code === 'UNKNOWN_SYMBOL' && 'symbol' in command ? command.symbol : undefined;
+    const path = 'path' in command ? command.path : 'from' in command ? command.from : undefined;
+    const name =
+      symbol?.split('.').pop() ??
+      path
+        ?.split('/')
+        .pop()
+        ?.replace(/\.[^.]*$/, '');
+    if (!name || name.length > 256) return [];
+    try {
+      const search = { type: 'search', mode: symbol ? 'symbols' : 'files', query: name } as const;
+      const { data } = await this.queue.submit(() => this.session.agentRead(search), signal);
+      return (data.items as { path: string; line: number; name?: string }[])
+        .slice(0, 5)
+        .map((item) =>
+          item.name ? { path: item.path, line: item.line, name: item.name } : { path: item.path },
+        );
+    } catch {
+      return [];
     }
   }
 
@@ -183,7 +231,7 @@ export class AgentService {
     return {
       ...result,
       schemaVersion: 1,
-      mode: command.type === 'changes' ? 'git' : 'static',
+      mode: command.type === 'changes' || command.type === 'affected' ? 'git' : 'static',
       snapshot,
     };
   }

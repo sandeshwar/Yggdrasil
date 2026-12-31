@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { sourceLines } from '../../shared/sourceLines.js';
 import { resolveJavaScript } from './modules.js';
 import type { Analysis, LanguagePlugin } from './registry.js';
+import { fingerprint, usageOf } from './usage.js';
 
 /** Avoid attributing ordinary function arguments and local mocks to Node's module system. */
 function bindsRequire(node: ts.Node) {
@@ -83,10 +84,41 @@ function typeOnly(node: ts.Node): boolean {
   return false;
 }
 
+// Bundlers and Node both treat new Worker(new URL('./file', import.meta.url))
+// as a static module reference. Plain strings resolve against the process or page.
+export function workerModule(node: ts.NewExpression): ts.Expression | undefined {
+  const constructs = (value: ts.Node | undefined, names: string[]): value is ts.NewExpression =>
+    !!value &&
+    ts.isNewExpression(value) &&
+    ts.isIdentifier(value.expression) &&
+    names.includes(value.expression.text);
+  if (!constructs(node, ['Worker', 'SharedWorker'])) return;
+  const url = node.arguments?.[0];
+  if (!constructs(url, ['URL'])) return;
+  const [file, base] = url.arguments ?? [];
+  if (
+    file &&
+    ts.isStringLiteralLike(file) &&
+    !/^[a-z][a-z\d+.-]*:|^\//i.test(file.text) &&
+    base &&
+    ts.isPropertyAccessExpression(base) &&
+    base.name.text === 'url' &&
+    ts.isMetaProperty(base.expression)
+  )
+    return file;
+}
+
 function analyze(file: string, source: string): Analysis {
+  const { symbols, imports, usage, bindings } = analyzeScript(file, source);
+  return { symbols, imports, usage, bindings };
+}
+
+/** With prints, also return the comment-free text of every top-level unit. */
+export function analyzeScript(file: string, source: string, print = false) {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false);
-  const result: Analysis = { symbols: [], imports: [] };
+  const result: Required<Pick<Analysis, 'symbols' | 'imports'>> = { symbols: [], imports: [] };
   const topLevel = new Set<ts.Node>(tree.statements);
+  const modules = new Map<ts.Node, number>();
   const lineAt = sourceLines(source);
   const lineOf = (node: ts.Node) => lineAt(node.getStart(tree));
 
@@ -124,15 +156,20 @@ function analyze(file: string, source: string): Analysis {
         (!shadowed && ts.isIdentifier(node.expression) && node.expression.text === 'require'))
     )
       module = node.arguments[0];
+    else if (ts.isNewExpression(node)) module = workerModule(node);
     else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) module = node.argument.literal;
     if (module && ts.isStringLiteralLike(module)) {
       // Preserve the loader as a resolver hint through cached relinks.
       const requireCall =
         ts.isImportEqualsDeclaration(node) || (ts.isCallExpression(node) && ts.isIdentifier(node.expression));
+      const worker = ts.isNewExpression(node);
+      modules.set(node, result.imports.length);
+      // A URL resolves "worker.js" like "./worker.js". A module specifier doesn't.
+      const specifier = worker && /^[\w@]/.test(module.text) ? './' + module.text : module.text;
       result.imports.push({
-        specifier: module.text,
+        specifier,
         line: lineOf(module),
-        ...(requireCall ? { member: 'require' } : {}),
+        ...(requireCall ? { member: 'require' } : worker ? { member: 'worker' } : {}),
         ...(typeOnly(node) ? { typeOnly: true } : {}),
       });
     }
@@ -167,7 +204,15 @@ function analyze(file: string, source: string): Analysis {
     shadowed = parentShadowed;
   }
   visit(tree);
-  return result;
+  const prints: string[] = [];
+  const { usage, bindings } = usageOf(
+    tree,
+    lineAt,
+    modules,
+    print ? (node) => prints.push(fingerprint(node, tree)) : undefined,
+  );
+  const { parseDiagnostics } = tree as ts.SourceFile & { parseDiagnostics?: readonly unknown[] };
+  return { ...result, usage, bindings, prints, broken: !!parseDiagnostics?.length };
 }
 
 // Read complete attributes, including quoted values that contain ">" or
@@ -224,7 +269,12 @@ function scripts(file: string, source: string): Analysis {
     const ext = attributes.get('lang')?.toLowerCase() === 'ts' ? '.ts' : '.tsx';
     const result = analyze(file + ext, code);
     for (const symbol of result.symbols) output.symbols.push({ ...symbol, line: offset + symbol.line });
-    for (const item of result.imports) output.imports.push({ ...item, line: offset + item.line });
+    // A template can use any script binding, so follow the whole component.
+    // Its imports still name what they take from other files.
+    result.imports.forEach((item, i) => {
+      (output.bindings ??= [])[output.imports.length] = result.bindings?.[i];
+      output.imports.push({ ...item, line: offset + item.line });
+    });
   }
   return output;
 }

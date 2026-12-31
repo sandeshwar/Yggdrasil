@@ -22,6 +22,7 @@ import type { WorkingScope, WorkingResult } from '../../shared/working';
 import { Contracts, ReviewFirst } from './ReviewHints';
 import { ArchitectureDiff } from './ArchitectureProof';
 import { lineCoverage, CoverageGaps, ReviewCoverage, type PinnedCoverage } from './Coverage';
+import { Affected } from './Affected';
 import './review.css';
 import './proof.css';
 
@@ -451,6 +452,14 @@ function Report({
           </section>
           {!file ? (
             <Overview files={files} focus={focus} select={select}>
+              {workspace.id !== 'demo' && (
+                <Affected
+                  key={key}
+                  base={committed ? committed.mergeBase : 'HEAD'}
+                  head={committed?.head}
+                  go={go}
+                />
+              )}
               {committed && (
                 <>
                   <ArchitectureDiff report={committed} select={select} />

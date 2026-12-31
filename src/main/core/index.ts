@@ -3,7 +3,8 @@ import { compilerCache, clearCompilerCache } from './compiler.js';
 import { reach } from './reach.js';
 import type { ReachQuery } from '../../shared/reach.js';
 import { StaticModel, DEFAULT_MODEL } from 'mini-semantic-search';
-import { SemanticIndex, semanticSearch, type Document } from '../../shared/meaning.js';
+import { find, SemanticIndex, type MeaningSource, type SemanticResults } from '../../shared/meaning.js';
+import { embeddingStore } from './embeddings.js';
 import type { RecallQuery } from '../../shared/recall.js';
 import type { ProfileKey } from '../protection.js';
 import { recall, protectNotes } from './recall.js';
@@ -13,7 +14,11 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import type { Detail, Entry, Graph, Hit, Progress, SearchMode, Summary } from '../../shared/platform.js';
 import { readText } from './files.js';
 import { initialize } from './schema.js';
+import { createResolver, isResolverConfig } from '../languages/index.js';
 import { architecture } from './architecture.js';
+import { rankFiles, type RankIndex } from '../../shared/rank.js';
+import type { Importer, Usage } from '../../shared/symbolImpact.js';
+import type { Unresolved } from '../../shared/unresolved.js';
 import { scan, type IncrementalState } from './scan.js';
 import { search } from './search.js';
 import { type IncompleteSearch, literalPattern, symbolPathRank } from '../../shared/search.js';
@@ -22,6 +27,7 @@ function bounded(n: number, max: number) {
   return Number.isSafeInteger(n) ? Math.max(0, Math.min(n, max)) : 0;
 }
 
+let model: StaticModel | undefined;
 /** One instance per workspace worker. No synchronous IO on the UI thread. */
 export class WorkspaceIndex {
   private readonly root: string;
@@ -30,8 +36,8 @@ export class WorkspaceIndex {
   private readonly outgoing: StatementSync;
   private readonly info: StatementSync;
   readonly cacheCompiler?: ReturnType<typeof compilerCache>;
-  private meanings?: SemanticIndex;
-  private meaningDir = '';
+  /** Vectors of whole files and, separately, of names alone. */
+  private meanings: { text?: SemanticIndex; names?: SemanticIndex } = {};
 
   private readonly noteKey: ProfileKey;
   constructor(root: string, dbPath: string, key?: ProfileKey) {
@@ -98,7 +104,7 @@ export class WorkspaceIndex {
     if (this.cacheCompiler && changes && (changes.removed.length || changes.total > 256))
       clearCompilerCache(this.db);
     if (!hints || summary.updated !== generation) {
-      this.meanings = undefined;
+      this.meanings = {};
       this.latestChanges = this.incremental.changes;
       this.top = undefined;
     }
@@ -179,38 +185,61 @@ export class WorkspaceIndex {
       };
   }
 
-  private *documents(dir: string): Generator<Document> {
-    const names = this.db.prepare('SELECT name,line FROM symbols WHERE path=? ORDER BY line LIMIT 241');
+  private vectors(text: boolean) {
+    const kind = text ? 'text' : 'names';
+    return (this.meanings[kind] ??= new SemanticIndex(
+      (model ??= StaticModel.fromBytes(fs.readFileSync(DEFAULT_MODEL))),
+      embeddingStore(this.db, text),
+    ));
+  }
+
+  private *paths(dir: string) {
     // '/' sorts immediately before '0'. A binary range keeps a scoped
     // request on the path index even when directory names contain wildcards.
-    const paths = dir
+    const rows = dir
       ? this.db
           .prepare('SELECT path FROM files WHERE path>=? AND path<? ORDER BY path')
           .iterate(dir + '/', dir + '0')
       : this.db.prepare('SELECT path FROM files ORDER BY path').iterate();
-    for (const { path } of paths) {
-      yield {
-        path: String(path),
-        symbols: names.all(path).map((row) => ({ name: String(row.name), line: Number(row.line) })),
-      };
-    }
+    for (const { path } of rows) yield String(path);
+  }
+
+  /** Rank files for a question by words and meaning. text permits reading source. */
+  find(
+    query: string,
+    limit: number,
+    dir = '',
+    text = true,
+    budget = 1500,
+    failed?: (path: string) => void,
+  ): SemanticResults {
+    const names = this.db.prepare('SELECT name,line FROM symbols WHERE path=? ORDER BY line LIMIT 5000');
+    const source: MeaningSource = {
+      rank: (...args) => this.rank(...args),
+      paths: (dir) => this.paths(dir),
+      fileCount: (dir) =>
+        Number(
+          (dir
+            ? this.db
+                .prepare('SELECT count(*) AS n FROM files WHERE path>=? AND path<?')
+                .get(dir + '/', dir + '0')
+            : this.db.prepare('SELECT count(*) AS n FROM files').get()
+          )?.n,
+        ),
+      named: (name, dir) =>
+        search(this.db, this.root, 'symbols', name, 12, dir).filter((hit) => hit.label === name),
+      definitions: (path) =>
+        names.all(path).map((row) => ({ name: String(row.name).slice(0, 128), line: Number(row.line) })),
+      stamp: (path) => String(this.file(path).stamp),
+      readSource: (path) => this.readSource(path),
+    };
+    return find(source, this.vectors(text), query, { dir, limit: bounded(limit, 500), text, budget, failed });
   }
 
   semantic(query: string, withMemory = false, dir = '') {
-    if (!query.trim()) return { hits: [], files: 0, passages: 0, partial: false };
-    if (this.meaningDir !== dir) {
-      this.meanings = undefined;
-      this.meaningDir = dir;
-    }
-    this.meanings ??= new SemanticIndex(
-      StaticModel.fromBytes(fs.readFileSync(DEFAULT_MODEL)),
-      this.documents(dir),
-    );
-    const result = semanticSearch(this.meanings, query, (word) =>
-      search(this.db, this.root, 'symbols', word, 12, dir),
-    );
-    if (withMemory)
-      result.memories = this.meanings.related(
+    const result = this.find(query, 32, dir);
+    if (withMemory && query.trim())
+      result.memories = this.vectors(true).related(
         query,
         recall(this.db, { type: 'recall', workspace: 'current', action: 'list' }, this.noteKey),
       );
@@ -300,6 +329,97 @@ export class WorkspaceIndex {
     return (direction === 'in' ? this.incoming : this.outgoing)
       .all(path, excludeTypes ? 1 : 0, bounded(limit, 10001))
       .map((row) => String(row.path));
+  }
+
+  /** Files that best cover the words of a question, without reading source. */
+  rank(query: string, limit: number, dir = '', useText = true) {
+    const db = this.db;
+    const range = dir ? [dir + '/', dir + '0'] : [];
+    const within = dir ? ' AND f.path>=? AND f.path<?' : '';
+    const text = db.prepare(
+      `SELECT f.path, bm25(file_index,0,1) AS score FROM file_index JOIN files AS f ON f.id=file_index.rowid
+       WHERE file_index MATCH ?${within}`,
+    );
+    const names = db.prepare(
+      `SELECT f.path, f.name, f.line FROM symbol_index JOIN symbols AS f ON f.id=symbol_index.rowid
+       WHERE symbol_index MATCH ?${within} ORDER BY length(f.name) LIMIT 20000`,
+    );
+    const index: RankIndex = {
+      fileCount: () =>
+        Number(db.prepare('SELECT count(*) AS n FROM files AS f WHERE 1' + within).get(...range)?.n),
+      stem: (stem) => {
+        const phrase = '"' + stem.replaceAll('"', '""') + '"';
+        const rows = !useText || [...stem].length < 3 ? [] : text.all('body:' + phrase, ...range);
+        // SQLite returns smaller values for better matches.
+        const best = rows.reduce((min, row) => Math.min(min, Number(row.score)), -1e-9);
+        return {
+          body: new Map(rows.map((row) => [String(row.path), Math.min(1, Number(row.score) / best)])),
+          symbols:
+            [...stem].length < 3
+              ? []
+              : names.all(phrase, ...range).map((row) => ({
+                  path: String(row.path),
+                  name: String(row.name),
+                  line: Number(row.line),
+                })),
+        };
+      },
+    };
+    return rankFiles(index, query, bounded(limit, 500));
+  }
+
+  usage(path: string): Usage | undefined {
+    const value = this.db.prepare('SELECT usage FROM files WHERE path=?').get(path)?.usage;
+    return typeof value === 'string' ? JSON.parse(value) : undefined;
+  }
+  importers(path: string, limit: number): Importer[] {
+    return this.db
+      .prepare('SELECT src,line,type_only,names FROM dependencies WHERE target=? ORDER BY src,line LIMIT ?')
+      .all(path, bounded(limit, 10001))
+      .map((row) => ({
+        path: String(row.src),
+        line: Number(row.line),
+        typeOnly: !!row.type_only,
+        ...(typeof row.names === 'string' ? { names: JSON.parse(row.names) } : {}),
+      }));
+  }
+  unresolved(limit: number): Unresolved[] {
+    return this.db
+      .prepare('SELECT src,line,specifier FROM dependencies WHERE missing=1 ORDER BY src,line LIMIT ?')
+      .all(bounded(limit, 5000))
+      .map((row) => ({ path: String(row.src), line: Number(row.line), specifier: String(row.specifier) }));
+  }
+
+  /**
+   * Imports that would lead to one of these unindexed paths if it existed.
+   * target is the file they lead to instead, if any.
+   */
+  importsLeadingTo(paths: string[]) {
+    const wanted = new Set(paths.filter((path) => !this.contains(path)));
+    const result: (Unresolved & { to: string; target?: string })[] = [];
+    if (!wanted.size) return result;
+    const all = [...wanted];
+    for (const { path } of this.db.prepare('SELECT path FROM files').iterate()) all.push(String(path));
+    const resolve = createResolver(all.sort(), (file) => {
+      if (!isResolverConfig(file) || wanted.has(file)) return;
+      try {
+        return this.readSource(file);
+      } catch {
+        return;
+      }
+    });
+    const rows = this.db.prepare(
+      'SELECT src,line,specifier,member,target FROM dependencies ORDER BY src,line',
+    );
+    for (const row of rows.iterate()) {
+      const path = String(row.src);
+      const specifier = String(row.specifier);
+      const to = resolve(path, specifier, typeof row.member === 'string' ? row.member : undefined);
+      if (to === undefined || !wanted.has(to)) continue;
+      const target = row.target === null ? {} : { target: String(row.target) };
+      result.push({ path, line: Number(row.line), specifier, to, ...target });
+    }
+    return result;
   }
 
   reach(q: ReachQuery) {

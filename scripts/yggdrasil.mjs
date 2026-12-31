@@ -4,7 +4,15 @@ import { cacheFile } from './cache.mjs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-const usage = `Usage: node scripts/yggdrasil.mjs <workspace> <command> [arguments] [--no-cache]
+const installed = /(?:^|[\\/])ygg(?:\.mjs)?$/.test(process.argv[1] ?? '');
+const usage = `Usage: ${
+  installed
+    ? `ygg <command> [arguments] [--root DIR]
+
+  init [claude|cursor|vscode] [--source]  Connect a coding agent to this project
+  mcp [--git] [--source]               Serve this project to a coding agent`
+    : 'node scripts/yggdrasil.mjs <workspace> <command> [arguments] [--no-cache]'
+}
 
   catalog <repository-id>             Portable package and symbol directory for team search
   summary                              Index size, reuse, warnings and languages
@@ -12,8 +20,10 @@ const usage = `Usage: node scripts/yggdrasil.mjs <workspace> <command> [argument
   detail <file>                        Symbols, imports and direct dependents
   source <file> [line]                 Source lines starting at line 1 by default
   search <files|symbols|text> <query>  Literal search (text needs 3 characters)
+  search semantic <question>           Rank files for a question by meaning and wording
   investigate <query>                  Ranked feature matches, linked tests and repeated blocks
   context <task> [file]                Compact evidence with citations and optional excerpts
+  affected [base]                      Everything the current change touches, and the tests to run
   tests <file>                         Rank candidate tests (--limit 1–10, default 10)
   inspect <file>                       Local diagnostics and duplicate block candidates
   css-parity [directory]               Full CSS parity report (in memory, read only)
@@ -34,6 +44,8 @@ Use workspace-relative paths with / separators.
 --semantic    Include TypeScript compiler relationships in a JS/TS knowledge graph
 --exclude-types   Skip explicit type-only links for impact and trace
 --no-cache    Index in memory for this command only
+--symbol NAME Follow one declaration for impact or tests, for example total or Cart.add
+--format F    Output of affected: json, markdown or tests (test paths, one per line)
 --source      Allow literal focus and context excerpts for tests or context
 --focus TERM  Exact 3-80 character focus for tests or context with --source
 --max-bytes N Context size in bytes (2048–32768)
@@ -66,7 +78,7 @@ async function prepareEvidence(command, [first, second], values, limit) {
   const access = { source: !!values.source, git: false };
   const args =
     command === 'tests'
-      ? { path: first, focus: values.focus, limit }
+      ? { path: first, symbol: values.symbol, focus: values.focus, limit }
       : {
           task: first,
           path: second,
@@ -90,6 +102,8 @@ async function main() {
       'max-bytes': { type: 'string' },
       callers: { type: 'boolean' },
       semantic: { type: 'boolean' },
+      symbol: { type: 'string' },
+      format: { type: 'string' },
       'exclude-types': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
       limit: { type: 'string' },
@@ -109,6 +123,7 @@ async function main() {
     ['css-parity', [0, 1]],
     ['context', [1, 2]],
     ['tests', [1, 1]],
+    ['affected', [0, 1]],
     ['knowledge', [1, 2]],
     ['review', [0, 3]],
     ['review-architecture', [0, 3]],
@@ -133,6 +148,11 @@ async function main() {
     throw new Error('Source and focus options require context or tests.');
   if (values['max-bytes'] !== undefined && command !== 'context')
     throw new Error('--max-bytes requires context.');
+  if (values.symbol !== undefined && !['impact', 'tests'].includes(command))
+    throw new Error('--symbol requires impact or tests.');
+  if (values.format !== undefined && command !== 'affected') throw new Error('--format requires affected.');
+  if (values.format !== undefined && !['json', 'markdown', 'tests'].includes(values.format))
+    throw new Error('Choose json, markdown or tests as the format.');
   const range = arity.get(command);
   if (!workspace || !range || args.length < range[0] || args.length > range[1]) throw new Error(usage);
   const limit =
@@ -143,7 +163,8 @@ async function main() {
   const depth = number(values.depth ?? '2', 'depth', 1, 4);
   const [first, second] = args;
   if (command === 'search') {
-    if (!['files', 'symbols', 'text'].includes(first)) throw new Error('Choose files, symbols or text.');
+    if (!['files', 'symbols', 'text', 'semantic'].includes(first))
+      throw new Error('Choose files, symbols, text or semantic.');
     if (!second || second.length > 256 || /[\r\n]/.test(second))
       throw new Error('Search one line of 1–256 characters.');
     if (first === 'text' && [...second].length < 3)
@@ -162,12 +183,15 @@ async function main() {
   const evidence = await prepareEvidence(command, args, values, limit);
   const { WorkspaceIndex } = await import(moduleURL.href);
   const { report } = await import('../dist-electron/main/shared/reports/index.js');
-  const { impact, trace } = await import('../dist-electron/main/shared/traversal.js');
+  const { impact, fileImpact, trace } = await import('../dist-electron/main/shared/traversal.js');
   const { investigate } = await import('../dist-electron/main/shared/investigate.js');
   const { inspect } = await import('../dist-electron/main/shared/inspection.js');
   const { knowledge } = await import('../dist-electron/main/shared/knowledge.js');
   const { timeline } = await import('../dist-electron/main/main/analysis/timeline.js');
   const { review } = await import('../dist-electron/main/main/analysis/review.js');
+  const { usesOf } = await import('../dist-electron/main/shared/symbolImpact.js');
+  const { affectedMarkdown } = await import('../dist-electron/main/shared/affected.js');
+  const { affected } = await import('../dist-electron/main/main/analysis/affected.js');
   const { validate } = await import('../dist-electron/main/main/validation.js');
   const index = new WorkspaceIndex(
     root,
@@ -227,14 +251,27 @@ async function main() {
       list: () => index.list(first ?? '', number(second ?? '0', 'offset', 0, 100000000), limit),
       detail: () => index.detail(first),
       source: () => index.source(first, number(second ?? '1', 'line', 1, 2000000), limit),
-      search: () => index.search(first, second, limit),
+      search: () =>
+        first === 'semantic'
+          ? index.find(second, limit, '', true, 20000)
+          : index.search(first, second, limit),
       architecture: () => index.architecture(first ?? '', limit),
       graph: () => index.graph(first ?? null, depth, limit),
       report: () => report(index.detail(first), impact(index, first)),
-      impact: () => impact(index, first, undefined, excludeTypes),
+      impact: () =>
+        values.symbol === undefined
+          ? fileImpact(index, first, excludeTypes)
+          : usesOf(index, first, values.symbol, excludeTypes),
+      affected: () => {
+        const q = { type: 'affected', base: first };
+        validate(q);
+        return affected(root, index, q);
+      },
       trace: () => trace(index, first, second, undefined, excludeTypes),
     }[command]();
-    console.log(JSON.stringify(result));
+    if (values.format === 'markdown') process.stdout.write(affectedMarkdown(result));
+    else if (values.format === 'tests') for (const test of result.tests) console.log(test.path);
+    else console.log(JSON.stringify(result));
   } finally {
     index.close();
   }

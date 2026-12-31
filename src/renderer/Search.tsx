@@ -254,7 +254,7 @@ export function Finder({
             <div className="empty" role="status">
               {(meaning &&
                 (!phrase || /^in:/.test(phrase)) &&
-                'Search file names and definitions by meaning. Try “in:src login sessions” to narrow the results.') ||
+                'Ask in your own words. Try “in:src login sessions” to narrow the results.') ||
                 (stack
                   ? 'No matching frames yet'
                   : incomplete
@@ -284,9 +284,9 @@ export function Finder({
                   </span>
                   <span className="muted">
                     {meaning
-                      ? semantic.data?.hits[i]?.matched.length
-                        ? 'Hybrid'
-                        : 'Meaning'
+                      ? !semantic.data?.hits[i]?.matched.length
+                        ? 'Meaning'
+                        : 'Hybrid'
                       : stack
                         ? 'L' + h.line
                         : h.kind}
@@ -329,9 +329,10 @@ export function Finder({
         </span>
         <footer id={helpId}>
           {hits?.length ?? 0}
-          {hits?.length === RESULT_LIMIT ? '+' : ''} {hits?.length === 1 ? 'result' : 'results'}{' '}
+          {hits?.length === RESULT_LIMIT || (meaning && semantic.data?.more) ? '+' : ''}{' '}
+          {hits?.length === 1 ? 'result' : 'results'}{' '}
           {meaning && semantic.data
-            ? ' · Local embeddings · ' +
+            ? ' · Words and local embeddings · ' +
               semantic.data.files.toLocaleString() +
               (semantic.data.files === 1 ? ' file' : ' files') +
               (semantic.data.partial ? ' · Limited sample' : '')

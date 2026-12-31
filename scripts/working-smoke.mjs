@@ -7,6 +7,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { openTab } from './tabs.mjs';
 
 const temp = await mkdtemp(join(tmpdir(), 'review-working-'));
 const root = join(temp, 'orders');
@@ -80,7 +81,7 @@ try {
   await page.locator('.workspace').click();
   await page.locator('.choice').first().click();
   await page.locator('.workspace strong').getByText('orders', { exact: true }).waitFor();
-  await page.locator('.tabs').getByText('Review', { exact: true }).click();
+  await openTab(page, 'Review');
   await button('Staged').click();
   const priority = page.getByLabel('Review priorities');
   await priority.getByText(/File removed/).waitFor();

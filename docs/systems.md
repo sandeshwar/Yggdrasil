@@ -1,6 +1,6 @@
 # Service and database connections
 
-Open **Architecture → Systems** on desktop or in a browser workspace. The scan runs against indexed source in the local worker. It does not run project code, open network connections, call a broker, connect to databases or download schemas.
+Open **More → Architecture → Systems** on desktop or in a browser workspace. The scan runs against indexed source in the local worker. It does not run project code, open network connections, call a broker, connect to databases or download schemas.
 
 The **Contracts** view starts with static relationships. Use [Repositories](linked.md) to search, browse and reopen a set of desktop checkouts. Use [Requests](requests.md) for recorded service interactions on desktop or in the browser.
 

@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { lstatSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkedPath } from '../core/files.js';
 import type { WorkspaceIndex } from '../core/index.js';
+import { skippedFolder } from '../../shared/review.js';
 import { isWorkingQuery, type WorkingQuery, type WorkingResult } from '../../shared/working.js';
 import { GitBinaryError, HASH, included, reader, type ReadGit } from './gitReader.js';
 import { countPage, markIndexed, parseDiff, rawDiffFlags, readDiff, patch, type Entry } from './review.js';
@@ -159,7 +160,7 @@ function missing(root: string, path: string) {
   return false;
 }
 
-function objectId(text: string, previous: string) {
+function objectId(text: string | Buffer, previous: string) {
   const hash = createHash(previous.length === 40 ? 'sha1' : 'sha256');
   return hash
     .update('blob ' + Buffer.byteLength(text) + '\0')
@@ -529,4 +530,55 @@ export function working(
   };
   snapshots.set(index, { report, entries, selection, supplement });
   return report;
+}
+
+/** Changes on disk without replacing the comparison an open review uses. */
+export function unstagedEntries(root: string, index: WorkspaceIndex) {
+  const git = reader(root);
+  const q: WorkingQuery = { type: 'working', scope: 'unstaged', dir: '' };
+  // An offset skips line counts, which this caller does not need.
+  const { entries, truncated } = unstaged(git, root, index, q, { limit: filesLimit, offset: 1 });
+  return { entries, truncated };
+}
+
+/**
+ * Tracked files with edits on disk in folders the index skips. Compare bytes
+ * instead of asking Git, which could run a configured clean filter.
+ */
+export function skippedEdits(root: string) {
+  const git = reader(root);
+  const paths: string[] = [];
+  const deadline = performance.now() + 1500;
+  let bytes = 0;
+  let truncated = false;
+  function edited({ path, previous }: PathRecord) {
+    let data;
+    try {
+      const file = checkedPath(root, path);
+      const { size } = lstatSync(file);
+      if (size > byteLimit / 8) {
+        truncated = true;
+        return false;
+      }
+      data = readFileSync(file);
+    } catch {
+      return missing(root, path);
+    }
+    bytes += data.length;
+    if (objectId(data, previous) === previous) return false;
+    if (!data.includes('\r\n')) return true;
+    const lf = Buffer.from(data.toString('latin1').replace(/\r\n/g, '\n'), 'latin1');
+    return objectId(lf, previous) !== previous;
+  }
+  git.inventory(
+    ['ls-files', '--stage', '-v', '-z', '--', '.'],
+    'Cannot read the staging area. Choose a smaller folder.',
+    (row) => {
+      const record = parseRecord(row);
+      if (record.omitted || record.conflict || !skippedFolder(record.path)) return;
+      if (bytes >= byteLimit || performance.now() > deadline) truncated = true;
+      else if (edited(record)) paths.push(record.path);
+    },
+  );
+  return { paths, truncated };
 }

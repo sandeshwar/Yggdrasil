@@ -3,12 +3,13 @@ import { simulate } from '../../shared/simulation.js';
 import { cssParity } from '../../shared/cssParity/audit.js';
 import { CssOmissions } from '../../shared/cssParity/inputs.js';
 import { systems } from '../../shared/systems.js';
-import { SemanticIndex, semanticSearch } from '../../shared/meaning.js';
+import { find, SemanticIndex, type SemanticResults } from '../../shared/meaning.js';
 import { StaticModel } from 'mini-semantic-search';
 import { checkBoundaries } from '../../shared/boundaries.js';
+import { rankFiles, type RankIndex } from '../../shared/rank.js';
 import { literalPattern, symbolPathRank } from '../../shared/search.js';
 import { detectFrameworks } from '../../shared/frameworks.js';
-import { analyze, createResolver, languageFor } from '../../main/languages/index.js';
+import { analyze, createResolver, languageFor, type Analysis } from '../../main/languages/index.js';
 import {
   GRAPH_LIMIT,
   PAGE_SIZE,
@@ -25,13 +26,23 @@ import {
 import { buildGraph, type GraphSource } from '../../shared/graph.js';
 import { buildArchitecture } from '../../shared/architecture.js';
 import { validate } from '../../main/validation.js';
-import { impact, tracedPath } from '../../shared/traversal.js';
+import { usesOf, type Binding, type Importer, type Usage } from '../../shared/symbolImpact.js';
+import type { Unresolved } from '../../shared/unresolved.js';
+import { fileImpact, tracedPath } from '../../shared/traversal.js';
 import { sources, type Selection } from './files.js';
 
 type ParsedDetail = Omit<Detail, 'imports'> & {
   imports: (Detail['imports'][number] & { member?: string })[];
 };
-type RecordData = { body: string; detail: ParsedDetail; outgoing: string[]; typeOnly?: Set<string> };
+type RecordData = {
+  body: string;
+  detail: ParsedDetail;
+  outgoing: string[];
+  typeOnly?: Set<string>;
+  usage?: Usage;
+  bindings?: (Binding[] | undefined)[];
+  importers: Importer[];
+};
 type Report = (progress: Progress) => void;
 const compare = (a: string, b: string) => (a === b ? 0 : a < b ? -1 : 1);
 const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
@@ -41,6 +52,7 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
   private readonly omissions = new CssOmissions();
   private readonly children = new Map<string, Entry[]>([['', []]]);
   private readonly ranked: string[] = [];
+  private readonly missing: Unresolved[] = [];
   private readonly info: Summary = {
     files: 0,
     symbols: 0,
@@ -72,8 +84,9 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
         imports: [],
         dependents: [],
       };
+      let parsed: Analysis | undefined;
       try {
-        const parsed = analyze(path, body);
+        parsed = analyze(path, body);
         detail.symbols = parsed.symbols;
         detail.imports = parsed.imports;
       } catch {
@@ -83,7 +96,14 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
       if (facts > 250_000)
         throw new Error('Too many definitions and imports for the browser. Use the desktop app.');
       info.symbols += detail.symbols.length;
-      index.data.set(path, { body, detail, outgoing: [] });
+      index.data.set(path, {
+        body,
+        detail,
+        outgoing: [],
+        importers: [],
+        usage: parsed?.usage,
+        bindings: parsed?.bindings,
+      });
       index.addEntry({ path, directory: false, language });
       langs.set(language, (langs.get(language) ?? 0) + 1);
       report({ phase: 'Indexing files', done: ++info.files, total });
@@ -118,13 +138,24 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
     let done = 0;
     for (const [path, file] of this.data) {
       const targets = new Map<string, ParsedDetail['imports'][number]>();
-      for (const dep of file.detail.imports) {
+      for (const [i, dep] of file.detail.imports.entries()) {
         const target = resolve(path, dep.specifier, dep.member);
         if (dep.member === 'require' && ['TypeScript', 'JavaScript'].includes(file.detail.language))
           dep.loader = 'require';
         delete dep.member;
-        if (!target) continue;
+        if (!target) {
+          if (resolve.local?.(path, dep.specifier))
+            this.missing.push({ path, line: dep.line, specifier: dep.specifier });
+          continue;
+        }
         dep.target = target;
+        const names = file.bindings?.[i];
+        this.file(target).importers.push({
+          path,
+          line: dep.line,
+          typeOnly: !!dep.typeOnly,
+          ...(names ? { names } : {}),
+        });
         this.info.edges++;
         increment(path);
         increment(target);
@@ -138,6 +169,7 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
       }
       report({ phase: 'Resolving dependencies', done: ++done, total: paths.length });
     }
+    this.info.unresolved = this.missing.length;
     this.ranked.push(...[...ranks.keys()].sort((a, b) => ranks.get(b)! - ranks.get(a)! || compare(a, b)));
   }
 
@@ -187,13 +219,11 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
   }
 
   private meanings?: SemanticIndex;
-  private model?: StaticModel;
-  private meaningDir = '';
   private loading?: Promise<void>;
   async loadMeanings() {
     this.loading ??= StaticModel.load()
       .then((model) => {
-        this.model = model;
+        this.meanings = new SemanticIndex(model);
       })
       .catch((error) => {
         this.loading = undefined;
@@ -201,12 +231,77 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
       });
     await this.loading;
   }
+  /** Rank files for a question by words and, once the model is loaded, meaning. */
+  find(
+    query: string,
+    limit: number,
+    dir = '',
+    text = true,
+    budget = 1500,
+    failed?: (path: string) => void,
+  ): SemanticResults {
+    const files = () => this.files(dir);
+    return find(
+      {
+        rank: (...args) => this.rank(...args),
+        *paths() {
+          for (const { path } of files()) yield path;
+        },
+        fileCount: () => [...files()].length,
+        named: (name, dir) => this.search('symbols', name, 12, dir).filter((hit) => hit.label === name),
+        definitions: (path) =>
+          this.file(path)
+            .detail.symbols.slice(0, 5000)
+            .map(({ name, line }) => ({ name: name.slice(0, 128), line })),
+        readSource: (path) => this.readSource(path),
+      },
+      this.meanings,
+      query,
+      { dir, limit, text, budget, failed },
+    );
+  }
+  /** The same ranking as the desktop index, counting words in the loaded text. */
+  rank(query: string, limit: number, dir = '', useText = true) {
+    const files = [...this.files(dir)];
+    const average = files.reduce((n, file) => n + file.bytes, 0) / Math.max(1, files.length);
+    const index: RankIndex = {
+      fileCount: () => files.length,
+      stem: (stem) => {
+        const pattern = new RegExp(stem, 'giu');
+        const body = new Map<string, number>();
+        const symbols: ReturnType<RankIndex['stem']>['symbols'] = [];
+        let best = 1e-9;
+        for (const { path, bytes, symbols: names } of files) {
+          const count = useText ? this.file(path).body.match(pattern)?.length : 0;
+          if (count) {
+            const score = (count * 2.2) / (count + 1.2 * (0.25 + (0.75 * bytes) / Math.max(1, average)));
+            body.set(path, score);
+            best = Math.max(best, score);
+          }
+          for (const { name, line } of names)
+            if (name.search(pattern) >= 0) symbols.push({ path, name, line });
+        }
+        for (const [path, score] of body) body.set(path, score / best);
+        return { body, symbols };
+      },
+    };
+    return rankFiles(index, query, limit);
+  }
   private *files(dir = '') {
     for (const { detail } of this.data.values()) if (!dir || detail.path.startsWith(dir + '/')) yield detail;
   }
 
   *sources(dir: string) {
     for (const { path, bytes } of this.files(dir)) yield { path, bytes, read: () => this.file(path).body };
+  }
+  usage(path: string) {
+    return this.data.get(path)?.usage;
+  }
+  importers(path: string, limit: number) {
+    return this.data.get(path)?.importers.slice(0, limit) ?? [];
+  }
+  unresolved(limit: number) {
+    return this.missing.slice(0, limit);
   }
   sourceBytes(path: string) {
     return this.data.get(path)?.detail.bytes;
@@ -316,13 +411,8 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
       case 'boundaries':
         return checkBoundaries(this.files(), this.edges(), q.policy, this.summary().warnings?.length);
       case 'semantic':
-        if (!this.model) throw new Error('Load the local search model first.');
-        if (this.meaningDir !== (q.dir ?? '')) {
-          this.meanings = undefined;
-          this.meaningDir = q.dir ?? '';
-        }
-        this.meanings ??= new SemanticIndex(this.model, this.files(q.dir));
-        return semanticSearch(this.meanings, q.query, (word) => this.search('symbols', word, 12, q.dir));
+        if (!this.meanings) throw new Error('Load the local search model first.');
+        return this.find(q.query, 32, q.dir);
       case 'reach':
       case 'traceSource':
       case 'fileVersion':
@@ -332,6 +422,7 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
       case 'timeline':
       case 'catalog':
       case 'reviewProof':
+      case 'affected':
       case 'working':
       case 'review':
         throw new Error('Git comparisons require the desktop app.');
@@ -349,7 +440,9 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
       }
       case 'impact':
         this.file(q.path);
-        return impact(this, q.path, undefined, q.excludeTypes);
+        return fileImpact(this, q.path, q.excludeTypes);
+      case 'symbolImpact':
+        return usesOf(this, q.path, q.symbol, q.excludeTypes);
       case 'trace':
         this.file(q.path);
         this.file(q.target);

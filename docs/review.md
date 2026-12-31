@@ -19,6 +19,12 @@ The comparison starts at the common ancestor of the two tips and ends at Head. T
 - **Workspace impact** and likely direct tests come from the current index, which can differ from either revision. Refresh after switching branches. Suggested tests are based on naming, and reviewing changes runs no tests.
 - **Mark reviewed** records progress in memory for this comparison. **Next unreviewed** follows the current filter. Refreshing or closing the workspace clears progress. **Export JSON** downloads a summary with IDs, paths, counts and reviewed paths. Source text is omitted. Treat file names and derived data as sensitive.
 
+## Find affected files and tests
+
+In the change overview, choose **Find affected files and tests**. Yggdrasil compares each changed declaration with the merge base and follows only the files that use it. A changed comment or a reformatted function affects nothing. The result lists broken imports, tests to run, users of the change, and files such as `package.json` whose effect cannot be followed through imports. That includes changed files in folders the index leaves out, such as `dist` or `vendor`, with a count per folder. Choose **Download summary** for Markdown that fits a pull request comment.
+
+The links come from the files on disk, including uncommitted edits. If you compare a head that is not checked out, Yggdrasil asks you to check it out first. The command line has the same result under [`affected`](cli.md).
+
 ## Compare committed architecture
 
 In the change overview, choose **Compare architecture**. For a large repository, set **Scope** to a workspace-relative folder such as `packages/runtime-core` first. Include any leading or trailing spaces in the folder name. Yggdrasil reads the two pinned Git trees, resolves imports using each tree’s own paths and manifests and compares directed links. A repeated import counts once per source, target and type-only status. Moving a line leaves the count unchanged. A rename can appear as removals and additions.

@@ -1,3 +1,4 @@
+import { isAffectedQuery } from '../shared/affected.js';
 import { validCssFolder, rules as cssRules } from '../shared/cssParity/rules.js';
 import { validPackage } from '../shared/reach.js';
 import { validPlan } from '../shared/simulation.js';
@@ -125,6 +126,20 @@ export function validate(value: unknown): asserts value is Query {
       case 'impact':
         if (validPath(q.path) && (q.excludeTypes === undefined || typeof q.excludeTypes === 'boolean'))
           return;
+        break;
+      case 'symbolImpact':
+        if (
+          validPath(q.path) &&
+          typeof q.symbol === 'string' &&
+          q.symbol.trim() &&
+          q.symbol.length <= 256 &&
+          !/[\x00-\x1f]/.test(q.symbol) &&
+          (q.excludeTypes === undefined || typeof q.excludeTypes === 'boolean')
+        )
+          return;
+        break;
+      case 'affected':
+        if (isAffectedQuery(q)) return;
         break;
       case 'source':
         if (validPath(q.path) && validLine(q.start) && integer(q.count, 1, 500)) return;

@@ -4,12 +4,19 @@ import { posix as path } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ChangeSet, Progress, Summary } from '../../shared/platform.js';
 import { detectFrameworks, isFrameworkManifest } from '../../shared/frameworks.js';
-import { analyze, createResolver, languageFor, LANGUAGE_VERSION } from '../languages/index.js';
+import {
+  analyze,
+  createResolver,
+  isResolverConfig,
+  languageFor,
+  LANGUAGE_VERSION,
+} from '../languages/index.js';
 import { lstatSync } from 'node:fs';
 import { checkedPath, signature, discover, readText, warn, type ScanStats } from './files.js';
 
-const configName = /^(?:tsconfig\.json|jsconfig\.json|package\.json|go\.mod|Cargo\.toml|composer\.json)$/;
 const parent = (file: string) => (file.includes('/') ? path.dirname(file) : '');
+
+const USAGE_BYTES = 256 * 1024;
 
 function prepareWriters(db: DatabaseSync) {
   const removeFileIndex = db.prepare('DELETE FROM file_index WHERE rowid=?');
@@ -18,15 +25,16 @@ function prepareWriters(db: DatabaseSync) {
   );
   const removeSymbols = db.prepare('DELETE FROM symbols WHERE path=?');
   const removeImports = db.prepare('DELETE FROM dependencies WHERE src=?');
+  const removeEmbeddings = db.prepare('DELETE FROM embeddings WHERE path=?');
   const removeFile = db.prepare('DELETE FROM files WHERE id=?');
   const insertFile = db.prepare(
-    'INSERT INTO files(path,parent,stamp,language,lines,bytes,complete) VALUES(?,?,?,?,?,?,?)',
+    'INSERT INTO files(path,parent,stamp,language,lines,bytes,complete,usage) VALUES(?,?,?,?,?,?,?,?)',
   );
   const insertFileIndex = db.prepare('INSERT INTO file_index(rowid,path,body) VALUES(?,?,?)');
   const insertSymbol = db.prepare('INSERT INTO symbols(path,name,kind,line) VALUES(?,?,?,?)');
   const insertSymbolIndex = db.prepare('INSERT INTO symbol_index(rowid,name) VALUES(?,?)');
   const insertImport = db.prepare(
-    'INSERT INTO dependencies(src,specifier,line,member,type_only) VALUES(?,?,?,?,?)',
+    'INSERT INTO dependencies(src,specifier,line,member,type_only,names) VALUES(?,?,?,?,?,?)',
   );
   return {
     remove(file: string, id: number) {
@@ -34,6 +42,7 @@ function prepareWriters(db: DatabaseSync) {
       removeSymbolIndex.run(file);
       removeSymbols.run(file);
       removeImports.run(file);
+      removeEmbeddings.run(file);
       removeFile.run(id);
     },
     add(file: string, stamp: string, bytes: number, text: string, stats: ScanStats) {
@@ -46,15 +55,35 @@ function prepareWriters(db: DatabaseSync) {
         // Keep the file searchable even if a language plugin failed.
         warn(stats, 'Analysis failed for ' + file);
       }
-      const row = insertFile.run(file, parent(file), stamp, language, lines, bytes, facts ? 1 : 0);
+      // Generated bundles can relate thousands of names. Fall back to the file.
+      const usage = facts?.usage && JSON.stringify(facts.usage);
+      const row = insertFile.run(
+        file,
+        parent(file),
+        stamp,
+        language,
+        lines,
+        bytes,
+        facts ? 1 : 0,
+        usage && usage.length <= USAGE_BYTES ? usage : null,
+      );
       insertFileIndex.run(row.lastInsertRowid, file, text);
       if (!facts) return;
       for (const { name, kind, line } of facts.symbols) {
         const symbol = insertSymbol.run(file, name, kind, line);
         insertSymbolIndex.run(symbol.lastInsertRowid, name);
       }
-      for (const { specifier, line, member, typeOnly } of facts.imports)
-        insertImport.run(file, specifier, line, member ?? null, typeOnly ? 1 : 0);
+      facts.imports.forEach(({ specifier, line, member, typeOnly }, i) => {
+        const names = facts.bindings?.[i];
+        insertImport.run(
+          file,
+          specifier,
+          line,
+          member ?? null,
+          typeOnly ? 1 : 0,
+          names ? JSON.stringify(names) : null,
+        );
+      });
     },
   };
 }
@@ -79,9 +108,7 @@ class ScanResolver {
   read?: (path: string) => string | undefined;
   readonly resolve: ReturnType<typeof createResolver>;
   constructor(paths: string[]) {
-    this.resolve = createResolver(paths, (file) =>
-      configName.test(path.basename(file)) ? this.read?.(file) : undefined,
-    );
+    this.resolve = createResolver(paths, (file) => (isResolverConfig(file) ? this.read?.(file) : undefined));
   }
 }
 
@@ -103,12 +130,7 @@ function edits(db: DatabaseSync, root: string, paths: string[]) {
   const files = [];
   try {
     for (const file of new Set(paths)) {
-      if (
-        configName.test(path.basename(file)) ||
-        path.basename(file) === '.gitignore' ||
-        isFrameworkManifest(file)
-      )
-        return;
+      if (isResolverConfig(file) || path.basename(file) === '.gitignore' || isFrameworkManifest(file)) return;
       const old = lookup.get(file);
       if (!old) return;
       const stat = lstatSync(checkedPath(root, file));
@@ -174,7 +196,7 @@ export function scan(
       if (typeof previous === 'number' && Number.isSafeInteger(previous) && previous > 0)
         previousGeneration = previous;
       db.exec(`
-        DELETE FROM file_index; DELETE FROM symbol_index;
+        DELETE FROM file_index; DELETE FROM symbol_index; DELETE FROM embeddings;
         DELETE FROM files; DELETE FROM symbols; DELETE FROM folders; DELETE FROM dependencies;
       `);
       db.prepare('UPDATE metadata SET version=?').run(LANGUAGE_VERSION);
@@ -246,7 +268,7 @@ export function scan(
         record(old ? 'modified' : 'added', file.path);
         if (old) writes.remove(file.path, old.id);
         else topologyChanged = true;
-        if (configName.test(path.basename(file.path))) configChanged = true;
+        if (isResolverConfig(file.path)) configChanged = true;
         if (frameworks && !topologyChanged && isFrameworkManifest(file.path)) frameworks = undefined;
         writes.add(file.path, file.stamp, file.bytes, source, stats);
         changed++;
@@ -311,21 +333,21 @@ export function scan(
       resolver ??= new ScanResolver(paths);
       resolver.read = readManifest;
       const { resolve } = resolver;
-      const update = db.prepare('UPDATE dependencies SET target=? WHERE rowid=?');
+      const update = db.prepare('UPDATE dependencies SET target=?,missing=? WHERE rowid=?');
       const all = topologyChanged || configChanged;
       const select = db.prepare(
-        'SELECT rowid,src,specifier,target,member FROM dependencies ' + (all ? 'NOT INDEXED' : 'WHERE src=?'),
+        'SELECT rowid,src,specifier,target,member,missing FROM dependencies ' +
+          (all ? 'NOT INDEXED' : 'WHERE src=?'),
       );
       const total = all ? Number(db.prepare('SELECT count(*) AS n FROM dependencies').get()?.n) : changed;
       let done = 0;
       function link(row: Record<string, unknown>) {
+        const from = String(row.src);
+        const specifier = String(row.specifier);
         const target =
-          resolve(
-            String(row.src),
-            String(row.specifier),
-            typeof row.member === 'string' ? row.member : undefined,
-          ) ?? null;
-        if (row.target !== target) update.run(target, Number(row.rowid));
+          resolve(from, specifier, typeof row.member === 'string' ? row.member : undefined) ?? null;
+        const missing = target === null && resolve.local?.(from, specifier) ? 1 : 0;
+        if (row.target !== target || row.missing !== missing) update.run(target, missing, Number(row.rowid));
       }
       if (all) {
         for (const row of select.iterate()) {
@@ -360,6 +382,7 @@ export function scan(
       updated: prior && unchanged ? prior.updated : Math.max(Date.now(), previousGeneration + 1),
       symbols: Number(db.prepare('SELECT count(*) AS n FROM symbols').get()?.n),
       edges: Number(db.prepare('SELECT count(*) AS n FROM dependencies WHERE target IS NOT NULL').get()?.n),
+      unresolved: Number(db.prepare('SELECT count(*) AS n FROM dependencies WHERE missing=1').get()?.n),
       languages:
         patch && prior
           ? prior.languages

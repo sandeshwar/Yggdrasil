@@ -4,6 +4,7 @@ import { preview } from 'vite';
 import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { openTab } from './tabs.mjs';
 
 const fixture = await mkdtemp(path.join(tmpdir(), 'ygg-browser-'));
 const previewServer = await preview({ preview: { host: '127.0.0.1', port: 0, strictPort: false } });
@@ -24,7 +25,7 @@ try {
   });
   page.setDefaultTimeout(10000);
   const button = (name) => page.getByRole('button', { name, exact: true });
-  const clickTab = (name) => page.locator('.tabs').getByText(name).click();
+  const clickTab = (name) => openTab(page, name);
   const checkSurfaces = async () => {
     const violations = await page.evaluate(() =>
       Array.from(document.querySelectorAll('body *'))
@@ -333,7 +334,7 @@ try {
   await inspector.waitFor({ state: 'hidden' });
   assert.ok(await page.locator('main :focus').count());
   await toggleInspector.click();
-  await page.locator('.tabs').getByText('Flow', { exact: true }).focus();
+  await page.locator('.tabs').getByText('Source', { exact: true }).focus();
   await inspector.waitFor({ state: 'hidden' });
   await page.setViewportSize({ width: 1260, height: 780 });
   await inspector.waitFor();

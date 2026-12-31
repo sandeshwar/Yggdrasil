@@ -2,10 +2,11 @@ import type { Detail, Hit, SearchMode } from './platform.js';
 import { looksLikeTest } from './reports/index.js';
 import type { IncompleteSearch } from './search.js';
 import { codeWindows } from './inspection.js';
+import type { SemanticResults } from './meaning.js';
 
 export type InvestigationQuery = { type: 'investigate'; query: string };
 export interface ResearchIndex {
-  summary?(): { warnings?: string[] };
+  summary?(): { warnings?: string[]; unresolved?: number };
   search(
     mode: SearchMode,
     query: string,
@@ -14,6 +15,15 @@ export interface ResearchIndex {
     onIncomplete?: IncompleteSearch,
     allowRead?: (bytes: number, path: string) => boolean,
   ): Hit[];
+  /** Files that best answer a question. Names only if text is false. */
+  find?(
+    query: string,
+    limit: number,
+    dir?: string,
+    text?: boolean,
+    budget?: number,
+    failed?: (path: string) => void,
+  ): Pick<SemanticResults, 'hits' | 'partial'>;
   detail(path: string): Detail;
   readSource(path: string): string;
 }
@@ -69,7 +79,7 @@ export function investigate(index: ResearchIndex, query: string): Investigation 
     scanned: 0,
     partial: !!index.summary?.().warnings?.length,
   };
-  const ranked = new Map<string, { lead: Lead; best: number; weights: Map<string, number> }>();
+  const found = new Map<string, { lead: Lead; best: number; weights: Map<string, number> }>();
   for (const term of terms) {
     const key = term.toLowerCase();
     for (const mode of ['symbols', 'files', 'text'] as const) {
@@ -91,14 +101,14 @@ export function investigate(index: ResearchIndex, query: string): Investigation 
             : mode === 'files'
               ? 'File path'
               : 'Source match';
-        let candidate = ranked.get(path);
+        let candidate = found.get(path);
         if (!candidate) {
           candidate = {
             lead: { path, line, reason, test: looksLikeTest(path), terms: [] },
             best: 0,
             weights: new Map(),
           };
-          ranked.set(path, candidate);
+          found.set(path, candidate);
         }
         if (score > candidate.best) {
           candidate.best = score;
@@ -112,14 +122,32 @@ export function investigate(index: ResearchIndex, query: string): Investigation 
   }
   const score = (item: { weights: Map<string, number> }) =>
     [...item.weights.values()].reduce((a, b) => a + b + 5, 0);
-  const candidates = [...ranked.values()].sort(
+  const candidates = [...found.values()].sort(
     (a, b) =>
       score(b) - score(a) ||
       Number(a.lead.test) - Number(b.lead.test) ||
       a.lead.path.localeCompare(b.lead.path),
   );
   if (candidates.length > 12) result.partial = true;
-  result.matches = candidates.slice(0, 12).map((x) => x.lead);
+  // Single identifiers are best found literally. A question spreads its words
+  // over a path, several names and the text.
+  const literal = candidates.map((x) => x.lead);
+  const ranked = terms.length > 1 ? (index.find?.(query, 24).hits ?? []) : [];
+  const covering = ranked.map(({ path, line, label, kind, matched }): Lead => ({
+    path,
+    line,
+    reason: !matched.length
+      ? 'Related meaning · ' + label.slice(0, 100)
+      : kind === 'definition'
+        ? 'Definition · ' + label.slice(0, 100)
+        : kind === 'path'
+          ? 'File path'
+          : 'Source match',
+    test: looksLikeTest(path),
+    terms: matched,
+  }));
+  const covered = new Set(covering.map((lead) => lead.path));
+  result.matches = covering.concat(literal.filter((lead) => !covered.has(lead.path))).slice(0, 12);
   const matched = new Set(result.matches.map((x) => x.path));
   const neighbors = new Map<string, Lead>();
   const links: Link[] = [];

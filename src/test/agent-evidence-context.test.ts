@@ -332,7 +332,7 @@ describe('task evidence', () => {
         { path: '../ledger.ts' },
       ]) {
         expect(() => readEvidence(index, { ...pin, focus: 'branch-key', ...args }, true, check)).toThrow(
-          'OUT_OF_SCOPE',
+          args.path === 'other.ts' ? 'NOT_FOUND' : 'OUT_OF_SCOPE',
         );
       }
       expect(search).not.toHaveBeenCalled();

@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readdir, readFile, writeFile, rm } from 'node:fs/promis
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
+import { openTab } from './tabs.mjs';
 
 const temp = await mkdtemp(join(tmpdir(), 'review-board-'));
 const root = join(temp, 'client'),
@@ -44,7 +45,7 @@ try {
       : name === 'Status'
         ? page.getByRole('combobox', { name, exact: true })
         : page.getByLabel(name, { exact: true });
-  const tab = (name) => page.locator('.tabs').getByText(name, { exact: true }).click();
+  const tab = (name) => openTab(page, name);
   await page.locator('.ym-card').first().waitFor();
   await app.evaluate(
     ({ dialog }, folders) => {

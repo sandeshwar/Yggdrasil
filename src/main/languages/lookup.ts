@@ -1,5 +1,16 @@
 import { posix as path } from 'node:path';
 
+/**
+ * Manifests a resolver may read. A change to any of them can redirect imports
+ * in unchanged files. TypeScript projects commonly keep shared aliases in
+ * tsconfig.base.json or a referenced tsconfig.app.json.
+ */
+const resolverConfig =
+  /^(?:[jt]sconfig(?:\.[\w-]+)*\.json|package\.json|go\.mod|Cargo\.toml|composer\.json)$/;
+export function isResolverConfig(file: string) {
+  return resolverConfig.test(path.basename(file));
+}
+
 /** Walk ancestors within the repository. Stop even on malformed or absolute input. */
 export function* ancestors(file: string) {
   let dir = path.dirname(file);

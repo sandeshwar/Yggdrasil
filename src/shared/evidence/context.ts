@@ -46,6 +46,7 @@ function seeds(scope: Scope, q: ContextRequest, focus: Hit[]): Lead[] {
           if (mode === 'text' && query === q.focus) return focus;
           return scope.search(mode, query).hits;
         },
+        find: (query, limit) => ({ hits: scope.find(query, limit), partial: false }),
         detail(path) {
           return { ...scope.detail(path), imports: [], dependents: [] };
         },
@@ -57,7 +58,15 @@ function seeds(scope: Scope, q: ContextRequest, focus: Hit[]): Lead[] {
     return result.matches.map(({ path, line, reason }) => ({
       path,
       line,
-      evidence: [reason.startsWith('Definition') ? 'symbol' : reason === 'File path' ? 'file' : 'literal'],
+      evidence: [
+        reason.startsWith('Definition')
+          ? 'symbol'
+          : reason === 'File path'
+            ? 'file'
+            : reason.startsWith('Related meaning')
+              ? 'meaning'
+              : 'literal',
+      ],
     }));
   }
 
@@ -85,15 +94,20 @@ function seeds(scope: Scope, q: ContextRequest, focus: Hit[]): Lead[] {
     }
   }
   if (candidates.size > implementations) scope.limit('investigation_limit');
-  return [...candidates.values()]
+  const literal = [...candidates.values()]
     .sort(
       (a, b) =>
         b.score - a.score ||
         Number(looksLikeTest(a.path)) - Number(looksLikeTest(b.path)) ||
         a.path.localeCompare(b.path),
     )
-    .slice(0, implementations)
-    .map(({ path, line, evidence }) => ({ path, line, evidence }));
+    .map(({ path, line, evidence }): Lead => ({ path, line, evidence }));
+  if (terms.length < 2) return literal.slice(0, implementations);
+  const covering = scope
+    .find(q.task, implementations * 2)
+    .map(({ path, line, kind }): Lead => ({ path, line, evidence: [kind === 'path' ? 'file' : 'symbol'] }));
+  const covered = new Set(covering.map((lead) => lead.path));
+  return covering.concat(literal.filter((lead) => !covered.has(lead.path))).slice(0, implementations);
 }
 
 function taskSymbol(file: Detail, task: string, line?: number, focus?: string) {
@@ -128,7 +142,7 @@ function target(scope: Scope, file: Detail, q: ContextRequest, hits: Hit[]): Lea
     : { path, line: 1, evidence: ['explicit'] };
 }
 
-function select(scope: Scope, file: Detail, leads: Lead[], hits: Hit[]) {
+function select(scope: Scope, file: Detail, leads: Lead[], hits: Hit[], guessed: boolean) {
   const graph = scope.impact(file.path);
   const tests = rankTests(graph.affected, file.dependents, hits);
   const testPaths = new Set(tests.map((item) => item.path));
@@ -152,6 +166,11 @@ function select(scope: Scope, file: Detail, leads: Lead[], hits: Hit[]) {
     items.push(item);
   }
   offer({ ...leads[0], role: 'target' });
+  // Without a path the target is a guess. Show the other good guesses before
+  // the surroundings of the first one.
+  const linked = new Set(file.dependents.map((item) => item.path));
+  if (guessed)
+    for (const lead of leads.slice(1, 6)) if (!linked.has(lead.path)) offer({ ...lead, role: 'match' });
   const caller = ({ path, line }: Location) => offer({ path, line, role: 'caller', evidence: ['import'] });
   if (callers.length) caller(callers[0]);
   let nextTest = 0;
@@ -177,6 +196,8 @@ function select(scope: Scope, file: Detail, leads: Lead[], hits: Hit[]) {
   for (const test of tests.slice(nextTest)) offer({ ...test, role: 'test' });
   const fields = {
     path: file.path,
+    // The caller named no file, so this one is only the best of several leads.
+    ...(guessed ? { guessed: true } : {}),
     direct: graph.affected.filter((a) => a.depth === 1).length,
     reachable: graph.affected.length,
     tests: tests.length,
@@ -332,7 +353,13 @@ export function context(scope: Scope, q: ContextRequest): EvidenceResult {
   const file = explicit ?? scope.detail(leads[0].path, leads[0].line);
   scope.checkTarget(file.path);
   if (file.truncated) scope.limit('detail_limit');
-  const { items, candidates, fields } = select(scope, file, leads, hits);
+  const { items, candidates, fields } = select(
+    scope,
+    file,
+    leads,
+    hits,
+    !explicit && keywords(q.task).length > 1,
+  );
   const maxBytes = q.maxBytes ?? defaultBytes;
   const skippedLarge = scope.source ? attach(scope, file, items, q, maxBytes) : 0;
   return scope.result({ ...fields, ...(skippedLarge ? { skippedLarge } : {}) }, items, candidates, maxBytes);

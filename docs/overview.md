@@ -2,7 +2,7 @@
 
 Use the [shared review board](board.md) to request a review of a specific file version and follow replies.
 
-Open a checkout in the desktop app and choose **Overview**. The three perspectives use the same local index, recent Git history and reported agent events. Switch between them to change which questions come first.
+Open a checkout in the desktop app and choose **More → Overview**. The three perspectives use the same local index, recent Git history and reported agent events. Switch between them to change which questions come first.
 
 - **Developer** highlights paths touched by the latest index update and callers of removed files, then frequently changed code. Select a row to see its importers, likely tests and owners. Open the source, inspect impact or ask Auri to review it.
 - **Maintainer** sorts the list by the number of files importing each path directly. Use **Filter by owner** to narrow the list or choose **Without owner**. This helps route review. It cannot verify account membership or access.

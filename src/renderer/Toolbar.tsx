@@ -15,22 +15,24 @@ import {
   GitFork,
   Route,
   FileCode2,
+  Ellipsis,
 } from 'lucide-react';
 import type { Graph } from '../shared/platform';
 import type { Location } from './navigation';
 import { type View } from './ui';
-const tabs = {
-  Map: Network,
+const tabs = { Map: Network, Source: CodeXml, Impact: Route, Review: GitPullRequest };
+// Useful now and then. The one in use sits next to the main tabs.
+const others = {
   Overview: PanelsTopLeft,
   Zoom: Scan,
-  Source: CodeXml,
   Flow: Workflow,
-  Impact: Route,
   Architecture: FolderTree,
-  Review: GitPullRequest,
   History: Time,
   Profile: Activity,
 };
+const icons = { ...tabs, ...others };
+type Tab = keyof typeof icons;
+const desktopOnly = new Set<Tab>(['Overview', 'Review', 'History']);
 
 export function Toolbar({
   desktop,
@@ -61,20 +63,56 @@ export function Toolbar({
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [view]);
   const architecture = dir !== undefined;
+  const more = useRef<HTMLDetailsElement>(null);
+  const shown = (names: object) =>
+    (Object.keys(names) as Tab[]).filter((v) => desktop || !desktopOnly.has(v));
+  function tab(v: Tab) {
+    const Icon = icons[v];
+    return (
+      <button
+        key={v}
+        aria-pressed={v === view}
+        onClick={() => {
+          if (more.current) more.current.open = false;
+          changeView(v);
+        }}
+      >
+        <Icon size={16} />
+        {v}
+      </button>
+    );
+  }
   return (
     <>
       {' '}
       <nav ref={nav} aria-label="Workspace views" className="tabs">
-        {(Object.keys(tabs) as (keyof typeof tabs)[]).map((v) => {
-          if (!desktop && (v === 'Overview' || v === 'Review' || v === 'History')) return null;
-          const Icon = tabs[v];
-          return (
-            <button key={v} aria-pressed={v === view} onClick={() => changeView(v)}>
-              <Icon size={16} />
-              {v}
-            </button>
-          );
-        })}
+        {shown(tabs).map(tab)}
+        {shown(others)
+          .filter((v) => v === view)
+          .map(tab)}
+        <details
+          ref={more}
+          className="more-views"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !event.currentTarget.open) return;
+            event.stopPropagation();
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector('summary')?.focus();
+          }}
+        >
+          <summary>
+            <Ellipsis size={16} />
+            More
+          </summary>
+          <div>
+            {shown(others)
+              .filter((v) => v !== view)
+              .map(tab)}
+          </div>
+        </details>
         {view === 'Map' && (
           <button className="export" title="Export graph" disabled={!map} onClick={() => setModal('export')}>
             <Download size={15} />
