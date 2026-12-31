@@ -40,7 +40,7 @@ Use a directory for the workspace and exact workspace-relative paths with forwar
 | `architecture [directory]` | Immediate child groups, file counts and weighted links across groups |
 | `graph [file]` | Overview of active files or the selected file's incoming and outgoing neighborhood |
 | `report <file>` | Review findings from trusted report extensions with file and line evidence |
-| `impact <file>` | Transitive dependents with distance in edges and a cycle through the selected file if found. In JavaScript and TypeScript, add `--symbol NAME` to follow only the users of one declaration. |
+| `impact <file>` | Transitive dependents with distance in edges and a cycle through the selected file if found. In JavaScript, TypeScript and Python, add `--symbol NAME` to follow only the users of one declaration. |
 | `affected [base]` | Everything your branch and uncommitted edits reach: changed declarations, files that use them, tests to run and imports that still name a deleted file. `untraced` lists changes it cannot follow, including those in folders the index leaves out. Compares the merge base with the files on disk. Defaults to `HEAD`. Use `--format markdown` for a pull request comment or `--format tests` for one test path per line. |
 | `trace <from> <to>` | Shortest directed import route, including both endpoints, or an empty path |
 

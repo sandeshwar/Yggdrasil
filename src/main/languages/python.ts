@@ -1,11 +1,12 @@
-import type { SyntaxNode } from '@lezer/common';
 import { posix as path } from 'node:path';
 import { ancestors } from './lookup.js';
+import type { SyntaxNode } from '@lezer/common';
 import { parser } from '@lezer/python';
-import { named, syntax } from './syntax.js';
+import { importsOf, pythonUsage } from './pythonUsage.js';
+import { named, syntax, type Parsed } from './syntax.js';
 import type { LanguagePlugin, Resolver } from './registry.js';
 
-const analyze = syntax(parser, {
+const rules: Parameters<typeof syntax>[1] = {
   ClassDefinition: named('class', 'VariableName'),
   FunctionDefinition: named('function', 'VariableName'),
   TypeDefinition: named('type', 'VariableName'),
@@ -19,44 +20,65 @@ const analyze = syntax(parser, {
     }
   },
   ImportStatement(node, facts) {
-    const token = node.getChild('import');
-    if (!token) return false;
-    let prefix = '';
-    for (let part = node.firstChild; part && part.from < token.from; part = part.nextSibling) {
-      if (part.type.isError) return false;
-      if (part.name === 'VariableName' || part.name === '.' || part.name === 'Ellipsis')
-        prefix += facts.text(part);
-    }
-    if (prefix.length > 2048) return false;
+    const found = importsOf(node, facts.text);
+    if (!found) return false;
+    const { prefix, items } = found;
     const relative = /^\.+$/.test(prefix);
-    let first: SyntaxNode | undefined;
-    let name = '';
-    let alias = false;
-    function emit() {
-      if (!first || !name || name.length > 2048) return;
-      if (!prefix) facts.dependency(first, name);
-      else if (name === '*') facts.dependency(first, prefix);
+    for (const { node, name } of items) {
+      if (!prefix) facts.dependency(node, name);
+      else if (name === '*') facts.dependency(node, prefix);
       // The dotted hint distinguishes "from . import views" from
       // "from .views import views" when resolving a package initializer.
-      else if (relative) facts.dependency(first, prefix + name, '.' + name);
-      else facts.dependency(first, prefix, name);
+      else if (relative) facts.dependency(node, prefix + name, '.' + name);
+      else facts.dependency(node, prefix, name);
     }
-    for (let part = token.nextSibling; part; part = part.nextSibling) {
-      if (part.name === ',') {
-        emit();
-        first = undefined;
-        name = '';
-        alias = false;
-      } else if (part.name === 'as') alias = true;
-      else if (!alias && (part.name === 'VariableName' || part.name === '.' || part.name === '*')) {
-        first ??= part;
-        name += facts.text(part);
-      }
-    }
-    emit();
     return false;
   },
-});
+};
+
+/** The grammar reports a bare "yield" and numbers such as "2." but reads the rest correctly. */
+function harmless({ from, to, parent }: SyntaxNode) {
+  if (from !== to || !parent) return false;
+  return (
+    /^Yield/.test(parent.name) || (parent.name === 'MemberExpression' && parent.firstChild?.name === 'Number')
+  );
+}
+
+/** Undefined for a file the parser had to guess at, which is followed as a whole. */
+function relate(file: string, { tree, source, line, slots }: Parsed, printed?: (print: string) => void) {
+  let broken = false;
+  tree.iterate({
+    enter(ref) {
+      if (ref.type.isError && !harmless(ref.node)) broken = true;
+      return !broken;
+    },
+  });
+  if (broken) return;
+  try {
+    return pythonUsage(file, tree.topNode, source, line, slots, printed);
+  } catch (error) {
+    // Generated expressions can nest deeper than the call stack allows.
+    if (error instanceof RangeError) return;
+    throw error;
+  }
+}
+const analyze = syntax(parser, rules, relate);
+
+/** The facts behind each declaration with a fingerprint per unit, to compare two versions. */
+export function analyzePython(file: string, source: string) {
+  const prints: string[] = [];
+  const compare = syntax(parser, rules, (file, parsed) =>
+    relate(file, parsed, (print) => prints.push(print)),
+  );
+  const { imports, usage, bindings } = compare(file, source);
+  return {
+    imports,
+    prints,
+    usage: usage ?? { units: [], exports: [] },
+    bindings: bindings ?? [],
+    broken: !usage,
+  };
+}
 
 export const python: LanguagePlugin = {
   name: 'Python',

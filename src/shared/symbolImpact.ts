@@ -4,9 +4,11 @@ import { gapsFor, type GapIndex, type Gaps } from './unresolved.js';
 /**
  * How one import uses its target. name is an export of the target, "*" for the
  * whole namespace or "" when the module is only evaluated. local is the
- * identifier it binds and as is the name it is exported again under.
+ * identifier it binds and as is the name it is exported again under. A Python
+ * name can also be a module of its own, found at a path ending in module. A
+ * local "*" binds every name of the target.
  */
-export type Binding = { name: string; local?: string; as?: string };
+export type Binding = { name: string; local?: string; as?: string; module?: string };
 
 /** A top-level declaration or statement and the top-level names it mentions. */
 export type Unit = {
@@ -14,7 +16,7 @@ export type Unit = {
   refs: string[];
   /** Other top-level names this unit assigns to or mutates. */
   writes?: string[];
-  /** Runs when the module is evaluated and declares nothing. */
+  /** Runs when the module is evaluated and does more than declare its names. */
   statement?: true;
   start: number;
   end: number;
@@ -64,6 +66,10 @@ type State = {
   /** A statement that runs when the file loads has changed or uses a change. */
   reloaded: boolean;
   sent: Set<string>;
+  /** Uses or passes on a change. Importing a namespace alone does neither. */
+  used: boolean;
+  /** The file this was first reached from. */
+  via?: State;
 };
 const FANOUT = 500;
 const SYMBOLS = 12;
@@ -72,6 +78,8 @@ const ALL = '*';
 /** Direct and indirect uses inside one file. Mutates state until nothing changes. */
 function settle(usage: Usage, state: State) {
   const { locals } = state;
+  // Whoever reads an attribute of a changed name uses the change.
+  const change = (name: string) => locals.add(name).add(name + '.*');
   const touches = (ref: string) => {
     if (locals.has(ref)) return true;
     const dot = ref.indexOf('.');
@@ -84,8 +92,10 @@ function settle(usage: Usage, state: State) {
       if (!unit.names.some((name) => locals.has(name)) && !unit.refs.some(touches)) continue;
       pending.delete(unit);
       changed = true;
-      for (const name of unit.names) locals.add(name);
+      unit.names.forEach(change);
+      // Calling into a namespace leaves its other members alone.
       for (const name of unit.writes ?? []) locals.add(name);
+      state.used = true;
       if (unit.statement) state.effects = state.reloaded = true;
       const { symbols } = state.hit;
       for (const name of unit.names)
@@ -93,6 +103,12 @@ function settle(usage: Usage, state: State) {
           symbols.push({ name, line: unit.start });
     }
   }
+}
+
+/** Whether a Python file is the module a/b, as a/b.py or a/b/__init__.py. */
+function isModule(path: string, module: string) {
+  const stem = path.replace(/(?:\/__init__)?\.py[iw]?$/, '');
+  return stem === module || stem.endsWith('/' + module);
 }
 
 function exported(usage: Usage | undefined, state: State) {
@@ -125,7 +141,7 @@ export function symbolImpact(
     queued.add(path);
     queue.push(path);
   }
-  function open(path: string, depth: number, line: number, from: string) {
+  function open(path: string, depth: number, line: number, from: string, via?: State) {
     let state = files.get(path);
     if (!state) {
       state = {
@@ -136,6 +152,8 @@ export function symbolImpact(
         effects: false,
         reloaded: false,
         sent: new Set(),
+        used: false,
+        via,
       };
       files.set(path, state);
     }
@@ -144,7 +162,7 @@ export function symbolImpact(
   for (const seed of seeds) {
     const state = open(seed.path, 0, 1, seed.path);
     if (!seed.names) state.all = state.effects = true;
-    for (const name of seed.names ?? []) state.locals.add(name);
+    for (const name of seed.names ?? []) state.locals.add(name).add(name + '.*');
     for (const name of seed.exports ?? []) state.passed.add(name);
     if (seed.effects) state.effects = state.reloaded = true;
     visit(seed.path);
@@ -177,19 +195,25 @@ export function symbolImpact(
       const locals: string[] = [];
       const passed: string[] = [];
       let whole = !bindings;
-      for (const { name, local, as } of bindings ?? []) {
-        if (name === '*') {
+      let used = whole || every || names.has('');
+      for (const { name, local, as, module } of bindings ?? []) {
+        if (name === '*' || (module && isModule(path, module))) {
           const shared = [...names].filter((item) => item && item !== ALL);
           if (as === '*') {
             if (every) passed.push(ALL);
-            passed.push(...shared.filter((item) => item !== 'default'));
+            if (every && local) locals.push('@*');
+            // JavaScript leaves out the default export. In Python it is a name like any other.
+            passed.push(...shared.filter((item) => local || item !== 'default'));
+            if (local) for (const item of shared) locals.push(item, item + '.*');
           } else if (every || shared.length) {
             if (as) passed.push(as);
             if (local) locals.push(local, ...(every ? [local + '.*'] : shared.map((s) => local + '.' + s)));
           }
-        } else if (taken(name)) {
+        }
+        if (name !== '*' && taken(name)) {
+          used = true;
           if (as) passed.push(as);
-          if (local) locals.push(local);
+          if (local) locals.push(local, local + '.*');
         }
       }
       if (!whole && !locals.length && !passed.length) continue;
@@ -197,7 +221,8 @@ export function symbolImpact(
         truncated = true;
         continue;
       }
-      const target = open(next, state.hit.depth + 1, line, state.hit.from);
+      const target = open(next, state.hit.depth + 1, line, state.hit.from, state);
+      if (used || passed.length) target.used = true;
       let grew = false;
       if (whole && !target.all) grew = target.all = true;
       for (const name of locals) {
@@ -214,7 +239,14 @@ export function symbolImpact(
   return finish(truncated);
 
   function finish(truncated: boolean): SymbolImpact {
-    const affected = [...files.values()].map((state) => state.hit).filter((hit) => !starts.has(hit.path));
+    // Keep the files on the way to a use, so every route can be followed.
+    const reached = new Set<State>();
+    for (const state of files.values())
+      if (state.used || state.all)
+        for (let at: State | undefined = state; at && !reached.has(at); at = at.via) reached.add(at);
+    const affected = [...files.values()]
+      .filter((state) => reached.has(state) && !starts.has(state.hit.path))
+      .map((state) => state.hit);
     affected.sort((a, b) => a.depth - b.depth);
     return { affected, truncated };
   }

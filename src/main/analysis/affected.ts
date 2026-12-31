@@ -5,7 +5,7 @@ import { symbolImpact, type Seed } from '../../shared/symbolImpact.js';
 import { gapsFor, type Unresolved } from '../../shared/unresolved.js';
 import type { WorkspaceIndex } from '../core/index.js';
 import { isResolverConfig } from '../languages/index.js';
-import { changedDeclarations, comparable } from '../languages/changes.js';
+import { changedDeclarations, comparable, isScript } from '../languages/changes.js';
 import { reader } from './gitReader.js';
 import { readDiff, resolveComparison } from './review.js';
 import { skippedEdits, unstagedEntries } from './working.js';
@@ -106,7 +106,7 @@ export function affected(root: string, index: WorkspaceIndex, q: AffectedQuery):
         }
       }
     }
-    if (!isResolverConfig(path) && !comparable(path) && !index.neighbors(path, 'in', 1).length)
+    if (!isResolverConfig(path) && !isScript(path) && !index.neighbors(path, 'in', 1).length)
       untraced.push({ path, reason: 'no_imports' });
     seeds.push(seed);
     return result;
@@ -129,7 +129,7 @@ export function affected(root: string, index: WorkspaceIndex, q: AffectedQuery):
     if (!failing.has(path)) failing.set(path, line);
   }
   for (const path of removed)
-    if (!comparable(path) && !isResolverConfig(path) && !linked.has(path))
+    if (!isScript(path) && !isResolverConfig(path) && !linked.has(path))
       untraced.push({ path, reason: 'no_imports' });
   // A changed test needs to run even if nothing it imports has changed.
   const start = changed

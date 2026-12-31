@@ -43,6 +43,18 @@ A relative path, alias or workspace package that matches no file is counted as u
 
 For plain JavaScript `require` calls, indexed runtime files and directory entries take precedence over TypeScript and bundler fallbacks. The JS resolver distinguishes literal CommonJS calls and TypeScript import assignments from ES imports when selecting package export conditions. It follows ordered `node`, `import`, `require` and `default` branches up to 16 levels deep. Bare Node built-ins stay external. When a named package declares an export map, a missing subpath, a null entry or a missing loader condition leaves the import unresolved. A named package root resolves inside the package directory even if a sibling file has the same basename. The JS resolver reads indexed `tsconfig.json`, `jsconfig.json` and `package.json` files. Go reads `go.mod`. PHP accepts PSR-4 strings or arrays from `autoload` and `autoload-dev`, chooses the most specific matching namespace prefix and leaves ambiguous matches unresolved. It skips mappings with more than 64 candidate roots. Manifest text above 512 Ki UTF-16 code units is ignored. Relative config inheritance follows up to 16 indexed TS/JS configurations, with cycle detection. Path rules accept exact keys and up to 1,024 single-wildcard keys, using up to 16 targets each. Configurations with other filenames, package-based inheritance, export patterns, custom conditions and virtual files require additional resolver support.
 
+## Users of one declaration
+
+In JavaScript, TypeScript and Python, impact and `affected` follow single top-level declarations. A change to one function lists the files that use that function and leaves out those that only import its neighbors. Other languages follow the whole file.
+
+In Python, a changed decorated function also counts as a change to its module, because decorators such as `@app.route` register it when the module loads. Common wrappers such as `@property` and `@functools.lru_cache` do not. The analyzer follows the whole file when it cannot know the names in it. That happens after a syntax error or when `globals()`, `exec` or `__getattr__` appears at module level. Some valid syntax that the grammar does not accept has the same effect, such as `with open(a) as (b, c):`.
+
+These Python links are not followed:
+
+- Names in strings, such as Django settings or `importlib.import_module("app.tasks")`.
+- Classes that a base class or metaclass collects when they are defined.
+- Pytest fixtures. `affected` lists a changed `conftest.py` under `untraced`.
+
 ## Checks on real source
 
 The [Flask and Django checkouts](field-test.md) were compared with CPython 3.12.14's `ast.parse`. For declarations the comparison used file, name and line. For imports it used distinct triples of file, imported member line and normalized module specifier. The parser matched both sets in these samples.

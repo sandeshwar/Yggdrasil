@@ -1,12 +1,21 @@
 import type { Seed, Usage } from '../../shared/symbolImpact.js';
 import { analyzeScript } from './javascript.js';
+import { analyzePython } from './python.js';
 
 /** Languages whose declarations can be compared one by one. */
 export function comparable(path: string) {
+  return isScript(path) || isPython(path);
+}
+/**
+ * Languages where a file that nothing imports has no users. Python loads test
+ * fixtures, settings and commands by name.
+ */
+export function isScript(path: string) {
   return /\.[cm]?[jt]sx?$/i.test(path);
 }
+const isPython = (path: string) => /\.py[iw]?$/i.test(path);
 
-type Facts = ReturnType<typeof analyzeScript>;
+type Facts = Pick<ReturnType<typeof analyzeScript>, 'imports' | 'bindings' | 'usage' | 'prints' | 'broken'>;
 /** Where each imported or forwarded name comes from. */
 function origins({ imports, bindings }: Facts) {
   const locals = new Map<string, string>();
@@ -14,7 +23,9 @@ function origins({ imports, bindings }: Facts) {
   bindings.forEach((names, i) => {
     for (const { name, local, as } of names ?? []) {
       const origin = imports[i].specifier + '\0' + name;
-      if (local && !local.startsWith('@')) locals.set(local, origin);
+      // Any name can come from a star import, so all of them share one entry.
+      if (local === '*') locals.set('@*', (locals.get('@*') ?? '') + origin + '\0');
+      else if (local && !local.startsWith('@')) locals.set(local, (locals.get(local) ?? '') + origin + '\0');
       if (as) forwarded.set(as === '*' ? '*' + imports[i].specifier : as, origin);
     }
   });
@@ -43,11 +54,16 @@ export function changedDeclarations(
   path: string,
   after: string,
 ): (Required<Omit<Seed, 'path'>> & { declarations: string[] }) | undefined {
-  if (!comparable(oldPath) || !comparable(path)) return;
+  const analyze = [oldPath, path].every(isScript)
+    ? (path: string, source: string): Facts => analyzeScript(path, source, true)
+    : [oldPath, path].every(isPython)
+      ? analyzePython
+      : undefined;
+  if (!analyze) return;
   let old: Facts, next: Facts;
   try {
-    old = analyzeScript(oldPath, before, true);
-    next = analyzeScript(path, after, true);
+    old = analyze(oldPath, before);
+    next = analyze(path, after);
   } catch {
     return;
   }
