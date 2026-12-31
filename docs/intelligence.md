@@ -53,9 +53,9 @@ Files with a right answer among the first results, on this repository's `src` fo
 
 | Questions | Method | First | Top 5 | Top 10 |
 | --- | --- | ---: | ---: | ---: |
-| Tuned (67) | Words only | 32 | 44 | 50 |
-| Tuned (67) | Words and meaning | 40 | 51 | 57 |
-| Held-out (56) | Words only | 26 | 36 | 40 |
+| Tuned (66) | Words only | 31 | 43 | 50 |
+| Tuned (66) | Words and meaning | 38 | 49 | 56 |
+| Held-out (56) | Words only | 26 | 35 | 40 |
 | Held-out (56) | Words and meaning | 31 | 40 | 42 |
 
 Questions that share no words with the code remain hard. Of the 28 held-out questions of that kind, 14 have an answer in the top five.

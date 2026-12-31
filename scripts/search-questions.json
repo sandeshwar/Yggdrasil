@@ -79,7 +79,7 @@
       {
         "kind": "shared",
         "ask": "export the map as svg",
-        "files": ["renderer/map/export.ts", "main/analysis/diagramExport.ts"]
+        "files": ["renderer/map/export.ts"]
       },
       {
         "kind": "shared",
@@ -134,7 +134,7 @@
       {
         "kind": "paraphrase",
         "ask": "circular references between modules",
-        "files": ["main/analysis/cycleDetection.ts", "shared/traversal.ts"]
+        "files": ["shared/traversal.ts"]
       },
       {
         "kind": "paraphrase",
@@ -145,11 +145,6 @@
         "kind": "paraphrase",
         "ask": "pull request status badges",
         "files": ["renderer/github/PullSignals.tsx", "renderer/github/GitHubReview.tsx", "main/github.ts"]
-      },
-      {
-        "kind": "paraphrase",
-        "ask": "how hard is this function to understand",
-        "files": ["main/analysis/codeMetrics.ts"]
       },
       {
         "kind": "paraphrase",
