@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { AtlasResult } from '../shared/atlas';
 import type { Platform, Workspace } from '../shared/platform';
+import { LiveFeed } from '../renderer/activity/liveFeed';
 import { Atlas } from '../renderer/atlas/Atlas';
 
 const workspace: Workspace = {
@@ -70,5 +71,22 @@ describe('Atlas UI states', () => {
     window.yggdrasil = { query } as unknown as Platform;
     render(<Atlas workspace={workspace} path="src/App.tsx" mode="3d" onMode={vi.fn()} go={vi.fn()} />);
     expect(await screen.findByText('Index unavailable')).toBeTruthy();
+  });
+
+  it('subscribes stably to desktop LiveFeed without triggering React update loops', async () => {
+    const query = vi.fn().mockResolvedValue(sampleAtlas);
+    const request = vi.fn().mockResolvedValue({
+      agents: [],
+      events: [],
+      total: 0,
+    });
+    const onChange = vi.fn().mockReturnValue(() => {});
+    window.yggdrasil = { query, feed: { request, onChange } } as unknown as Platform;
+    const feed = new LiveFeed(workspace.id);
+    render(
+      <Atlas workspace={workspace} path="src/App.tsx" mode="3d" onMode={vi.fn()} feed={feed} go={vi.fn()} />,
+    );
+    expect(await screen.findByText('Atlas requires WebGL2')).toBeTruthy();
+    expect(onChange).toHaveBeenCalledTimes(1);
   });
 });

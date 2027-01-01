@@ -43,6 +43,8 @@ import { buildAtlasLayout } from './layout';
 import './atlas.css';
 
 const AGENT_COLORS = ['#f04416', '#3557ac', '#17754f', '#9333ea', '#c97706', '#0e7490'];
+const NOOP_SUBSCRIBE = () => () => {};
+const NOOP_READ = () => undefined;
 
 const DEFAULT_LAYERS: AtlasLayers = {
   arcs: true,
@@ -114,8 +116,8 @@ export function Atlas({
   onSelectFileRef.current = onSelectFile;
 
   const feedView = useSyncExternalStore(
-    (notify) => (feed && api()?.feed ? feed.subscribe(notify) : () => {}),
-    () => (feed ? feed.read() : undefined),
+    feed && api()?.feed ? feed.subscribe : NOOP_SUBSCRIBE,
+    feed && api()?.feed ? feed.read : NOOP_READ,
   );
 
   const layout = useMemo(() => (atlas ? buildAtlasLayout(atlas) : null), [atlas]);
