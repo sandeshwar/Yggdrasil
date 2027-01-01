@@ -1112,7 +1112,8 @@ export function Atlas({
       <div className="at-status-row">
         <div className="at-status">
           <span>
-            <Activity size={12} /> {number(atlas.nodes.length)} files · {number(stats.arcs)} arcs
+            <Activity size={12} /> {number(atlas.nodes.length)} files ·{' '}
+            {number(stats.arcs || atlas.edges.length)} arcs
             {atlas.truncated ? ' (partial)' : ''}
           </span>
           {stats.fps > 0 && <span>{stats.fps} fps</span>}

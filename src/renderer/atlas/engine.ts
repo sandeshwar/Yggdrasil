@@ -496,6 +496,8 @@ export class AtlasEngine {
       'uDistrictScale',
       'uHoverSelect',
       'uBgColor',
+      'uPanelColor',
+      'uOutlineColor',
       'uAccentColor',
       'uInkColor',
       'uSunDir',
@@ -512,6 +514,7 @@ export class AtlasEngine {
       'uViewProj',
       'uBgColor',
       'uGridColor',
+      'uCrossColor',
       'uExtent',
       'uMorph',
     ] as const);
@@ -523,6 +526,7 @@ export class AtlasEngine {
       'uBgColor',
       'uContourLow',
       'uContourHigh',
+      'uContourLine',
       'uSunDir',
     ] as const);
     this.uArc = uniformsOf(gl, this.arcProg, [
@@ -1271,9 +1275,9 @@ export class AtlasEngine {
       }
 
       if (!hasBlast && hasFocus && i !== focusIdx) {
-        if (this.directOut.has(i)) rgb = mixRgb(rgb, signalRgb, 0.48);
-        else if (this.directIn.has(i)) rgb = mixRgb(rgb, callerRgb, 0.52);
-        else rgb = mixRgb(rgb, bgRgb, dark ? 0.56 : 0.54);
+        if (this.directOut.has(i)) rgb = mixRgb(rgb, signalRgb, 0.35);
+        else if (this.directIn.has(i)) rgb = mixRgb(rgb, callerRgb, 0.42);
+        else rgb = mixRgb(rgb, hexToRgb(theme.outline), dark ? 0.55 : 0.45);
       }
 
       if (lassoed.has(i)) rgb = mixRgb(rgb, signalRgb, 0.55);
@@ -1402,11 +1406,11 @@ export class AtlasEngine {
       } else if (touchesFocus) {
         const outgoing = a.from === focusIdx;
         sRgb = outgoing ? signalRgb : callerRgb;
-        eRgb = outgoing ? mixRgb(signalRgb, callerRgb, 0.25) : mixRgb(callerRgb, signalRgb, 0.2);
-        opacity = 0.86;
-        width = 2.4;
-        pulseSpeed = 0.35;
-        active = 0.7;
+        eRgb = sRgb;
+        opacity = 0.88;
+        width = 1.75;
+        pulseSpeed = 0.32;
+        active = 0.5;
       } else if (layers.arcs) {
         if (
           lens === 'cycles' &&
@@ -1415,13 +1419,14 @@ export class AtlasEngine {
         ) {
           sRgb = hexToRgb(CYCLE_COLORS[placements[a.from].cycleGroup % CYCLE_COLORS.length]);
           eRgb = sRgb;
-          opacity = 0.55;
-          width = 1.9;
+          opacity = 0.52;
+          width = 1.5;
         } else {
-          sRgb = mixRgb(neutralRgb, signalRgb, 0.22);
-          eRgb = mixRgb(neutralRgb, callerRgb, 0.28);
-          const densityScale = Math.max(0.06, Math.min(0.32, 32 / Math.max(40, arcs.length)));
-          opacity = (hasFocus || hasBlast ? densityScale * 0.35 : densityScale) * (a.typeOnly ? 0.65 : 1);
+          sRgb = hexToRgb(theme.neutral);
+          eRgb = sRgb;
+          const densityScale = Math.max(0.06, Math.min(0.24, 24 / Math.max(40, arcs.length)));
+          opacity = (hasFocus || hasBlast ? densityScale * 0.3 : densityScale) * (a.typeOnly ? 0.65 : 1);
+          width = 1.1;
         }
       }
 
@@ -1699,6 +1704,8 @@ export class AtlasEngine {
     const theme = themes[this.state.scheme];
     const dark = this.state.scheme === 'dark';
     const bg = hexToRgb(theme.paper);
+    const panelRgb = hexToRgb(theme.panel);
+    const outlineRgb = hexToRgb(theme.outline);
     const ink = hexToRgb(theme.ink);
     const accent = hexToRgb(theme.signal);
     const sunDir: [number, number, number] = [0.58, 0.85, 0.42];
@@ -1710,18 +1717,19 @@ export class AtlasEngine {
     gl.clearColor(bg[0], bg[1], bg[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    // 1. Drafting ground grid
+    // 1. Drafting dot-and-crosshair ground grid matching grid.svg / grid-dark.svg
     gl.useProgram(this.groundProg);
     gl.uniformMatrix4fv(this.uGround.uViewProj, false, this.viewProj);
     gl.uniform3fv(this.uGround.uBgColor, bg);
-    gl.uniform3fv(this.uGround.uGridColor, hexToRgb(dark ? '#3d4540' : '#c6cbc2'));
+    gl.uniform3fv(this.uGround.uGridColor, hexToRgb(dark ? '#393e39' : '#c6c9bf'));
+    gl.uniform3fv(this.uGround.uCrossColor, hexToRgb(dark ? '#505750' : '#b8bcb3'));
     gl.uniform1f(this.uGround.uExtent, this.layout.extent * 1.45);
     gl.uniform1f(this.uGround.uMorph, this.morph);
     gl.bindVertexArray(this.groundVao);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     draws++;
 
-    // 2. Semantic terrain contour surface
+    // 2. Architectural topographic survey contour surface
     if (this.morph > 0.02 && this.terrainIndexCount > 0) {
       gl.disable(gl.CULL_FACE);
       gl.useProgram(this.terrainProg);
@@ -1730,8 +1738,9 @@ export class AtlasEngine {
       gl.uniform1f(this.uTerrain.uMaxHeight, this.layout.terrain.maxHeight);
       gl.uniform1f(this.uTerrain.uExtent, this.layout.extent);
       gl.uniform3fv(this.uTerrain.uBgColor, bg);
-      gl.uniform3fv(this.uTerrain.uContourLow, hexToRgb(dark ? '#182422' : '#e6ebe5'));
-      gl.uniform3fv(this.uTerrain.uContourHigh, hexToRgb(dark ? '#3a6661' : '#8fb2a8'));
+      gl.uniform3fv(this.uTerrain.uContourLow, bg);
+      gl.uniform3fv(this.uTerrain.uContourHigh, hexToRgb(theme.floor));
+      gl.uniform3fv(this.uTerrain.uContourLine, outlineRgb);
       gl.uniform3fv(this.uTerrain.uSunDir, sunDir);
       gl.bindVertexArray(this.terrainVao);
       gl.drawElements(gl.TRIANGLES, this.terrainIndexCount, gl.UNSIGNED_INT, 0);
@@ -1755,6 +1764,8 @@ export class AtlasEngine {
       gl.uniform1f(this.uBuilding.uDistrictScale, districtScale);
       gl.uniform2f(this.uBuilding.uHoverSelect, hover, select);
       gl.uniform3fv(this.uBuilding.uBgColor, bg);
+      gl.uniform3fv(this.uBuilding.uPanelColor, panelRgb);
+      gl.uniform3fv(this.uBuilding.uOutlineColor, outlineRgb);
       gl.uniform3fv(this.uBuilding.uAccentColor, accent);
       gl.uniform3fv(this.uBuilding.uInkColor, ink);
       gl.uniform3fv(this.uBuilding.uSunDir, sunDir);
@@ -1889,15 +1900,15 @@ export class AtlasEngine {
     ) => {
       ctx.font = font;
       const tw = ctx.measureText(text).width;
-      const pw = tw + 10;
-      const ph = 18;
+      const pw = tw + 12;
+      const ph = 20;
       const bx = sx - pw * 0.5;
       const by = sy - ph * 0.5;
       if (!force && collides(bx, by, pw, ph)) return false;
       boxes.push({ x: bx, y: by, w: pw, h: ph });
       ctx.fillStyle = bg;
       ctx.beginPath();
-      if (typeof ctx.roundRect === 'function') ctx.roundRect(bx, by, pw, ph, 3);
+      if (typeof ctx.roundRect === 'function') ctx.roundRect(bx, by, pw, ph, 2);
       else ctx.rect(bx, by, pw, ph);
       ctx.fill();
       if (border) {
@@ -1949,14 +1960,15 @@ export class AtlasEngine {
       const pt = projectPoint(this.viewProj, px, py, pz, this.width, this.height);
       if (!pt) continue;
       const name = file.path.slice(file.path.lastIndexOf('/') + 1);
+      const isSelected = idx === this.state.selectedIndex;
       drawPill(
         name,
         pt.x,
         pt.y - 8,
-        '600 11.5px "IBM Plex Mono", monospace',
-        idx === this.state.selectedIndex ? theme.inverse : theme.ink,
-        idx === this.state.selectedIndex ? theme.ink : theme.panel,
-        theme.signal,
+        '500 12px "IBM Plex Mono", monospace',
+        isSelected ? theme.inverse : theme.ink,
+        isSelected ? theme.ink : theme.panel,
+        isSelected ? undefined : theme.ink,
         true,
       );
       if (
@@ -2038,10 +2050,9 @@ export class AtlasEngine {
             d.label.toUpperCase(),
             pt.x,
             pt.y,
-            '700 9.5px "Hanken Grotesk Variable", system-ui, sans-serif',
-            dark ? 'rgba(241,242,236,0.88)' : 'rgba(28,30,28,0.78)',
-            dark ? 'rgba(20,22,21,0.86)' : 'rgba(244,245,241,0.9)',
-            dark ? 'rgba(96,104,96,0.55)' : 'rgba(138,142,133,0.45)',
+            '500 10px "IBM Plex Mono", monospace',
+            theme.dim,
+            theme.paper,
           );
         }
       } else {
@@ -2052,9 +2063,9 @@ export class AtlasEngine {
             c.label.toUpperCase(),
             pt.x,
             pt.y,
-            '700 10px "Hanken Grotesk Variable", system-ui, sans-serif',
-            dark ? 'rgba(241,242,236,0.86)' : 'rgba(28,30,28,0.78)',
-            dark ? 'rgba(20,22,21,0.76)' : 'rgba(244,245,241,0.82)',
+            '500 10px "IBM Plex Mono", monospace',
+            theme.dim,
+            theme.paper,
           );
         }
       }
@@ -2072,16 +2083,7 @@ export class AtlasEngine {
       const pt = projectPoint(this.viewProj, px, py, pz, this.width, this.height);
       if (!pt) continue;
       const name = this.atlas.nodes[p.index].path.slice(this.atlas.nodes[p.index].path.lastIndexOf('/') + 1);
-      if (
-        drawPill(
-          name,
-          pt.x,
-          pt.y,
-          '500 10.5px "IBM Plex Mono", monospace',
-          dark ? 'rgba(241,242,236,0.9)' : 'rgba(28,30,28,0.88)',
-          dark ? 'rgba(29,32,31,0.82)' : 'rgba(255,255,255,0.84)',
-        )
-      ) {
+      if (drawPill(name, pt.x, pt.y, '400 11.5px "IBM Plex Mono", monospace', theme.ink, theme.panel)) {
         drawn++;
       }
     }

@@ -85,6 +85,8 @@ in float vInstanceId;
 in float vFocus;
 
 uniform vec3 uBgColor;
+uniform vec3 uPanelColor;
+uniform vec3 uOutlineColor;
 uniform vec3 uAccentColor;
 uniform vec3 uInkColor;
 uniform vec3 uSunDir;
@@ -101,77 +103,80 @@ out vec4 fragColor;
 
 void main() {
   vec3 n = normalize(vNormal);
-  float ndl = max(0.0, dot(n, normalize(uSunDir)));
-  float hemi = 0.5 + 0.5 * n.y;
+  vec3 swatch = vColor.rgb;
+  bool isSel = vFocus > 1.5;
+  bool isHover = vFocus > 0.5 && !isSel;
 
-  // Architectural matte ceramic (light) / observatory slate (dark).
-  float shade = uIsPlinth > 0.5
-    ? mix(0.92, 1.02, ndl * 0.4 + hemi * 0.6)
-    : mix(0.62, 1.06, ndl * 0.64 + hemi * 0.36);
-  // Top face slightly brighter for crisp 2D orthographic readability.
-  if (n.y > 0.7 && uIsPlinth < 0.5) shade += uDark > 0.5 ? 0.08 : 0.05;
+  // Match Yggdrasil's Zoom -> City architectural paper-tinted faces (.sz-roof / .sz-front / .sz-side).
+  // Selected building switches its swatch to --signal just like .sz-city [aria-pressed='true'].
+  vec3 activeSwatch = isSel ? uAccentColor : swatch;
+  vec3 col;
+  vec3 strokeCol;
 
-  // Contact ambient occlusion near building base (disabled on flat plinths).
-  float ao = uIsPlinth > 0.5 ? 1.0 : mix(0.76, 1.0, smoothstep(0.0, 0.28, vLocal.y));
-  shade *= ao;
+  if (uIsPlinth > 0.5) {
+    // Crisp flat architectural district sheet pad.
+    col = mix(uBgColor, uPanelColor, uDark > 0.5 ? 0.32 : 0.62);
+    if (n.y < 0.5) col = mix(col, uOutlineColor, 0.18);
+    strokeCol = uOutlineColor;
+  } else {
+    if (n.y > 0.5) {
+      // Roof: 13% swatch on --panel (74% signal on --panel when selected).
+      col = mix(uPanelColor, activeSwatch, isSel ? 0.74 : (uDark > 0.5 ? 0.18 : 0.14));
+    } else if (abs(n.z) > 0.5) {
+      // Front face: 33% swatch on --paper (58% signal when selected).
+      col = mix(uBgColor, activeSwatch, isSel ? 0.58 : (uDark > 0.5 ? 0.36 : 0.33));
+    } else {
+      // Side face: 50% swatch on --paper (74% signal when selected).
+      col = mix(uBgColor, activeSwatch, isSel ? 0.74 : (uDark > 0.5 ? 0.52 : 0.50));
+    }
+    strokeCol = isSel
+      ? mix(uAccentColor, uInkColor, 0.18)
+      : isHover
+        ? uInkColor
+        : mix(uBgColor, activeSwatch, uDark > 0.5 ? 0.68 : 0.65);
+  }
 
-  vec3 base = vColor.rgb;
-  // Crisp screen-space derivative hairline outline (sharp on both tiny towers and wide plinths!).
+  // Crisp screen-space derivative hairline outline matching SVG stroke-width: 0.9px.
   vec2 uv = abs(n.y) > 0.5 ? vLocal.xz + 0.5 : vec2(abs(n.x) > 0.5 ? vLocal.z + 0.5 : vLocal.x + 0.5, vLocal.y);
   vec2 fw = max(vec2(1e-4), fwidth(uv));
   vec2 distEdge = min(uv, 1.0 - uv) / fw;
-  float edgeLine = 1.0 - smoothstep(0.45, 1.35, min(distEdge.x, distEdge.y));
+  float lineW = isHover || isSel ? 1.45 : 1.05;
+  float edgeLine = 1.0 - smoothstep(lineW * 0.45, lineW * 1.15, min(distEdge.x, distEdge.y));
 
-  // Procedural symbol floor bands on vertical facades.
+  // Delicate architectural floor drafting hairlines on vertical facades when zoomed in.
   float floors = max(1.0, vMeta.x);
   float floorCoord = vLocal.y * floors;
   float floorFw = max(1e-4, fwidth(floorCoord));
   float floorDist = min(fract(floorCoord), 1.0 - fract(floorCoord)) / floorFw;
-  float facade = (1.0 - abs(n.y)) * (1.0 - uIsPlinth) * smoothstep(0.12, 0.75, uDetailMix);
-  float bandMask = (1.0 - smoothstep(0.35, 1.15, floorDist)) * facade;
+  float facade = (1.0 - abs(n.y)) * (1.0 - uIsPlinth) * smoothstep(0.18, 0.72, uDetailMix);
+  float bandMask = (1.0 - smoothstep(0.3, 1.0, floorDist)) * facade;
+  col = mix(col, strokeCol, bandMask * 0.28);
 
-  // Subtle architectural louver windows on tall buildings when zoomed in.
-  float winU = fract(uv.x * clamp(floors * 0.5, 2.0, 6.0));
-  float windowLit = smoothstep(0.22, 0.28, winU) * (1.0 - smoothstep(0.72, 0.78, winU))
-    * smoothstep(0.24, 0.3, fract(floorCoord)) * (1.0 - smoothstep(0.72, 0.8, fract(floorCoord)))
-    * facade * smoothstep(1.2, 3.0, vHeight);
-
-  vec3 col = base * shade;
-  col = mix(col, mix(col * 0.68, uInkColor, 0.22), bandMask * 0.55);
-  col += (uDark > 0.5 ? vec3(0.08, 0.10, 0.12) : vec3(0.07, 0.08, 0.09)) * windowLit * 0.45;
-
-  // Crisp drafting outline on roofs, vertical edges, and district plinth borders.
-  float outlineAlpha = uIsPlinth > 0.5 ? (uDark > 0.5 ? 0.35 : 0.28) : (uDark > 0.5 ? 0.26 : 0.24);
-  col = mix(col, mix(uInkColor, base, 0.25), edgeLine * outlineAlpha);
-
-  // Highlight selected symbol floor band directly on the building facade.
-  if (vFocus > 1.5 && uSelectedFloor >= 0.0 && abs(n.y) < 0.5) {
+  // Selected symbol floor highlight band on the building facade.
+  if (isSel && uSelectedFloor >= 0.0 && abs(n.y) < 0.5) {
     float floorWidth = 1.0 / max(1.0, floors);
     float dist = abs(vLocal.y - uSelectedFloor);
-    float glow = 1.0 - smoothstep(floorWidth * 0.35, floorWidth * 0.65, dist);
-    col = mix(col, mix(uAccentColor, vec3(1.0), 0.35), glow * 0.92);
+    float band = 1.0 - smoothstep(floorWidth * 0.38, floorWidth * 0.58, dist);
+    col = mix(col, uInkColor, band * 0.72);
   }
 
-  // Hover / Selection crisp rim glow.
-  if (vFocus > 0.5) {
-    float lift = vFocus > 1.5 ? 0.18 : 0.10;
-    col = mix(col, vec3(1.0), lift * (0.3 + 0.7 * edgeLine));
-    col = mix(col, uAccentColor, edgeLine * (vFocus > 1.5 ? 0.95 : 0.65));
-  }
+  // Apply crisp architectural stroke along building/plinth edges.
+  float strokeAlpha = uIsPlinth > 0.5 ? 0.48 : (isSel || isHover ? 0.95 : 0.85);
+  col = mix(col, strokeCol, edgeLine * strokeAlpha);
 
-  // Blast-radius shockwave luminous ring sweep.
-  if (vMeta.y >= 0.0) {
+  // Subtle top accent marker on active blast-radius wave buildings.
+  if (vMeta.y >= 0.0 && uIsPlinth < 0.5) {
     float wave = uReducedMotion > 0.5
-      ? 0.55
-      : 0.28 + 0.72 * pow(max(0.0, sin(uTime * 2.6 - vMeta.y * 0.45)), 4.0);
-    float rim = max(edgeLine, smoothstep(0.78, 0.98, vLocal.y));
-    col += mix(uAccentColor, vec3(1.0, 0.92, 0.78), 0.25) * wave * (0.14 + 0.26 * rim);
+      ? 0.5
+      : 0.25 + 0.75 * pow(max(0.0, sin(uTime * 2.4 - vMeta.y * 0.45)), 4.0);
+    float rim = max(edgeLine, smoothstep(0.84, 0.98, vLocal.y));
+    col = mix(col, uAccentColor, wave * (0.10 + 0.24 * rim));
   }
 
-  // Graceful atmospheric fog blending far skyscrapers into the drafting sheet.
+  // Very gentle distance blend into paper background at extreme zoom-out.
   float camDist = length(vWorldPos.xz);
   float fog = smoothstep(uFogStart, uFogEnd, camDist);
-  col = mix(col, uBgColor, fog * 0.26);
+  col = mix(col, uBgColor, fog * 0.14);
 
   fragColor = vec4(col, vColor.a);
 }
@@ -249,24 +254,32 @@ in vec2 vWorldXZ;
 
 uniform vec3 uBgColor;
 uniform vec3 uGridColor;
+uniform vec3 uCrossColor;
 uniform float uExtent;
 uniform float uMorph;
 
 out vec4 fragColor;
 
-float gridLine(vec2 coord, float spacing, float width) {
-  vec2 p = coord / spacing;
-  vec2 g = abs(fract(p - 0.5) - 0.5) / max(vec2(1e-4), fwidth(p));
-  float line = min(g.x, g.y);
-  return 1.0 - smoothstep(0.0, width, line);
-}
-
 void main() {
-  float fade = 1.0 - smoothstep(uExtent * 0.45, uExtent * 1.15, length(vWorldXZ));
-  float minor = gridLine(vWorldXZ, 2.0, 1.0) * 0.25;
-  float major = gridLine(vWorldXZ, 10.0, 1.15) * 0.55;
-  float g = max(minor, major) * fade * (1.0 - uMorph * 0.55);
-  vec3 col = mix(uBgColor, uGridColor, g);
+  // Match Yggdrasil's grid.svg / grid-dark.svg: crisp dot grid + registration crosshairs.
+  vec2 cell = vWorldXZ / 2.2;
+  vec2 f = fract(cell) - 0.5;
+  vec2 fw = max(vec2(1e-4), fwidth(cell));
+  float dotDist = length(f / fw);
+  float dotMask = (1.0 - smoothstep(0.95, 1.85, dotDist));
+
+  vec2 major = vWorldXZ / 11.0;
+  vec2 mf = fract(major) - 0.5;
+  vec2 mfw = max(vec2(1e-4), fwidth(major));
+  vec2 mPx = abs(mf) / mfw;
+  float hBar = (1.0 - smoothstep(0.45, 1.1, mPx.y)) * (1.0 - smoothstep(3.2, 4.4, mPx.x));
+  float vBar = (1.0 - smoothstep(0.45, 1.1, mPx.x)) * (1.0 - smoothstep(3.2, 4.4, mPx.y));
+  float crossMask = max(hBar, vBar);
+
+  float fade = 1.0 - smoothstep(uExtent * 0.75, uExtent * 1.45, length(vWorldXZ));
+  float terrainDim = 1.0 - uMorph * 0.45;
+  vec3 col = mix(uBgColor, uGridColor, dotMask * fade * terrainDim);
+  col = mix(col, uCrossColor, crossMask * fade * terrainDim);
   fragColor = vec4(col, 1.0);
 }
 `;
@@ -307,6 +320,7 @@ in vec2 vXZ;
 uniform vec3 uBgColor;
 uniform vec3 uContourLow;
 uniform vec3 uContourHigh;
+uniform vec3 uContourLine;
 uniform vec3 uSunDir;
 uniform float uMorph;
 uniform float uMaxHeight;
@@ -319,22 +333,21 @@ void main() {
   if (m <= 0.005) discard;
   float hNorm = clamp(vHeight / max(0.01, uMaxHeight), 0.0, 1.0);
   float ndl = max(0.0, dot(normalize(vNormal), normalize(uSunDir)));
-  vec3 col = mix(uContourLow, uContourHigh, pow(hNorm, 0.72));
-  col *= mix(0.72, 1.12, ndl);
+  // Quiet architectural topographic survey tint on paper/floor neutral tones.
+  vec3 col = mix(uContourLow, uContourHigh, pow(hNorm, 0.8));
+  col *= mix(0.94, 1.04, ndl);
 
-  // Crisp topographic contour isolines (minor + bold major index rings) via screen-space derivatives.
-  // Suppress isolines on completely flat ground where fwidth(band) -> 0 and fract(-0.5) == 0.5.
-  float band = vHeight * 2.6;
+  // Crisp drafting-table topographic contour isolines (minor + bold major index rings).
+  float band = vHeight * 2.4;
   float bw = fwidth(band);
   float f = abs(fract(band - 0.5) - 0.5) / max(1e-4, bw);
   float slopeMask = smoothstep(0.003, 0.02, bw) * smoothstep(0.08, 0.25, vHeight);
-  float minorContour = (1.0 - smoothstep(0.35, 1.35, f)) * slopeMask;
-  float majorBand = vHeight * 0.65;
+  float minorContour = (1.0 - smoothstep(0.35, 1.2, f)) * slopeMask;
+  float majorBand = vHeight * 0.6;
   float mbw = fwidth(majorBand);
   float fm = abs(fract(majorBand - 0.5) - 0.5) / max(1e-4, mbw);
-  float majorContour = (1.0 - smoothstep(0.45, 1.65, fm)) * smoothstep(0.002, 0.015, mbw) * smoothstep(0.15, 0.4, vHeight);
-  vec3 lineTint = mix(uContourHigh * 0.62, vec3(0.18, 0.28, 0.27), 0.35);
-  col = mix(col, lineTint, max(minorContour * 0.38, majorContour * 0.72));
+  float majorContour = (1.0 - smoothstep(0.45, 1.45, fm)) * smoothstep(0.002, 0.015, mbw) * smoothstep(0.15, 0.4, vHeight);
+  col = mix(col, uContourLine, max(minorContour * 0.35, majorContour * 0.72));
 
   float edgeFade = 1.0 - smoothstep(uExtent * 0.35, uExtent * 0.49, length(vXZ));
   if (edgeFade < 0.01) discard;
@@ -451,14 +464,14 @@ void main() {
   }
 
   vec3 col = vColor;
-  // Traveling luminous pulse along active shockwave / trace / agent arcs.
+  // Crisp understated directional pulse bead along active shockwave / trace / sentinel arcs.
   if (vPulseSpeed > 0.01 && uReducedMotion < 0.5) {
     float head = fract(uTime * vPulseSpeed + vPulsePhase);
     float d = head - vT;
     if (d < 0.0) d += 1.0;
-    float comet = pow(max(0.0, 1.0 - d * 3.8), 2.4);
-    col = mix(col, vec3(1.0), comet * 0.65);
-    alpha = clamp(alpha + comet * 0.65 * (0.4 + 0.6 * vActive), 0.0, 1.0);
+    float comet = pow(max(0.0, 1.0 - d * 5.0), 2.8);
+    col = mix(col, vec3(1.0), comet * 0.35);
+    alpha = clamp(alpha + comet * 0.35 * (0.4 + 0.6 * vActive), 0.0, 1.0);
   }
 
   if (alpha < 0.01) discard;
