@@ -2,9 +2,11 @@ import type { IncidentInput } from './failure';
 import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { AudioLines, Maximize2, Minimize2, X, Pin } from 'lucide-react';
 import type { Detail, Workspace } from '../../shared/platform';
+import type { SentinelResult } from '../../shared/sentinel';
 import { initialConnection, endpointUrl } from '../../shared/model';
 import type { Connection, Reference } from '../../shared/assistant';
 import { reviewChanges, type ChangeReview } from './reviewChanges';
+import { countSentinelFindings } from './Sentinel';
 import { api, Pending, useQuery, type Go } from '../ui';
 import './dock.css';
 
@@ -20,6 +22,15 @@ export type AuriFocus = Reference & {
 // Browsing a citation must never silently retarget a pending edit or change consent.
 export function useAuri(selection: Reference | undefined, restore?: AuriFocus, workspace?: Workspace) {
   const [checked, setChecked] = useState<{ workspace: Workspace; review: ChangeReview }>();
+  const [sentinelState, setSentinelState] = useState<{
+    workspace: Workspace;
+    result: SentinelResult;
+  }>();
+  const [mutedSentinel, setMutedSentinel] = useState<Set<string>>(() => new Set());
+  const workspaceId = workspace?.id;
+  useEffect(() => {
+    setMutedSentinel(new Set());
+  }, [workspaceId]);
   const [generation, reopen] = useState(0);
   useEffect(() => {
     const changes = workspace?.changes;
@@ -36,6 +47,16 @@ export function useAuri(selection: Reference | undefined, restore?: AuriFocus, w
             setChecked({ workspace, review: { checks: [], omitted: changes.total, notice: 0 } });
         },
       );
+      if (api().monitor) {
+        api()
+          .query({ type: 'sentinel' })
+          .then(
+            (result) => {
+              if (!signal.aborted) setSentinelState({ workspace, result });
+            },
+            () => {},
+          );
+      }
     }, 300);
     return () => {
       clearTimeout(timer);
@@ -43,7 +64,20 @@ export function useAuri(selection: Reference | undefined, restore?: AuriFocus, w
     };
   }, [workspace]);
   const review = checked?.workspace === workspace ? checked?.review : undefined;
-  const notice = review?.notice;
+  const sentinel = sentinelState && sentinelState.workspace === workspace ? sentinelState.result : undefined;
+  const sentinelCount = countSentinelFindings(sentinel, mutedSentinel);
+  const totalNotice = (review?.notice ?? 0) + sentinelCount;
+  const notice = totalNotice > 0 ? totalNotice : review?.notice;
+  function muteSentinel(key: string) {
+    setMutedSentinel((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  }
+  function resetMutedSentinel() {
+    setMutedSentinel(new Set());
+  }
   const [target, pin] = useState(restore);
   const [visible, show] = useState(!!restore);
   const [expanded, expand] = useState(false);
@@ -70,6 +104,10 @@ export function useAuri(selection: Reference | undefined, restore?: AuriFocus, w
   }
   return {
     review,
+    sentinel,
+    mutedSentinel,
+    muteSentinel,
+    resetMutedSentinel,
     notice,
     generation,
     selection,
@@ -224,6 +262,10 @@ export function AuriDock({
             linked={target.linked}
             incident={target.incident}
             review={state.review}
+            sentinel={state.sentinel}
+            mutedSentinel={state.mutedSentinel}
+            onMuteSentinel={state.muteSentinel}
+            onResetMutedSentinel={state.resetMutedSentinel}
             workspace={workspace}
             detail={pinned}
             detailIssue={detail.data ? undefined : detail.error || 'Refreshing pinned file…'}

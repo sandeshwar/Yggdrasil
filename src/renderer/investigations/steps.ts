@@ -14,7 +14,17 @@ export type Step = {
 export const maxSteps = 64;
 export const maxBytes = 256 * 1024;
 const format = 'investigations-v2';
-const views = new Set(['Map', 'Architecture', 'Zoom', 'Source', 'Impact', 'Flow', 'Review', 'History']);
+const views = new Set([
+  'Map',
+  'Architecture',
+  'Zoom',
+  'Atlas',
+  'Source',
+  'Impact',
+  'Flow',
+  'Review',
+  'History',
+]);
 const issue = 'Invalid investigation data. Use a JSON export from this workspace.';
 const ensure = (ok: unknown): void => {
   if (!ok) throw new Error(issue);

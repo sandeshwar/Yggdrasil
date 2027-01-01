@@ -1,3 +1,5 @@
+import { ATLAS_SYMBOL_LIMIT, buildAtlas, type AtlasResult } from '../../shared/atlas.js';
+import type { ReinventionSource } from '../../shared/sentinel.js';
 import { describeCatalog } from './catalog.js';
 import { compilerCache, clearCompilerCache } from './compiler.js';
 import { reach } from './reach.js';
@@ -191,6 +193,47 @@ export class WorkspaceIndex {
       (model ??= StaticModel.fromBytes(fs.readFileSync(DEFAULT_MODEL))),
       embeddingStore(this.db, text),
     ));
+  }
+
+  private readonly sentinelVectors = new Map<string, Float32Array>();
+
+  sentinelSource(): ReinventionSource {
+    const symStmt = this.db.prepare(
+      'SELECT name, kind, line FROM symbols WHERE path=? ORDER BY line LIMIT 400',
+    );
+    let embedder: ((text: string) => Float32Array) | undefined;
+    try {
+      const m = (model ??= StaticModel.fromBytes(fs.readFileSync(DEFAULT_MODEL)));
+      const cache = this.sentinelVectors;
+      embedder = (text: string) => {
+        const hit = cache.get(text);
+        if (hit) {
+          cache.delete(text);
+          cache.set(text, hit);
+          return hit;
+        }
+        const vec = m.embed(text);
+        if (cache.size >= 4096) {
+          const oldest = cache.keys().next().value;
+          if (oldest !== undefined) cache.delete(oldest);
+        }
+        cache.set(text, vec);
+        return vec;
+      };
+    } catch {
+      embedder = undefined;
+    }
+    return {
+      paths: () => this.paths(''),
+      definitions: (path) =>
+        symStmt.all(path).map((row) => ({
+          name: String(row.name),
+          kind: String(row.kind),
+          line: Number(row.line),
+        })),
+      readSource: (path) => this.readSource(path),
+      embed: embedder,
+    };
   }
 
   private *paths(dir: string) {
@@ -428,6 +471,63 @@ export class WorkspaceIndex {
 
   architecture(dir: string, limit: number): Graph {
     return architecture(this.db, dir, limit);
+  }
+
+  atlas(dir: string): AtlasResult {
+    const files = dir
+      ? this.db
+          .prepare('SELECT path, language, lines, bytes FROM files WHERE path>=? AND path<? ORDER BY path')
+          .all(dir + '/', dir + '0')
+      : this.db.prepare('SELECT path, language, lines, bytes FROM files ORDER BY path').all();
+    const edges = dir
+      ? this.db
+          .prepare(
+            'SELECT src, target, type_only FROM dependencies WHERE target IS NOT NULL AND src>=? AND src<? AND target>=? AND target<?',
+          )
+          .iterate(dir + '/', dir + '0', dir + '/', dir + '0')
+      : this.db.prepare('SELECT src, target, type_only FROM dependencies WHERE target IS NOT NULL').iterate();
+    // Single indexed scan avoids N+1 SQLite queries across thousands of files.
+    const symRows = dir
+      ? this.db
+          .prepare('SELECT path, name, kind, line FROM symbols WHERE path>=? AND path<? ORDER BY path, line')
+          .iterate(dir + '/', dir + '0')
+      : this.db.prepare('SELECT path, name, kind, line FROM symbols ORDER BY path, line').iterate();
+    const symbols = new Map<
+      string,
+      { count: number; items: { name: string; kind: string; line: number }[] }
+    >();
+    for (const row of symRows) {
+      const path = String(row.path);
+      let entry = symbols.get(path);
+      if (!entry) {
+        entry = { count: 0, items: [] };
+        symbols.set(path, entry);
+      }
+      entry.count++;
+      if (entry.items.length < ATLAS_SYMBOL_LIMIT) {
+        entry.items.push({ name: String(row.name), kind: String(row.kind), line: Number(row.line) });
+      }
+    }
+    const empty = { count: 0, items: [] };
+    return buildAtlas(
+      dir,
+      files.map((row) => ({
+        path: String(row.path),
+        language: String(row.language),
+        lines: Number(row.lines),
+        bytes: Number(row.bytes),
+      })),
+      (function* () {
+        for (const row of edges) {
+          yield {
+            from: String(row.src),
+            to: String(row.target),
+            typeOnly: !!row.type_only,
+          };
+        }
+      })(),
+      (path) => symbols.get(path) ?? empty,
+    );
   }
 
   graph(path: string | null, depth: number, limit: number): Graph {

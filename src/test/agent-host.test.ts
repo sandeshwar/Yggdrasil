@@ -75,8 +75,19 @@ describe('agent boundaries', () => {
     for (const name of ['ygg_constructor', 'ygg_toString', 'ygg_recall', 'ygg_agentRead', 'ygg_review']) {
       expect(() => parseTool(name, {}, all)).toThrow('INVALID_ARGUMENT');
     }
-    expect(discover(all)).toHaveLength(10);
+    expect(discover(all)).toHaveLength(11);
     expect(discover(metadata)).toHaveLength(7);
+    expect(discover({ source: true, git: false }).map((t) => t.name)).toContain('ygg_sentinel');
+    expect(() => parseWorkerRead({ type: 'sentinel', paths: ['src/a.ts'] }, metadata)).toThrow(
+      'OUT_OF_SCOPE',
+    );
+    expect(() => parseWorkerRead({ type: 'sentinel', base: 'HEAD' }, { source: true, git: false })).toThrow(
+      'OUT_OF_SCOPE',
+    );
+    expect(() => parseWorkerRead({ type: 'sentinel', paths: ['../bad'] }, all)).toThrow('INVALID_ARGUMENT');
+    expect(relativePaths({ paths: ['/repo/src/a.ts', './src/b.ts'] }, '/repo')).toEqual({
+      paths: ['src/a.ts', 'src/b.ts'],
+    });
     expect(() => parseWorkerRead({ type: 'css_parity' }, metadata)).toThrow('OUT_OF_SCOPE');
     expect(() => parseWorkerRead({ type: 'css_parity', dir: '..' }, all)).toThrow('INVALID_ARGUMENT');
     expect(() => parseTool('ygg_search', { mode: 'text', query: 'xyz' }, metadata)).toThrow('OUT_OF_SCOPE');

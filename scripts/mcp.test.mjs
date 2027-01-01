@@ -676,3 +676,40 @@ test('changed definition and contract citations agree with indexed lines across 
     expectedSnapshot: response.snapshot,
   });
 });
+
+test('ygg_sentinel requires --source, enforces --git for base, normalizes paths and flags reinventions', async (t) => {
+  const { root, write, start } = project(t);
+  write(
+    'money.ts',
+    [
+      'export function formatLedgerCents(cents: number, code = "USD"): string {',
+      '  const neg = cents < 0;',
+      '  const major = Math.floor(Math.abs(cents) / 100);',
+      '  const minor = String(Math.abs(cents) % 100).padStart(2, "0");',
+      '  return `${neg ? "-" : ""}${code} ${major}.${minor}`;',
+      '}',
+    ].join('\n'),
+  );
+  write(
+    'price.ts',
+    [
+      'export function renderCheckoutCents(cents: number, code = "USD"): string {',
+      '  const neg = cents < 0;',
+      '  const major = Math.floor(Math.abs(cents) / 100);',
+      '  const minor = String(Math.abs(cents) % 100).padStart(2, "0");',
+      '  return `${neg ? "-" : ""}${code} ${major}.${minor}`;',
+      '}',
+    ].join('\n'),
+  );
+  const { call, raw } = await start('--source');
+  const res = await call('ygg_sentinel', { paths: ['./price.ts'] });
+  assert.equal(res.mode, 'static');
+  assert.ok(res.data.items.some((item) => item.existingPath === 'money.ts'));
+  assert.ok(!JSON.stringify(res).includes('DO_NOT_SHARE'));
+  assert.ok(!JSON.stringify(res).includes(root));
+
+  // Passing base without --git must be rejected with OUT_OF_SCOPE.
+  const deniedBase = await raw('ygg_sentinel', { paths: ['price.ts'], base: 'HEAD' });
+  assert.equal(deniedBase.isError, true);
+  assert.equal(deniedBase.structuredContent.code, 'OUT_OF_SCOPE');
+});

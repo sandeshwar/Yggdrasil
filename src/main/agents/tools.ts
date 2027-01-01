@@ -77,13 +77,24 @@ const cssParity = z.strictObject({
   limit: z.int().min(1).max(50).optional(),
 });
 export type CssParityRequest = { type: 'css_parity' } & Omit<z.infer<typeof cssParity>, 'expectedSnapshot'>;
+const sentinelSchema = z.strictObject({
+  ...read,
+  paths: z.array(path).min(1).max(24).optional(),
+  base: ref,
+});
+export type SentinelRequest = { type: 'sentinel' } & Omit<z.infer<typeof sentinelSchema>, 'expectedSnapshot'>;
 export type AffectedRequest = { type: 'affected'; base?: string };
-export type AgentRead = EvidenceRequest | ChangeRequest | AffectedRequest | CssParityRequest;
+export type AgentRead =
+  EvidenceRequest | ChangeRequest | AffectedRequest | CssParityRequest | SentinelRequest;
 export type Command = { type: 'status' } | { type: 'refresh' } | AgentRead;
 const needsGit = (type: string) => type === 'changes' || type === 'affected';
+function requiresGit(command: Command) {
+  return needsGit(command.type) || (command.type === 'sentinel' && !!command.base);
+}
 export function requiresSource(command: Command) {
   return (
     command.type === 'css_parity' ||
+    command.type === 'sentinel' ||
     (command.type === 'context' && !!command.includeSource) ||
     (command.type === 'search' && command.mode === 'text') ||
     (command.type === 'tests' && !!command.focus)
@@ -153,6 +164,10 @@ const definitions = {
     'Audit CSS parity in the workspace or a directory. Filter findings by exact ruleId and severity. Summary covers the full audit. Returns up to 20 findings by default.',
     cssParity,
   ],
+  sentinel: [
+    'Proactive anti-reinvention and change guard. Checks target files (or current Git edits when --git is enabled) for newly written helpers that duplicate existing utilities elsewhere in the repo, live contract drift, and untouched Git co-change twins. Needs source permission.',
+    sentinelSchema,
+  ],
   changes: [
     'Review staged, unstaged or committed changes. Pass dir for a workspace-relative folder, or path for file evidence. Only committed reviews accept base, head and architecture. For another page, repeat the same scope and folder with nextOffset as offset, expectedSnapshot and expectedComparison, without path.',
     changes,
@@ -195,7 +210,10 @@ const outputSchema: Tool['outputSchema'] = {
 };
 export function discover(access: Access): Tool[] {
   return Object.entries(definitions)
-    .filter(([type]) => (!needsGit(type) || access.git) && (type !== 'css_parity' || access.source))
+    .filter(
+      ([type]) =>
+        (!needsGit(type) || access.git) && ((type !== 'css_parity' && type !== 'sentinel') || access.source),
+    )
     .map(([type, [description, schema]]) => {
       const { $schema: _, ...inputSchema } = z.toJSONSchema(schema, { target: 'draft-7' });
       // Discovery should describe exactly what this launch permits.
@@ -204,6 +222,7 @@ export function discover(access: Access): Tool[] {
         if (type === 'tests' || type === 'context') delete inputSchema.properties!.focus;
         if (type === 'context') inputSchema.properties!.includeSource = { const: false };
       }
+      if (!access.git && type === 'sentinel') delete inputSchema.properties!.base;
       return {
         name: 'ygg_' + type,
         description,
@@ -243,17 +262,22 @@ export function relativePaths(raw: unknown, root: string): unknown {
   const result: Record<string, unknown> = { ...raw };
   const windows = /^[a-z]:[\\/]/i.test(root);
   const base = (windows ? root.replaceAll('\\', '/') : root).replace(/\/+$/, '') + '/';
+  const normalize = (rawPath: string) => {
+    let p = windows ? rawPath.replaceAll('\\', '/') : rawPath;
+    if (windows ? p.toLowerCase().startsWith(base.toLowerCase()) : p.startsWith(base))
+      p = p.slice(base.length);
+    return p.replace(/^(?:\.\/+)+/, '');
+  };
   for (const key of ['path', 'from', 'to', 'dir']) {
-    let value = result[key];
+    const value = result[key];
     if (typeof value !== 'string') continue;
-    if (windows) value = value.replaceAll('\\', '/');
-    let path = value as string;
-    if (windows ? path.toLowerCase().startsWith(base.toLowerCase()) : path.startsWith(base))
-      path = path.slice(base.length);
-    path = path.replace(/^(?:\.\/+)+/, '');
+    let path = normalize(value);
     if (key === 'dir') path = path === '.' ? '' : path.replace(/\/+$/, '');
     if (key === 'dir' && !path && value) delete result[key];
     else result[key] = path;
+  }
+  if (Array.isArray(result.paths)) {
+    result.paths = result.paths.map((item) => (typeof item === 'string' ? normalize(item) : item));
   }
   return result;
 }
@@ -270,7 +294,7 @@ function parseCommand(name: string, raw: unknown, access: Access): { command: Co
   };
   // The schema lookup is indexed by the same discriminant attached here.
   const command = { type: key, ...args } as Command;
-  if ((needsGit(command.type) && !access.git) || (!access.source && requiresSource(command)))
+  if ((requiresGit(command) && !access.git) || (!access.source && requiresSource(command)))
     throw new Error('OUT_OF_SCOPE');
   return { command, expected: expectedSnapshot };
 }

@@ -2,6 +2,8 @@ import type { IncidentInput } from './failure';
 import { Investigation, type Handoff } from './Investigation';
 import type { ChangeReview, Lead } from './reviewChanges';
 import { Changes } from './Changes';
+import { Sentinel } from './Sentinel';
+import type { SentinelResult } from '../../shared/sentinel';
 import { DiagnosisPanel } from './Diagnosis';
 import { record } from './recording';
 import { workspaceSession } from '../session';
@@ -52,6 +54,10 @@ type Props = {
   linked?: Reference & { repo: string };
   incident?: true | IncidentInput;
   review?: ChangeReview;
+  sentinel?: SentinelResult;
+  mutedSentinel?: ReadonlySet<string>;
+  onMuteSentinel?: (key: string) => void;
+  onResetMutedSentinel?: () => void;
   task?: keyof typeof tasks;
   workspace: Workspace;
   detail: Detail;
@@ -83,6 +89,9 @@ export default function Assistant(props: Props) {
   );
 }
 
+const EMPTY_MUTED: ReadonlySet<string> = new Set();
+const NOOP_MUTE = () => {};
+
 function Conversation({
   fresh,
   reset,
@@ -100,6 +109,10 @@ function Conversation({
   selection,
   comparison,
   review,
+  sentinel,
+  mutedSentinel,
+  onMuteSentinel,
+  onResetMutedSentinel,
   linked,
   incident,
 }: Props & { fresh: boolean; reset: () => void }) {
@@ -465,6 +478,20 @@ function Conversation({
               </button>
             )}
           </div>
+          <Sentinel
+            pinnedPath={path}
+            autoResult={sentinel}
+            hasChanges={!!workspace.changes?.total}
+            muted={mutedSentinel ?? EMPTY_MUTED}
+            onMute={onMuteSentinel ?? NOOP_MUTE}
+            onResetMuted={onResetMutedSentinel ?? NOOP_MUTE}
+            go={go}
+            locked={locked}
+            draft={(value) => {
+              setQuestion(value);
+              composer.current?.focus();
+            }}
+          />
           {!!workspace.changes?.total && (
             <Changes
               changes={workspace.changes}

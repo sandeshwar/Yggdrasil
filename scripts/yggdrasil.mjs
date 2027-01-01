@@ -24,6 +24,7 @@ const usage = `Usage: ${
   investigate <query>                  Ranked feature matches, linked tests and repeated blocks
   context <task> [file]                Compact evidence with citations and optional excerpts
   affected [base]                      Everything the current change touches, and the tests to run
+  sentinel [path...]                   Anti-reinvention, forgotten co-change twins and contract drift
   tests <file>                         Rank candidate tests (--limit 1–10, default 10)
   inspect <file>                       Local diagnostics and duplicate block candidates
   css-parity [directory]               Full CSS parity report (in memory, read only)
@@ -45,7 +46,7 @@ Use workspace-relative paths with / separators.
 --exclude-types   Skip explicit type-only links for impact and trace
 --no-cache    Index in memory for this command only
 --symbol NAME Follow one declaration for impact or tests, for example total or Cart.add
---format F    Output of affected: json, markdown or tests (test paths, one per line)
+--format F    Output of affected or sentinel: json, markdown (or tests for affected)
 --source      Allow literal focus and context excerpts for tests or context
 --focus TERM  Exact 3-80 character focus for tests or context with --source
 --max-bytes N Context size in bytes (2048–32768)
@@ -124,6 +125,7 @@ async function main() {
     ['context', [1, 2]],
     ['tests', [1, 1]],
     ['affected', [0, 1]],
+    ['sentinel', [0, 24]],
     ['knowledge', [1, 2]],
     ['review', [0, 3]],
     ['review-architecture', [0, 3]],
@@ -150,9 +152,12 @@ async function main() {
     throw new Error('--max-bytes requires context.');
   if (values.symbol !== undefined && !['impact', 'tests'].includes(command))
     throw new Error('--symbol requires impact or tests.');
-  if (values.format !== undefined && command !== 'affected') throw new Error('--format requires affected.');
+  if (values.format !== undefined && !['affected', 'sentinel'].includes(command))
+    throw new Error('--format requires affected or sentinel.');
   if (values.format !== undefined && !['json', 'markdown', 'tests'].includes(values.format))
     throw new Error('Choose json, markdown or tests as the format.');
+  if (values.format === 'tests' && command !== 'affected')
+    throw new Error('The tests format is supported for affected only.');
   const range = arity.get(command);
   if (!workspace || !range || args.length < range[0] || args.length > range[1]) throw new Error(usage);
   const limit =
@@ -192,6 +197,8 @@ async function main() {
   const { usesOf } = await import('../dist-electron/main/shared/symbolImpact.js');
   const { affectedMarkdown } = await import('../dist-electron/main/shared/affected.js');
   const { affected } = await import('../dist-electron/main/main/analysis/affected.js');
+  const { sentinelMarkdown } = await import('../dist-electron/main/shared/sentinel.js');
+  const { sentinel } = await import('../dist-electron/main/main/analysis/sentinel.js');
   const { validate } = await import('../dist-electron/main/main/validation.js');
   const index = new WorkspaceIndex(
     root,
@@ -267,9 +274,15 @@ async function main() {
         validate(q);
         return affected(root, index, q);
       },
+      sentinel: () => {
+        const q = { type: 'sentinel', ...(args.length ? { paths: args } : {}) };
+        validate(q);
+        return sentinel(root, index, q, { git: true, memory: false });
+      },
       trace: () => trace(index, first, second, undefined, excludeTypes),
     }[command]();
-    if (values.format === 'markdown') process.stdout.write(affectedMarkdown(result));
+    if (values.format === 'markdown')
+      process.stdout.write(command === 'sentinel' ? sentinelMarkdown(result) : affectedMarkdown(result));
     else if (values.format === 'tests') for (const test of result.tests) console.log(test.path);
     else console.log(JSON.stringify(result));
   } finally {

@@ -188,7 +188,14 @@ export class AgentService {
 
   private async similar(command: AgentRead, code: string, signal: AbortSignal) {
     const symbol = code === 'UNKNOWN_SYMBOL' && 'symbol' in command ? command.symbol : undefined;
-    const path = 'path' in command ? command.path : 'from' in command ? command.from : undefined;
+    const path =
+      'path' in command
+        ? command.path
+        : 'from' in command
+          ? command.from
+          : 'paths' in command
+            ? command.paths?.[0]
+            : undefined;
     const name =
       symbol?.split('.').pop() ??
       path
@@ -231,7 +238,12 @@ export class AgentService {
     return {
       ...result,
       schemaVersion: 1,
-      mode: command.type === 'changes' || command.type === 'affected' ? 'git' : 'static',
+      mode:
+        command.type === 'changes' ||
+        command.type === 'affected' ||
+        (command.type === 'sentinel' && this.access.git && (!command.paths?.length || !!command.base))
+          ? 'git'
+          : 'static',
       snapshot,
     };
   }

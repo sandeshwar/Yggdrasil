@@ -26,6 +26,7 @@ import {
 import { fileImpact, tracedPath } from '../shared/traversal.js';
 import { compare } from './analysis/compare.js';
 import { affected } from './analysis/affected.js';
+import { sentinel } from './analysis/sentinel.js';
 import { usesOf } from '../shared/symbolImpact.js';
 import { history, revisionText } from './analysis/gitAnalysis.js';
 
@@ -91,6 +92,8 @@ function execute(q: Query): Results[keyof Results] {
       return working(root, index, q);
     case 'review':
       return review(root, index, q);
+    case 'atlas':
+      return index.atlas(q.dir ?? '');
     case 'architecture':
       return index.architecture(q.dir, GRAPH_LIMIT);
     case 'list':
@@ -118,6 +121,8 @@ function execute(q: Query): Results[keyof Results] {
       return usesOf(index, q.path, q.symbol, q.excludeTypes);
     case 'affected':
       return affected(root, index, q);
+    case 'sentinel':
+      return sentinel(root, index, q);
     case 'trace':
       return tracedPath(index, q.path, q.target, q.excludeTypes);
     case 'compare': {

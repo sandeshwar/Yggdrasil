@@ -53,6 +53,7 @@ const Timeline = lazy(() => import('./review/Timeline').then((m) => ({ default: 
 const Notebook = lazy(() => import('./investigations/Notebook').then((m) => ({ default: m.Notebook })));
 const Review = lazy(() => import('./review/Review').then((m) => ({ default: m.Review })));
 const SemanticMap = lazy(() => import('./map/SemanticMap').then((m) => ({ default: m.SemanticMap })));
+const Atlas = lazy(() => import('./atlas/Atlas'));
 
 const Profile = lazy(() => import('./profile/Profile'));
 const Source = lazy(() => import('./Source'));
@@ -87,7 +88,12 @@ export function Workbench({
   const current = history.entries[history.cursor];
   const { path, view, line, root, depth, dir, grouped = false, folder, route } = current;
   const [mode, setMode] = useState<'2d' | '3d'>(start?.mode ?? '2d');
-  const wide = view === 'Overview' || view === 'Architecture' || view === 'Zoom' || view === 'Review';
+  const wide =
+    view === 'Overview' ||
+    view === 'Architecture' ||
+    view === 'Zoom' ||
+    view === 'Atlas' ||
+    view === 'Review';
   const architectureTab = current.cssParity
     ? 'CSS parity'
     : current.boundaries
@@ -366,6 +372,7 @@ export function Workbench({
     auri.browse();
     if (window.innerWidth < 930) showLeft(false);
     if (window.innerWidth < 760) showRight(false);
+    if (next === 'Atlas') refocus();
     if (next === 'Source') {
       jumpToSource();
       // A repeated jump moves the editor without resetting the map scope
@@ -624,6 +631,21 @@ export function Workbench({
                     ) : (
                       <Pending error={graph.error} />
                     )
+                  ) : view === 'Atlas' ? (
+                    <Suspense fallback={<Pending />}>
+                      <Atlas
+                        workspace={workspace}
+                        path={path}
+                        focusKey={citation}
+                        mode={mode}
+                        onMode={setMode}
+                        feed={desktop && api().feed ? feed : undefined}
+                        policy={policy}
+                        go={followLocation}
+                        onSelectFile={(file) => dispatch({ replace: true, to: { path: file, line: 1 } })}
+                        onFallback={() => dispatch({ to: { view: 'Map' } })}
+                      />
+                    </Suspense>
                   ) : view === 'Overview' ? (
                     <Suspense fallback={<Pending />}>
                       <Overview

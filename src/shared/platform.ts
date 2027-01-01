@@ -1,4 +1,6 @@
 import type { AffectedQuery, AffectedResult } from './affected.js';
+import type { AtlasQuery, AtlasResult } from './atlas.js';
+import type { SentinelQuery, SentinelResult } from './sentinel.js';
 import type { Gaps } from './unresolved.js';
 import type { SymbolImpactResult } from './symbolImpact.js';
 import type { CatalogSource, CatalogShard } from './catalog.js';
@@ -122,6 +124,8 @@ export interface Impact {
   gaps?: Gaps;
 }
 export type Query =
+  | SentinelQuery
+  | AtlasQuery
   | AffectedQuery
   | ReachQuery
   | ({ type: 'traceSource' } & TraceSource)
@@ -156,6 +160,8 @@ export type Query =
   | { type: 'symbolImpact'; path: string; symbol: string; excludeTypes?: boolean }
   | { type: 'trace'; path: string; target: string; excludeTypes?: boolean };
 export interface Results {
+  sentinel: SentinelResult;
+  atlas: AtlasResult;
   affected: AffectedResult;
   reach: ReachResult;
   fileVersion: string;

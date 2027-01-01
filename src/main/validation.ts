@@ -1,4 +1,5 @@
 import { isAffectedQuery } from '../shared/affected.js';
+import { isSentinelQuery } from '../shared/sentinel.js';
 import { validCssFolder, rules as cssRules } from '../shared/cssParity/rules.js';
 import { validPackage } from '../shared/reach.js';
 import { validPlan } from '../shared/simulation.js';
@@ -81,6 +82,16 @@ export function validate(value: unknown): asserts value is Query {
         break;
       case 'review':
         if (isReviewQuery(q)) return;
+        break;
+      case 'sentinel':
+        if (isSentinelQuery(q)) return;
+        break;
+      case 'atlas':
+        if (
+          (q.dir === undefined || q.dir === '' || validPath(q.dir)) &&
+          Object.keys(q).every((key) => key === 'type' || key === 'dir')
+        )
+          return;
         break;
       case 'architecture':
         if (q.dir === '' || validPath(q.dir)) return;

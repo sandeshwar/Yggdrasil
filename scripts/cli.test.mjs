@@ -335,3 +335,40 @@ test('boundary CI distinguishes erased require bindings from runtime shadows', (
     'src/specifier.cts',
   ]);
 });
+
+test('sentinel CLI detects anti-reinvention in JSON and markdown and rejects tests format', (t) => {
+  const { root, run, exec } = fixture(t);
+  fs.writeFileSync(
+    path.join(root, 'money.ts'),
+    [
+      'export function formatLedgerCents(cents: number, code = "USD"): string {',
+      '  const neg = cents < 0;',
+      '  const major = Math.floor(Math.abs(cents) / 100);',
+      '  const minor = String(Math.abs(cents) % 100).padStart(2, "0");',
+      '  return `${neg ? "-" : ""}${code} ${major}.${minor}`;',
+      '}',
+    ].join('\n'),
+  );
+  fs.writeFileSync(
+    path.join(root, 'price.ts'),
+    [
+      'export function renderCheckoutCents(cents: number, code = "USD"): string {',
+      '  const neg = cents < 0;',
+      '  const major = Math.floor(Math.abs(cents) / 100);',
+      '  const minor = String(Math.abs(cents) % 100).padStart(2, "0");',
+      '  return `${neg ? "-" : ""}${code} ${major}.${minor}`;',
+      '}',
+    ].join('\n'),
+  );
+  const report = run('sentinel', 'price.ts', '--no-cache');
+  assert.deepEqual(report.targets, ['price.ts']);
+  assert.ok(report.reinventions.some((hit) => hit.existingPath === 'money.ts'));
+
+  const md = exec(['sentinel', 'price.ts', '--format', 'markdown', '--no-cache']);
+  assert.equal(md.status, 0, md.stderr);
+  assert.match(md.stdout, /Architectural Sentinel/);
+  assert.match(md.stdout, /renderCheckoutCents/);
+  assert.match(md.stdout, /formatLedgerCents/);
+
+  assert.notEqual(exec(['sentinel', 'price.ts', '--format', 'tests', '--no-cache']).status, 0);
+});

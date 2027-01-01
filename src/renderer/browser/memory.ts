@@ -1,3 +1,5 @@
+import { ATLAS_SYMBOL_LIMIT, buildAtlas } from '../../shared/atlas.js';
+import { detectReinventions, SENTINEL_MAX_PATHS } from '../../shared/sentinel.js';
 import { runAnalysis, type AnalysisIndex } from '../../shared/analysisQuery.js';
 import { simulate } from '../../shared/simulation.js';
 import { cssParity } from '../../shared/cssParity/audit.js';
@@ -218,11 +220,13 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
     this.cssEngine ??= (await import('./cssParity.js')).engine;
   }
 
+  private model?: StaticModel;
   private meanings?: SemanticIndex;
   private loading?: Promise<void>;
   async loadMeanings() {
     this.loading ??= StaticModel.load()
       .then((model) => {
+        this.model = model;
         this.meanings = new SemanticIndex(model);
       })
       .catch((error) => {
@@ -426,6 +430,49 @@ export class MemoryIndex implements GraphSource, AnalysisIndex {
       case 'working':
       case 'review':
         throw new Error('Git comparisons require the desktop app.');
+      case 'atlas':
+        return buildAtlas(q.dir ?? '', this.files(q.dir ?? ''), this.edges(), (path) => {
+          const symbols = this.data.get(path)?.detail.symbols ?? [];
+          return {
+            count: symbols.length,
+            items: symbols.slice(0, ATLAS_SYMBOL_LIMIT),
+          };
+        });
+      case 'sentinel': {
+        const targets = [...new Set(q.paths ?? [])]
+          .filter((p) => this.data.has(p))
+          .slice(0, SENTINEL_MAX_PATHS);
+        if (!targets.length) {
+          return {
+            targets: [],
+            reinventions: [],
+            twins: [],
+            decisions: [],
+            contracts: [],
+            partial: false,
+            reasons: ['browser_mode'],
+          };
+        }
+        const anti = detectReinventions(
+          {
+            paths: () => this.data.keys(),
+            definitions: (path) => this.data.get(path)?.detail.symbols ?? [],
+            readSource: (path) => this.data.get(path)?.body ?? '',
+            embed: this.model ? (text) => this.model!.embed(text) : undefined,
+          },
+          targets,
+          900,
+        );
+        return {
+          targets,
+          reinventions: anti.hits,
+          twins: [],
+          decisions: [],
+          contracts: [],
+          partial: anti.partial,
+          reasons: anti.partial ? ['browser_mode', 'reinvention_limit'] : ['browser_mode'],
+        };
+      }
       case 'architecture':
         return buildArchitecture(q.dir, GRAPH_LIMIT, this.files(), this.edges());
       case 'graph':

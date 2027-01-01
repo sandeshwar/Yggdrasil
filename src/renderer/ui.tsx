@@ -23,6 +23,7 @@ export type View =
   | 'Overview'
   | 'Architecture'
   | 'Zoom'
+  | 'Atlas'
   | 'Flow'
   | 'Review'
   | 'Assist'
